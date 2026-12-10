@@ -1,0 +1,45 @@
+# --- Never commit personal data or secrets (they live in the private data repo or on the laptop) ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*credentials*
+*secret*
+!**/*secret*.py
+auth*.json
+token*.json
+# OpenClaw backups contain login credentials: keep them local only
+*backup*/
+*.backup
+*.tar.gz
+*.zip
+# Private data belongs in ai-workbench-data, not here
+data/
+memory/
+ledger/
+journal/
+eval/tasks/
+config/local/
+results/
+*.local.toml
+
+# --- Python / tooling ---
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+dist/
+build/
+*.egg-info/
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
