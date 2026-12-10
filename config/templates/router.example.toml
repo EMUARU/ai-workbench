@@ -1,0 +1,17 @@
+# Router settings template. Copy to the private data repo and fill in real values.
+# Never put credentials in this file.
+
+[dispatch]
+# Stop automatic dispatch to a provider at this share of its weekly quota.
+stop_at_weekly_pct = 70
+
+[providers.gpt]
+role = "orchestrator"   # chat, research, dispatch
+[providers.codex]
+role = "engineering"
+[providers.claude]
+role = "hard-tasks"     # architecture, stuck bugs, major reviews, important writing
+auto_dispatch = false   # enable only after verification
+notify_each_dispatch = true
+[providers.local]
+role = "private-data"   # data must not leave the machine

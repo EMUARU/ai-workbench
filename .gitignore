@@ -7,8 +7,9 @@
 *.p12
 *.pfx
 *credentials*
-*secret*
-!**/*secret*.py
+*.secret
+*.secrets
+secrets/
 auth*.json
 token*.json
 # OpenClaw backups contain login credentials: keep them local only
@@ -17,13 +18,13 @@ token*.json
 *.tar.gz
 *.zip
 # Private data belongs in ai-workbench-data, not here
-data/
-memory/
-ledger/
-journal/
-eval/tasks/
-config/local/
-results/
+/data/
+/memory/
+/ledger/
+/journal/
+/eval/tasks/
+/config/local/
+/results/
 *.local.toml
 
 # --- Python / tooling ---
