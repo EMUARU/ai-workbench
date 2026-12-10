@@ -1,0 +1,9 @@
+# Budget template. Real amounts live in the private data repo.
+
+[monthly_usd]
+normal = 0     # soft ceiling: spending above this needs a stated benefit
+hard_max = 0   # never exceed
+
+[rules]
+paid_add_ons_need_owner_approval = true
+pay_as_you_go_credits_default = "off"

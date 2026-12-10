@@ -1,0 +1,27 @@
+name: 問題回報
+description: 有東西壞了或行為不對
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: 發生了什麼
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 應該要怎樣
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 重現步驟
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 修好的驗收條件
+      value: "- [ ] "
+    validations:
+      required: true

@@ -1,0 +1,66 @@
+# 開發流程
+
+本 repo 照正式團隊流程開發。寫程式的通常是 AI（Claude、Codex、Muse），但流程和人類團隊一樣。
+
+## 1. 先開 issue
+
+每件工作都先有一張 issue，用 `.github/ISSUE_TEMPLATE` 的範本，至少寫：
+
+- **目標**：一句話說明要解決什麼。
+- **驗收條件**：可勾選的清單，寫清楚「怎樣算完成」。
+- **不做的事**：範圍外的事情。
+
+## 2. 開分支
+
+從最新的 `main` 開分支，一個 issue 一條分支：
+
+- `feat/<issue號>-<簡述>`、`fix/<issue號>-<簡述>`、`docs/...`、`chore/...`
+- AI 工作階段可用工具指定的分支名稱（例如 `claude/...`）。
+
+## 3. 開 PR
+
+- 用 PR 範本，填上 `Closes #<issue號>`，逐項對照驗收條件。
+- Assignee 和 Reviewer 都設為 `@EMUARU`。
+- 一個 PR 只做一件事；保持小而可審。
+
+## 4. CI 必須通過
+
+`main` 有分支保護，以下檢查全部通過才能合併：
+
+| 檢查 | 內容 |
+| --- | --- |
+| `lint` | `ruff check` 與 `ruff format --check` |
+| `test` | `pytest`（只跑單元測試，不呼叫任何真實模型） |
+| `secrets` | gitleaks 掃描整個 PR 的歷史，防止密鑰洩漏 |
+| `skills` | `scripts/scan_skills.py`：skill 安全掃描，並核對 `skills/registry.md` |
+
+CI 裡**不放任何登入憑證**。需要真實模型的測試只在本機跑。
+
+## 5. 跨模型審查
+
+審查者**必須是和作者不同的模型**：
+
+| 作者 | 審查者 |
+| --- | --- |
+| Claude | Codex 或 GPT |
+| Codex / GPT | Claude |
+| Muse | Codex 或 Claude |
+
+審查結果以 PR 留言記錄，開頭註明審查的模型。最多退回兩次；兩次都不過，就把分歧寫進 PR，由平台選出較好的版本並說明原因。
+
+## 6. Squash merge
+
+- 只允許 squash merge，合併後自動刪除分支。
+- squash 後的 commit 訊息用 [Conventional Commits](https://www.conventionalcommits.org/)：`feat: ...`、`fix: ...`、`docs: ...`、`chore: ...`。
+
+## 7. 版本與 CHANGELOG
+
+- 版本號用 [SemVer](https://semver.org/)：`vMAJOR.MINOR.PATCH`。1.0 之前，MINOR 代表新功能或不相容改動，PATCH 代表修正。
+- 每個 PR 都在 [CHANGELOG.md](CHANGELOG.md) 的 `Unreleased` 區塊加一行。
+- 發版時把 `Unreleased` 改成版本號與日期，打 tag（`git tag vX.Y.Z`），並建立 GitHub Release。
+
+## 8. 安全規則
+
+- 不提交任何密鑰、token、OpenClaw 備份或個人資料。`.gitignore` 和 CI 會擋，但第一道防線是自己。
+- 外部 skill 一律固定版本，安裝前要過安全掃描與審查（見 `skills/README.md`）。
+- 讀過外部內容的 AI 只能產出草稿；對外動作要經人核准。

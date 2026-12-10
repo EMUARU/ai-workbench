@@ -1,0 +1,29 @@
+name: 工作項目
+description: 新功能、改進或建置工作
+labels: ["task"]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: 目標
+      description: 一句話說明要解決什麼
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 驗收條件
+      description: 可勾選的清單，寫清楚怎樣算完成
+      value: "- [ ] "
+    validations:
+      required: true
+  - type: textarea
+    id: out-of-scope
+    attributes:
+      label: 不做的事
+  - type: dropdown
+    id: size
+    attributes:
+      label: 工作大小
+      description: 決定要不要開團隊模式（中以上要跨模型審查）
+      options: ["小", "中", "大"]
