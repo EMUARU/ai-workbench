@@ -57,7 +57,8 @@ CI 裡**不放任何登入憑證**。需要真實模型的測試只在本機跑�
 
 - 版本號用 [SemVer](https://semver.org/)：`vMAJOR.MINOR.PATCH`。1.0 之前，MINOR 代表新功能或不相容改動，PATCH 代表修正。
 - 每個 PR 都在 [CHANGELOG.md](CHANGELOG.md) 的 `Unreleased` 區塊加一行。
-- 發版時把 `Unreleased` 改成版本號與日期，打 tag（`git tag vX.Y.Z`），並建立 GitHub Release。
+- 發版時，在 PR 裡把 `pyproject.toml` 與 `src/ai_workbench/__init__.py` 的版本號改成新版本，並把 CHANGELOG 的 `Unreleased` 內容移到新的 `## [X.Y.Z] - 日期` 段落。
+- 合併後，`Release` 工作流程會自動打 `vX.Y.Z` 標籤，並用 CHANGELOG 那一段建立 GitHub Release。版本號沒變就不會發版。
 
 ## 8. 安全規則
 
