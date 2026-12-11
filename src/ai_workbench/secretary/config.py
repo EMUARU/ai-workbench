@@ -55,6 +55,14 @@ class SecretaryConfig:
     max_items_per_push: int = 5
     ack_timeout_min: float = 90.0
 
+    # [push]  phone push through ntfy (OpenClaw only pushes to paired devices)
+    ntfy_enabled: bool = False
+    ntfy_server: str = "https://ntfy.sh"
+    ntfy_topic: str = ""  # long random name; keep it in the private config
+    ntfy_token: str = ""  # only for a protected/self-hosted server
+    ntfy_click: str = ""  # URL opened when the push is tapped (OpenClaw web UI)
+    ntfy_message: str = "點開看 OpenClaw"
+
     # [rules]
     auto: list[str] = field(default_factory=list)
     ask: list[str] = field(default_factory=list)
@@ -79,6 +87,14 @@ _SECTIONS = {
     "mail": {"mail_enabled", "mail_command", "vip_senders", "urgent_keywords", "mute_senders"},
     "calendar": {"calendar_enabled", "calendar_command", "remind_before_min"},
     "checkin": {"interval_min", "session_key", "max_items_per_push", "ack_timeout_min"},
+    "push": {
+        "ntfy_enabled",
+        "ntfy_server",
+        "ntfy_topic",
+        "ntfy_token",
+        "ntfy_click",
+        "ntfy_message",
+    },
     "rules": {"auto", "ask", "never"},
 }
 

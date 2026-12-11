@@ -126,6 +126,8 @@ class Secretary:
             "quiet": quiet,
             "batch": batch,
             "count": len(shown),
+            "urgent": sum(1 for i in shown if i.urgency == Urgency.URGENT),
+            "critical": sum(1 for i in shown if i.urgency == Urgency.CRITICAL),
             "more": len(fresh) - len(shown),
             "message": checkin_message(
                 shown, batch, len(fresh) - len(shown), quiet, self.cfg.self_command
@@ -141,6 +143,8 @@ class Secretary:
         batch = self._open_batch(kind, notable, now)
         return {
             "batch": batch,
+            "count": len(notable),
+            "total": len(items),
             "markdown": brief_markdown(items, now, self.cfg, kind, batch),
         }
 

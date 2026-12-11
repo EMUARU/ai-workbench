@@ -77,5 +77,17 @@ secretary checkin [--notify]    有新事才 fire；--notify 交給 OpenClaw 代
 secretary watch                 背景常駐，每 30 分鐘 checkin --notify
 secretary brief --kind morning  晨報素材（evening / weekly）
 secretary ack <批次>            代理送出後確認
+secretary push "<標題>"         推一則短標題到手機（ntfy），也可用來測試
+secretary jobs [--recreate]     建立三個 OpenClaw 排程（重複的會刪掉）
 secretary orders --write AGENTS.md
 ```
+
+## 手機推播（ntfy）
+
+OpenClaw 2026.12.8 的事件推播只送給「已配對」裝置，但用 Tailscale 登入的手機網頁會跳過配對，所以只收得到測試推播。祕書因此自己推：
+
+1. 手機裝 ntfy App（免費），訂閱一個長的隨機頻道名稱。
+2. 私有設定 `secretary.toml` 的 `[push]`：`ntfy_enabled = true`、`ntfy_topic = "<頻道>"`、`ntfy_click = "<OpenClaw 網址>"`。
+3. `secretary push "測試"`，手機應該會響。
+
+推播只含標題（例如「祕書：3 件新事，1 件急」），細節留在 OpenClaw。頻道名稱等於密碼，別放進公開 repo。

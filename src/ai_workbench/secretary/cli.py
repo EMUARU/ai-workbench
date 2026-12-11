@@ -5,6 +5,8 @@
     watch              checkin --notify every checkin.interval_min minutes (background)
     brief [--kind K]   digest material (morning|evening|weekly), Markdown
     ack BATCH          mark a delivered batch as told
+    push TITLE         send one short phone push through ntfy (also a test)
+    jobs [--recreate]  create the OpenClaw automations (brief jobs) if missing
     commit add|list|done|drop|snooze
     orders [--write AGENTS.md]   standing orders for the OpenClaw workspace
 
@@ -22,7 +24,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from ai_workbench.doctor.system import RealSystem, System
-from ai_workbench.secretary import orders
+from ai_workbench.secretary import jobs, orders, push
 from ai_workbench.secretary.commitments import CommitmentStore, parse_when
 from ai_workbench.secretary.config import SecretaryConfig, load_config
 from ai_workbench.secretary.engine import Secretary, State
@@ -45,6 +47,11 @@ def _parser() -> argparse.ArgumentParser:
     b.add_argument("--kind", choices=["morning", "evening", "weekly"], default="morning")
     a = sub.add_parser("ack")
     a.add_argument("batch")
+    pu = sub.add_parser("push")
+    pu.add_argument("title")
+    pu.add_argument("--priority", type=int, default=3)
+    jb = sub.add_parser("jobs")
+    jb.add_argument("--recreate", action="store_true")
     c = sub.add_parser("commit")
     csub = c.add_subparsers(dest="action", required=True)
     add = csub.add_parser("add")
@@ -77,6 +84,16 @@ def run(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[int, str
             f"{int(i.urgency)} {i.source:10} {i.title}" for i in items
         ) or "（沒有事項）"
 
+    if args.cmd == "push":
+        if not push.enabled(cfg):
+            return 1, "推播未開啟：secretary.toml 的 [push] 要設 ntfy_enabled = true 和 ntfy_topic"
+        ok = push.send(cfg, args.title, args.priority)
+        return (0, "已推播") if ok else (1, "推播失敗（連不到 ntfy 伺服器？）")
+
+    if args.cmd == "jobs":
+        code, lines = jobs.sync(system, cfg, recreate=args.recreate)
+        return code, "\n".join(lines)
+
     if args.cmd == "watch":
         while True:
             try:
@@ -97,9 +114,18 @@ def run(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[int, str
                 if not result["notified"]:
                     # OpenClaw is down: forget the batch so the next round offers it again.
                     sec.state.pending.pop(result["batch"], None)
+                else:
+                    title, prio = push.checkin_title(
+                        result["count"], result["urgent"], result["critical"]
+                    )
+                    result["pushed"] = push.send(cfg, title, prio)
             out = json.dumps(result, ensure_ascii=False)
         elif args.cmd == "brief":
-            out = sec.brief(collect(system, cfg, now), now, args.kind)["markdown"]
+            res = sec.brief(collect(system, cfg, now), now, args.kind)
+            out = res["markdown"]
+            if res["total"]:
+                # The agent replies in the main chat a few seconds later.
+                push.send(cfg, push.BRIEF_TITLES[args.kind], 3)
         else:
             n = sec.ack(args.batch, now)
             out = (
