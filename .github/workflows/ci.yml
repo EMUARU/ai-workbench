@@ -52,3 +52,4 @@ jobs:
         with:
           python-version: "3.12"
       - run: python scripts/scan_skills.py
+      - run: python scripts/check_ps1_encoding.py

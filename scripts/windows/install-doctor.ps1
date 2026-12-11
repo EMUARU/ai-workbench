@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   安裝平台自我修復（doctor）：建立專用 Python 環境，登入 Windows 時自動在背景執行，每 5 分鐘檢查一輪。
 
