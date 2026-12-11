@@ -153,6 +153,8 @@ PLAYBOOK: dict[str, Plan] = {
         ),
     ),
     "model_auth_expiring": Plan(act_when_degraded=False),
+    "model_auth_unknown": Plan(act_when_degraded=False),
+    "model_runtime_unavailable": Plan(act_when_degraded=False),
     "openclaw_cli_broken": Plan(
         [], lambda cfg: "在對話裡跟 Claude 說「OpenClaw 指令壞了，幫我在筆電上修」。"
     ),

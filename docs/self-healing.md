@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | Gateway | `/healthz`（活著）、`/readyz`（可以收訊息）、回應時間 | 連不上＝沒在跑；20 秒沒回＝卡住；超過 5 秒＝變慢；重啟後 3 分鐘內＝啟動中，不算故障 |
 | Tailscale | `tailscale status`、`tailscale serve status` | 沒連線、登入過期、手機網址不見 |
-| 模型登入 | `openclaw models status --check`（不呼叫模型、不花額度） | 1＝失效、2＝快到期 |
+| 模型登入 | `openclaw models status --json`（不呼叫模型、不花額度） | 只有登入資料真的失效（`refresh_failed`、`expired`、`missing`），而且同一家沒有其他可用的登入，才請主人重新登入；快到期、執行路線不可用、讀不懂輸出都只記錄 |
 | GitHub | `gh auth status` | 程式不見、登入失效、暫時連不上 |
 | 磁碟 | 各磁碟剩餘空間 | 少於 10 GB 偏低、少於 3 GB 不足 |
 
@@ -30,7 +30,7 @@
 
 | 情況 | 管道 |
 | --- | --- |
-| Gateway 正常 | 送進 OpenClaw 主對話（`openclaw system event`），手機上看得到 |
+| Gateway 正常 | 送進 OpenClaw 主對話（`openclaw system event --mode now`，訊息壓成一行，避免 `openclaw.cmd` 截斷參數），手機上看得到 |
 | 一律同時 | Windows 通知、`doctor-state\owner-actions.md` |
 
 ## 事件紀錄
