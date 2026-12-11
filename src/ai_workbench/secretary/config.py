@@ -18,6 +18,7 @@ class SecretaryConfig:
     incident_dir: str = ""
     doctor_state_dir: str = ""
     quota_ledger: str = ""
+    spend_ledger: str = ""  # empty: spend.csv next to quota_ledger
 
     # [time]
     timezone: str = "Asia/Taipei"
@@ -32,6 +33,9 @@ class SecretaryConfig:
     # [quota]
     quota_warn_pct: float = 80.0
     quota_stop: dict[str, float] = field(default_factory=dict)  # provider -> stop pct
+    budget_normal_usd: float = 60.0
+    budget_max_usd: float = 100.0
+    usage_refresh_min: float = 60.0  # watch: read OpenClaw usage this often (0 = never)
 
     # [commitments]
     due_soon_hours: float = 24.0
@@ -79,10 +83,17 @@ _SECTIONS = {
         "incident_dir",
         "doctor_state_dir",
         "quota_ledger",
+        "spend_ledger",
     },
     "time": {"timezone", "quiet_start", "quiet_end"},
     "github": {"github_enabled", "github_login", "github_repos"},
-    "quota": {"quota_warn_pct", "quota_stop"},
+    "quota": {
+        "quota_warn_pct",
+        "quota_stop",
+        "budget_normal_usd",
+        "budget_max_usd",
+        "usage_refresh_min",
+    },
     "commitments": {"due_soon_hours", "due_now_hours"},
     "mail": {"mail_enabled", "mail_command", "vip_senders", "urgent_keywords", "mute_senders"},
     "calendar": {"calendar_enabled", "calendar_command", "remind_before_min"},

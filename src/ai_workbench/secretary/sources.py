@@ -219,12 +219,17 @@ def quota(system: System, cfg: SecretaryConfig, now: datetime) -> list[Item]:
 
 
 def platform(system: System, cfg: SecretaryConfig, now: datetime) -> list[Item]:
-    """Doctor already alerts on its own; here incidents only feed the brief (INFO)."""
+    """Doctor already alerts on its own; here incidents only feed the brief (INFO).
+
+    Only the latest state of each check is reported: a fault that was later
+    fixed shows as fixed, so the brief never lists a fault next to its recovery.
+    """
     if not cfg.incident_dir:
         return []
     folder = Path(cfg.incident_dir)
     since = now - timedelta(days=1)
-    items: list[Item] = []
+    latest: dict[str, tuple[datetime, dict]] = {}
+    count: dict[str, int] = {}
     for path in sorted(folder.glob("*.jsonl"))[-2:]:
         for line in path.read_text(encoding="utf-8").splitlines():
             if not line.strip():
@@ -236,16 +241,28 @@ def platform(system: System, cfg: SecretaryConfig, now: datetime) -> list[Item]:
                 continue
             if started < since:
                 continue
-            outcome = "已自動修好" if inc.get("outcome") == "recovered" else "需要你處理"
-            items.append(
-                Item(
-                    "platform",
-                    inc.get("id", ""),
-                    f"[平台] {_clip(inc.get('detail'), 60)}（{outcome}）",
-                    Urgency.INFO,
-                    detail=inc.get("owner_step", ""),
-                )
+            check = inc.get("check") or inc.get("id", "")
+            count[check] = count.get(check, 0) + 1
+            if check not in latest or started >= latest[check][0]:
+                latest[check] = (started, inc)
+    items: list[Item] = []
+    for check, (_, inc) in sorted(latest.items()):
+        fixed = inc.get("outcome") in ("recovered", "resolved", "observed")
+        n = count[check]
+        if fixed:
+            why = f"過去一天出過 {n} 次狀況" if n > 1 else _clip(inc.get("detail"), 40)
+            title = f"[平台] {check} 目前正常（{why}，已恢復）"
+        else:
+            title = f"[平台] {_clip(inc.get('detail'), 60)}（目前仍需要你處理）"
+        items.append(
+            Item(
+                "platform",
+                inc.get("id", ""),
+                title,
+                Urgency.INFO,
+                detail="" if fixed else inc.get("owner_step", ""),
             )
+        )
     return items
 
 

@@ -1,0 +1,296 @@
+"""Whole-service usage and spend, in plain language.
+
+Answers "整個服務用了多少" from two private ledgers:
+
+- ``quota-daily.csv``: quota readings per provider and window (5h, weekly).
+  ``refresh_from_openclaw`` appends live readings from
+  ``openclaw status --usage --json`` (ChatGPT today); the rest come from
+  screenshots or the Claude app's usage card, typed in with ``record``.
+- ``spend.csv``: money per month. Subscriptions and refunds add up; a
+  ``credits_used`` row is a month-to-date reading, so only the latest one counts.
+
+Nothing is guessed: a provider with no reading is listed under "不知道" with the reason.
+"""
+
+from __future__ import annotations
+
+import csv
+import json
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+QUOTA_FIELDS = [
+    "date",
+    "provider",
+    "window",
+    "purpose",
+    "used_pct",
+    "reset_at",
+    "source",
+    "manual_minutes",
+    "note",
+]
+SPEND_FIELDS = ["month", "item", "kind", "amount_usd", "charged_on", "renewal_date", "note"]
+
+# Providers the workbench uses, with what limits them. Order = report order.
+PROVIDERS = {
+    "chatgpt": "ChatGPT Plus（OpenClaw 主力）",
+    "claude": "Claude Pro",
+    "muse": "Muse",
+    "local": "本機模型",
+}
+WINDOW_NAMES = {"5h": "5 小時", "weekly": "每週", "app": "OpenClaw 分配上限"}
+OPENCLAW_PROVIDER = {"openai": "chatgpt", "anthropic": "claude", "meta": "muse"}
+OPENCLAW_WINDOW = {"5h": "5h", "week": "weekly", "weekly": "weekly"}
+STALE_HOURS = {"5h": 5.0, "weekly": 24.0, "app": 24.0}
+
+
+@dataclass(frozen=True)
+class Budget:
+    normal_usd: float = 60.0
+    max_usd: float = 100.0
+
+
+# --- reading and writing ----------------------------------------------------
+
+
+def _rows(path: Path) -> list[dict]:
+    if not path.exists():
+        return []
+    with path.open(encoding="utf-8-sig", newline="") as fh:
+        return list(csv.DictReader(fh))
+
+
+def _append(path: Path, fields: list[str], rows: list[dict]) -> None:
+    new = not path.exists() or path.stat().st_size == 0
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=fields, extrasaction="ignore")
+        if new:
+            w.writeheader()
+        w.writerows(rows)
+
+
+def _parse_time(text: str) -> datetime | None:
+    try:
+        t = datetime.fromisoformat(text.strip())
+    except (ValueError, AttributeError):
+        return None
+    return t if t.tzinfo else t.replace(tzinfo=UTC)
+
+
+def record_quota(
+    path: Path,
+    now: datetime,
+    provider: str,
+    window: str,
+    used_pct: float,
+    reset_at: str = "",
+    source: str = "manual",
+    note: str = "",
+) -> dict:
+    if not 0 <= used_pct <= 100:
+        raise ValueError(f"used_pct must be within 0-100, got {used_pct}")
+    row = {
+        "date": now.isoformat(timespec="minutes"),
+        "provider": provider,
+        "window": window,
+        "purpose": "daily",
+        "used_pct": f"{used_pct:g}",
+        "reset_at": reset_at,
+        "source": source,
+        "note": note,
+    }
+    _append(path, QUOTA_FIELDS, [row])
+    return row
+
+
+def record_spend(
+    path: Path,
+    month: str,
+    item: str,
+    kind: str,
+    amount_usd: str,
+    charged_on: str = "",
+    note: str = "",
+) -> dict:
+    row = {
+        "month": month,
+        "item": item,
+        "kind": kind,
+        "amount_usd": amount_usd,
+        "charged_on": charged_on,
+        "note": note,
+    }
+    _append(path, SPEND_FIELDS, [row])
+    return row
+
+
+def openclaw_readings(data: dict, now: datetime) -> list[dict]:
+    """Turn ``openclaw status --usage --json`` into ledger rows."""
+    rows = []
+    for prov in (data.get("usage") or {}).get("providers") or []:
+        provider = OPENCLAW_PROVIDER.get(str(prov.get("provider", "")).lower())
+        if not provider:
+            continue
+        for win in prov.get("windows") or []:
+            window = OPENCLAW_WINDOW.get(str(win.get("label", "")).lower())
+            pct = win.get("usedPercent")
+            if window is None or not isinstance(pct, int | float):
+                continue
+            reset = win.get("resetAt")
+            reset_at = (
+                datetime.fromtimestamp(reset / 1000, UTC).isoformat(timespec="minutes")
+                if isinstance(reset, int | float)
+                else ""
+            )
+            rows.append(
+                {
+                    "date": now.isoformat(timespec="minutes"),
+                    "provider": provider,
+                    "window": window,
+                    "purpose": "daily",
+                    "used_pct": f"{pct:g}",
+                    "reset_at": reset_at,
+                    "source": "openclaw",
+                    "note": f"plan={prov.get('plan', '')}",
+                }
+            )
+    return rows
+
+
+def refresh_from_openclaw(path: Path, openclaw_json: str, now: datetime) -> int:
+    rows = openclaw_readings(json.loads(openclaw_json[openclaw_json.find("{") :]), now)
+    _append(path, QUOTA_FIELDS, rows)
+    return len(rows)
+
+
+# --- report -----------------------------------------------------------------
+
+
+def _local(t: datetime, tz: ZoneInfo) -> str:
+    return t.astimezone(tz).strftime("%m/%d %H:%M")
+
+
+def _ago(t: datetime, now: datetime) -> str:
+    mins = int((now - t).total_seconds() // 60)
+    if mins < 60:
+        return f"{max(mins, 0)} 分鐘前"
+    if mins < 48 * 60:
+        return f"{mins // 60} 小時前"
+    return f"{mins // 1440} 天前"
+
+
+def quota_lines(rows: list[dict], now: datetime, tz: ZoneInfo) -> tuple[dict, list[str]]:
+    """Latest reading per (provider, window). Returns {provider: [lines]} and unknowns."""
+    latest: dict[tuple[str, str], tuple[datetime, dict]] = {}
+    for row in rows:
+        t = _parse_time(row.get("date", ""))
+        if t is None or row.get("purpose", "daily") == "eval":
+            continue
+        key = (row.get("provider", "").lower(), row.get("window", ""))
+        if key not in latest or t >= latest[key][0]:
+            latest[key] = (t, row)
+    out: dict[str, list[str]] = {}
+    unknown: list[str] = []
+    for (provider, window), (t, row) in sorted(latest.items()):
+        name = WINDOW_NAMES.get(window, window)
+        cell = (row.get("used_pct") or "").strip()
+        reset = _parse_time(row.get("reset_at", ""))
+        src = row.get("source") or "未記來源"
+        if reset is not None and reset <= now:
+            out.setdefault(provider, []).append(
+                f"{name}：上次讀數 {cell}% 後已在 {_local(reset, tz)} 重置，現在用量不明"
+            )
+            continue
+        if not cell or cell == "unverified":
+            unknown.append(f"{PROVIDERS.get(provider, provider)} {name}：查不到讀數（{src}）")
+            continue
+        used = float(cell)
+        line = f"{name}：已用 {used:g}%，剩 {100 - used:g}%"
+        if reset is not None:
+            line += f"，{_local(reset, tz)} 重置"
+        line += f"（{src}，{_ago(t, now)}）"
+        if now - t > timedelta(hours=STALE_HOURS.get(window, 24)):
+            line += "；讀數已舊，僅供參考"
+        out.setdefault(provider, []).append(line)
+    return out, unknown
+
+
+def _usd(amount: float) -> str:
+    return f"-US${-amount:,.2f}" if amount < 0 else f"US${amount:,.2f}"
+
+
+def spend_summary(rows: list[dict], month: str) -> tuple[float, list[str], list[str]]:
+    """Total USD this month, the lines behind it, and items whose amount is unknown."""
+    total = 0.0
+    lines: list[str] = []
+    unknown: list[str] = []
+    credits: dict[str, dict] = {}
+    for row in rows:
+        if row.get("month") != month:
+            continue
+        kind = row.get("kind", "")
+        if kind == "credits_used":
+            credits[row.get("item", "")] = row  # month-to-date reading: last one wins
+            continue
+        cell = (row.get("amount_usd") or "").strip()
+        if not cell or cell == "unverified":
+            unknown.append(f"{row.get('item')}：金額未記帳")
+            continue
+        amount = float(cell)
+        total += amount
+        lines.append(f"{row.get('item')}：{_usd(amount)}")
+    for item, row in credits.items():
+        cell = (row.get("amount_usd") or "").strip()
+        if not cell or cell == "unverified":
+            unknown.append(f"{item}：查不到")
+            continue
+        amount = float(cell)
+        total += amount
+        lines.append(f"{item}：{_usd(amount)}（截至 {row.get('charged_on') or '未記日期'}）")
+    return total, lines, unknown
+
+
+def report(
+    quota_path: Path, spend_path: Path, now: datetime, tz: ZoneInfo, budget: Budget = Budget()
+) -> str:
+    local_now = now.astimezone(tz)
+    month = local_now.strftime("%Y-%m")
+    quota_rows = _rows(quota_path)
+    seen = {r.get("provider", "").lower() for r in quota_rows}
+    per_provider, unknown = quota_lines(quota_rows, now, tz)
+    total, spend_lines, spend_unknown = spend_summary(_rows(spend_path), month)
+
+    out = [f"整個服務用量（{local_now:%m/%d %H:%M}）", ""]
+    out.append(
+        f"本月花費：已知 US${total:,.2f}；常態預算 US${budget.normal_usd:g}"
+        f"（還有 {_usd(budget.normal_usd - total)}），上限 US${budget.max_usd:g}"
+    )
+    if total >= budget.max_usd:
+        out.append("⚠ 已到上限：不要再開額外用量或買點數")
+    elif total >= budget.normal_usd:
+        out.append("⚠ 已超過常態預算：自動加碼應停止")
+    out += [f"・{line}" for line in spend_lines]
+    out.append("")
+    out.append("各家額度：")
+    for provider, name in PROVIDERS.items():
+        lines = per_provider.pop(provider, [])
+        if lines:
+            out.append(f"{name}")
+            out += [f"・{line}" for line in lines]
+        elif provider == "local":
+            out.append(f"{name}：不計額度、不花錢（只看電腦負載）")
+        elif provider not in seen:
+            unknown.append(f"{name}：帳本沒有讀數")
+    for provider, lines in per_provider.items():
+        out.append(provider)
+        out += [f"・{line}" for line in lines]
+    gaps = unknown + spend_unknown
+    if gaps:
+        out += ["", "不知道的部分："]
+        out += [f"・{g}" for g in gaps]
+    out += ["", "各家百分比不能相加：每家的上限單位不同。"]
+    return "\n".join(out)
