@@ -7,7 +7,7 @@ from ai_workbench.doctor import checks
 from ai_workbench.doctor.config import DoctorConfig, load_config
 from ai_workbench.doctor.engine import Doctor
 from ai_workbench.doctor.model import Status
-from ai_workbench.doctor.notify import Notifier, toast_command
+from ai_workbench.doctor.notify import Notifier, one_line, openclaw_event_command, toast_command
 from ai_workbench.doctor.state import DoctorState, load_state, save_state
 from ai_workbench.doctor.system import CmdResult, HttpResult
 
@@ -25,7 +25,7 @@ class FakeSystem:
         self.restart_rc = 0
         self.tailscale = {"BackendState": "Running"}
         self.serve = '{"TCP": {"443": {}}}'
-        self.models_rc = 0
+        self.models = {"auth": {"oauth": {"profiles": [{"provider": "openai", "status": "ok"}]}}}
         self.gh_rc = 0
         self.gh_installed = True
         self.winget_rc = 0
@@ -80,7 +80,8 @@ class FakeSystem:
             self.tailscale = {"BackendState": "Running"}
             return CmdResult(0)
         if "models status" in joined:
-            return CmdResult(self.models_rc)
+            out = self.models if isinstance(self.models, str) else json.dumps(self.models)
+            return CmdResult(0, out)
         if cmd[1:] == ["auth", "status"]:
             if not self.gh_installed:
                 return CmdResult(-1, err="not found")
@@ -170,12 +171,57 @@ def test_tailscale_states(cfg):
     assert checks.check_tailscale(sys, cfg, None).symptom == "tailscale_serve_missing"
 
 
-def test_model_auth_exit_codes(cfg):
+def oauth(*profiles, routes=()):
+    return {"auth": {"oauth": {"profiles": list(profiles)}, "runtimeAuthRoutes": list(routes)}}
+
+
+def test_model_auth_states(cfg):
     sys = FakeSystem()
-    sys.models_rc = 2
-    assert checks.check_model_auth(sys, cfg, None).status is Status.DEGRADED
-    sys.models_rc = 1
+    sys.models = oauth({"provider": "openai", "status": "expiring"})
+    assert checks.check_model_auth(sys, cfg, None).symptom == "model_auth_expiring"
+    sys.models = oauth({"provider": "openai", "status": "error", "reasonCode": "refresh_failed"})
     assert checks.check_model_auth(sys, cfg, None).symptom == "model_auth_failed"
+    # one broken profile does not matter while another profile of the provider works
+    sys.models = oauth(
+        {"provider": "openai", "status": "ok"},
+        {"provider": "openai", "status": "expired"},
+    )
+    assert checks.check_model_auth(sys, cfg, None).status is Status.OK
+
+
+def test_laptop_case_runtime_unavailable_is_not_a_sign_in_problem(cfg):
+    """2026-12-11: `models status --check` exited 1 because of the codex runtime route,
+    while the ChatGPT sign-in was fine (expires in 10d) and chat worked."""
+    sys, _, doc = make(cfg)
+    sys.models = oauth(
+        {"provider": "openai", "status": "ok", "expiresAt": 1} | {"profileId": "openai:default"},
+        routes=[
+            {
+                "provider": "openai",
+                "runtime": "codex",
+                "status": "unavailable",
+                "authStatus": "usable",
+                "runtimeStatus": "unavailable",
+                "runtimeDetail": 'No enabled plugin owns agent harness "codex"',
+            }
+        ],
+    )
+    r = checks.check_model_auth(sys, cfg, None)
+    assert r.symptom == "model_runtime_unavailable" and r.status is Status.DEGRADED
+    doc.run_once()
+    doc.run_once()
+    assert notified(sys) == []
+    assert not sys.called("-EncodedCommand")
+    logged = [i for i in incidents(cfg) if i["check"] == "model_auth"]
+    assert [i["outcome"] for i in logged] == ["observed"]
+
+
+def test_unreadable_status_never_asks_for_sign_in(cfg):
+    sys, _, doc = make(cfg)
+    sys.models = "Error: something odd"
+    assert checks.check_model_auth(sys, cfg, None).symptom == "model_auth_unknown"
+    doc.run_once()
+    assert notified(sys) == []
 
 
 # ---------------------------------------------------------------- tier 1
@@ -269,7 +315,7 @@ def test_gh_logged_out_escalates_with_one_step_via_openclaw(cfg):
 
 def test_login_problems_are_never_automated(cfg):
     sys, _, doc = make(cfg)
-    sys.models_rc = 1
+    sys.models = oauth({"provider": "openai", "status": "missing"})
     sys.tailscale = {"BackendState": "NeedsLogin"}
     report = doc.run_once()
     escalated = {i.symptom for i in report.incidents if i.outcome == "escalated"}
@@ -296,7 +342,7 @@ def test_disk_low_cleans_temp(cfg):
 
 def test_expiring_login_is_logged_once_without_action(cfg):
     sys, _, doc = make(cfg)
-    sys.models_rc = 2
+    sys.models = oauth({"provider": "openai", "status": "expiring"})
     doc.run_once()
     doc.run_once()
     logged = [i for i in incidents(cfg) if i["symptom"] == "model_auth_expiring"]
@@ -349,3 +395,22 @@ def test_incident_commit_but_no_push_by_default(cfg):
     doc.run_once()
     assert sys.called("commit -m")
     assert not sys.called(" push")
+
+
+def test_openclaw_event_is_one_line_with_flags_first(cfg):
+    sys, _, doc = make(cfg)
+    sys.gh_rc = 1
+    doc.run_once()
+    cmd = notified(sys)[0]
+    assert cmd[1:5] == ["system", "event", "--mode", "now"]
+    assert cmd[-2] == "--text"
+    text = cmd[-1]
+    assert "\n" not in text and not set(text) & set('"%^&|<>')
+    assert "你要做的唯一一步" in text
+
+
+def test_one_line_and_session_key(cfg):
+    assert one_line('a\nb & "c" 100%') == "a。b c 100"
+    cfg.notify_session_key = "agent:main:main"
+    cmd = openclaw_event_command(cfg, "hi")
+    assert cmd[3:7] == ["--mode", "now", "--session-key", "agent:main:main"]

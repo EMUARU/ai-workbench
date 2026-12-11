@@ -37,6 +37,7 @@ cleanup_min_age_days = 1
 [notify]
 notify_openclaw = true   # Gateway 正常時，送進 OpenClaw 主對話
 notify_toast = true      # 同時跳 Windows 通知
+# notify_session_key = "agent:main:main"  # 預設送到主要 agent 的主對話；要指定別的對話才填
 renotify_hours = 6       # 同一個問題多久才再提醒一次
 
 [incidents]

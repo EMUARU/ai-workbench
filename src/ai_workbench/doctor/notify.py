@@ -35,6 +35,29 @@ def toast_command(title: str, body: str) -> list[str]:
     return ["powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded]
 
 
+# openclaw.cmd is a batch file: cmd.exe cuts an argument at a newline and treats
+# these characters specially, so the rest of the command (``--mode now``) was lost
+# and the Gateway fell back to ``next-heartbeat`` ("No enabled ordinary scheduled
+# session job can receive this wake"). Keep the text on one line, free of them.
+_CMD_UNSAFE = str.maketrans({c: " " for c in '"%^&|<>!\r\n\t'})
+
+
+def one_line(text: str, limit: int = 900) -> str:
+    text = text.replace("\n", "。").translate(_CMD_UNSAFE)
+    text = " ".join(text.split())
+    while "。。" in text:
+        text = text.replace("。。", "。")
+    return text[:limit]
+
+
+def openclaw_event_command(cfg: DoctorConfig, text: str) -> list[str]:
+    """Flags go before ``--text`` so nothing after the text can be cut off."""
+    cmd = [cfg.openclaw, "system", "event", "--mode", "now"]
+    if cfg.notify_session_key:
+        cmd += ["--session-key", cfg.notify_session_key]
+    return [*cmd, "--text", text]
+
+
 class Notifier:
     def __init__(self, sys: System, cfg: DoctorConfig, gateway_up: bool = True) -> None:
         self.sys = sys
@@ -48,12 +71,11 @@ class Notifier:
         self._append_file(title, body)
         channels.append("file")
         if self.cfg.notify_openclaw and self.gateway_up:
-            text = (
-                f"[平台自我修復] {title}\n{body}\n"
+            text = one_line(
+                f"[平台自我修復] {title}。{body}。"
                 "請用一兩句白話轉告主人，照抄「你要做的唯一一步」，不要自己執行它。"
             )
-            cmd = [self.cfg.openclaw, "system", "event", "--text", text, "--mode", "now"]
-            if self.sys.run(cmd, 60).rc == 0:
+            if self.sys.run(openclaw_event_command(self.cfg, text), 60).rc == 0:
                 channels.append("openclaw")
         if self.cfg.notify_toast and self.sys.run(toast_command(title, body), 60).rc == 0:
             channels.append("toast")

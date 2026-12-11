@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-11
+
+### Fixed
+
+- 模型登入檢查誤判：改讀 `models status --json`，只有登入資料真的失效才請主人重新登入；Codex 執行路線不可用（但登入正常）只記錄、不通知。
+- 通知沒送到 OpenClaw 主對話：`openclaw.cmd` 會在換行處截斷參數，導致 `--mode now` 遺失；訊息改成一行、旗標放在 `--text` 前面，並可用 `notify_session_key` 指定對話。
+
 ## [0.2.1] - 2026-12-11
 
 ### Fixed

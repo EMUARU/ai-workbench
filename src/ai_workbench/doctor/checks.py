@@ -91,17 +91,73 @@ def check_tailscale(sys: System, cfg: DoctorConfig, _: datetime | None) -> Check
     return CheckResult(name, Status.OK)
 
 
+# Profile states that only a fresh sign-in can fix (OpenClaw auth-credential semantics).
+SIGN_IN_BROKEN = {"refresh_failed", "expired", "missing", "missing_credential"}
+SIGN_IN_OK = {"ok", "expiring", "static"}
+
+
+def _profiles(data: dict) -> list[dict]:
+    raw = ((data.get("auth") or {}).get("oauth") or {}).get("profiles") or []
+    items = raw.values() if isinstance(raw, dict) else raw
+    return [p for p in items if isinstance(p, dict)]
+
+
+def _state(profile: dict) -> str:
+    reason = str(profile.get("reasonCode") or "")
+    return reason if reason in SIGN_IN_BROKEN else str(profile.get("status") or reason)
+
+
 def check_model_auth(sys: System, cfg: DoctorConfig, _: datetime | None) -> CheckResult:
-    """Model sign-in (ChatGPT/Codex) is usable. Uses ``models status --check``: no model call."""
+    """Model sign-in (ChatGPT/Codex) is usable. No model call, no quota used.
+
+    Reads ``openclaw models status --json`` and asks for a new sign-in only when a
+    stored profile is in a state that only a sign-in fixes and no profile of the
+    same provider is still fine. ``models status --check`` is not used for this:
+    it also exits 1 for an unavailable agent runtime or indeterminate readiness
+    while the sign-in is fine (seen on the laptop 2026-12-11).
+    """
     name = "model_auth"
-    res = sys.run([cfg.openclaw, "models", "status", "--check"], 60)
-    if res.rc == 0:
-        return CheckResult(name, Status.OK)
-    if res.rc == 2:
-        return CheckResult(name, Status.DEGRADED, "model_auth_expiring", "模型登入快到期")
+    res = sys.run([cfg.openclaw, "models", "status", "--json"], 60)
     if res.missing or res.timed_out:
         return CheckResult(name, Status.FAIL, "openclaw_cli_broken", "OpenClaw 指令無法執行")
-    return CheckResult(name, Status.FAIL, "model_auth_failed", "模型登入失效或無法使用")
+    try:
+        data = json.loads(res.out)
+        if not isinstance(data, dict):
+            raise ValueError("not an object")
+    except ValueError:
+        # Unknown output is never a reason to ask the owner to sign in again.
+        return CheckResult(
+            name, Status.DEGRADED, "model_auth_unknown", "讀不懂模型登入狀態，先記錄不處理"
+        )
+
+    by_provider: dict[str, set[str]] = {}
+    for prof in _profiles(data):
+        by_provider.setdefault(str(prof.get("provider") or "?"), set()).add(_state(prof))
+    broken = sorted(
+        prov
+        for prov, states in by_provider.items()
+        if states & SIGN_IN_BROKEN and not states & SIGN_IN_OK
+    )
+    if broken:
+        return CheckResult(
+            name, Status.FAIL, "model_auth_failed", f"模型登入失效（{', '.join(broken)}）"
+        )
+    if any("expiring" in states for states in by_provider.values()):
+        return CheckResult(name, Status.DEGRADED, "model_auth_expiring", "模型登入快到期")
+
+    routes = (data.get("auth") or {}).get("runtimeAuthRoutes") or []
+    for route in routes.values() if isinstance(routes, dict) else routes:
+        if not isinstance(route, dict):
+            continue
+        if route.get("runtimeStatus") == "unavailable" and route.get("authStatus") == "usable":
+            detail = str(route.get("runtimeDetail") or route.get("runtimeReason") or "")
+            return CheckResult(
+                name,
+                Status.DEGRADED,
+                "model_runtime_unavailable",
+                f"登入正常，但有一條模型執行路線不可用：{detail}"[:200],
+            )
+    return CheckResult(name, Status.OK)
 
 
 def check_gh(sys: System, cfg: DoctorConfig, _: datetime | None) -> CheckResult:
