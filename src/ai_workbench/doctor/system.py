@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess  # noqa: S404 - commands are fixed lists from the config, never a shell string
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -11,6 +12,9 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Protocol
+
+# Under pythonw (no console) every child .cmd would open its own console window.
+NO_WINDOW = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
 
 
 @dataclass(frozen=True)
@@ -63,6 +67,7 @@ class RealSystem:
                 errors="replace",
                 timeout=timeout_s,
                 check=False,
+                creationflags=NO_WINDOW,
             )
         except subprocess.TimeoutExpired:
             return CmdResult(-2, err="timed out", elapsed_s=time.monotonic() - start)

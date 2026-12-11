@@ -414,3 +414,19 @@ def test_one_line_and_session_key(cfg):
     cfg.notify_session_key = "agent:main:main"
     cmd = openclaw_event_command(cfg, "hi")
     assert cmd[3:7] == ["--mode", "now", "--session-key", "agent:main:main"]
+
+
+def test_subprocess_has_no_window_flag_on_windows(monkeypatch):
+    import subprocess
+
+    from ai_workbench.doctor import system as system_mod
+
+    seen = {}
+
+    def fake_run(cmd, **kw):
+        seen.update(kw)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(system_mod.subprocess, "run", fake_run)
+    system_mod.RealSystem().run(["python3", "-V"], 5)
+    assert seen["creationflags"] == system_mod.NO_WINDOW
