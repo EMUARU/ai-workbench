@@ -24,7 +24,9 @@ class DoctorConfig:
     startup_grace_s: float = 180.0
     max_restarts_per_hour: int = 3
     degraded_before_restart: int = 2
-    allow_doctor_fix: bool = True
+    # openclaw doctor --fix stops the Gateway and on the laptop never finished (2026-12-11:
+    # Gateway down 20 min). Off by default: escalate to the owner instead.
+    allow_doctor_fix: bool = False
 
     check_tailscale_serve: bool = True
     check_gh: bool = True

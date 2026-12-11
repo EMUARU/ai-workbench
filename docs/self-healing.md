@@ -17,7 +17,7 @@
 ## 分級處理
 
 1. **第 1 級：重啟。** Gateway 卡住、沒在跑、連續兩輪變慢或沒就緒時重啟。重啟後一直等到 `/readyz` 真的就緒才算好，所以不會再出現重啟後訊息被退回（"Gateway asked us to retry"）卻當作已修好的情況。
-2. **第 2 級：已知修法。** `openclaw doctor --fix` 後再重啟、`tailscale up`、用 winget 裝回 `gh`、清理 OpenClaw 舊暫存檔。
+2. **第 2 級：已知修法。** `openclaw doctor --fix` 後再重啟（預設關閉：它會先停 Gateway，在筆電上曾 20 分鐘跑不完；`allow_doctor_fix = true` 才會做）、`tailscale up`、用 winget 裝回 `gh`、清理 OpenClaw 舊暫存檔。
 3. **第 3 級：通知主人。** 說明壞在哪、自動試過什麼、主人要做的唯一一步。同一個問題 6 小時內只提醒一次；主人修好後會再說一聲「已恢復」。
 
 安全限制：

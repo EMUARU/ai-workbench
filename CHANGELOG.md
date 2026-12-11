@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-11
+
+### Fixed
+
+- 自我修復預設不再自動執行 `openclaw doctor --fix`（它會先停 Gateway，在筆電上 20 分鐘跑不完，造成手機斷線），重啟無效時改為通知主人；指令逾時時整組程序一起結束（以前只結束 cmd.exe，底下的 node 還在跑）。
+- `install-secretary.ps1` 在 PowerShell 5.1 讀 openclaw 輸出時把中文排程名稱讀壞，導致重複建立排程、沒刪掉舊排程：改用 UTF-8 讀取並以 JSON 的 `name` 比對。
+
 ## [0.4.0] - 2026-12-11
 
 ### Changed

@@ -29,6 +29,9 @@ param(
   [switch] $SkipAutomations
 )
 $ErrorActionPreference = 'Stop'
+# 讀 openclaw 輸出時用 UTF-8，否則 PowerShell 5.1 會把中文排程名稱讀壞（2026-12-11 因此重複建立排程）
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+$OutputEncoding = [Text.UTF8Encoding]::new($false)
 if (-not (Test-Path $Config)) { throw "找不到設定檔：$Config" }
 if (-not (Test-Path $Workspace)) { throw "找不到 OpenClaw workspace：$Workspace" }
 
@@ -76,13 +79,17 @@ Write-Host "白天檢查已在背景執行：$lnk"
 if ($SkipAutomations) { Write-Host '已略過排程建立'; exit 0 }
 
 # 6. 排程
-$existing = (& $OpenClaw automations list --all --json) -join "`n"
+$raw = (& $OpenClaw automations list --all --json) -join "`n"
+if ($LASTEXITCODE -ne 0) { throw '讀不到現有排程（openclaw automations list 失敗）' }
+$parsed = $raw | ConvertFrom-Json
+$allJobs = @(if ($parsed.jobs) { $parsed.jobs } else { $parsed })
+function Find-Jobs([string] $Name) { @($allJobs | Where-Object { $_.name -eq $Name }) }
+
 function Add-Job([string] $Name, [string[]] $JobArgs) {
-  if ($existing -like "*$Name*") {
+  $found = Find-Jobs $Name
+  if ($found.Count -gt 0) {
     if (-not $Recreate) { Write-Host "已存在，略過：$Name"; return }
-    $jobs = $existing | ConvertFrom-Json
-    $list = if ($jobs.jobs) { $jobs.jobs } else { $jobs }
-    foreach ($j in $list) { if ($j.name -eq $Name) { & $OpenClaw automations remove $j.id | Out-Null } }
+    foreach ($j in $found) { & $OpenClaw automations remove $j.id | Out-Null }
   }
   & $OpenClaw automations add --name $Name @JobArgs
   if ($LASTEXITCODE -ne 0) { throw "建立排程失敗：$Name" }
@@ -98,10 +105,9 @@ Add-Job '祕書：晨報' @('--cron', '30 8 * * *', '--tz', $TimeZone, '--sessio
   '--message', (& $brief 'morning' '寫成晨報，不超過 12 行：今天行程、最急的三件事、需要老闆決定的事（附推薦）。'))
 
 # 舊版的「祕書：白天檢查」用觸發腳本，會卡住 Gateway：有的話刪掉
-if ($existing -like '*祕書：白天檢查*') {
-  $jobs = $existing | ConvertFrom-Json
-  $list = if ($jobs.jobs) { $jobs.jobs } else { $jobs }
-  foreach ($j in $list) { if ($j.name -eq '祕書：白天檢查') { & $OpenClaw automations remove $j.id | Out-Null; Write-Host '已移除舊的：祕書：白天檢查' } }
+foreach ($j in (Find-Jobs '祕書：白天檢查')) {
+  & $OpenClaw automations remove $j.id | Out-Null
+  Write-Host '已移除舊的：祕書：白天檢查'
 }
 
 Add-Job '祕書：晚間收尾' @('--cron', '0 21 * * *', '--tz', $TimeZone, '--session', 'main',

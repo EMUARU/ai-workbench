@@ -20,7 +20,7 @@ cli_timeout_s = 150          # openclaw 指令（約 30 秒）超過才記錄「
 startup_grace_s = 180        # 重啟後這段時間內「啟動中」不算故障
 max_restarts_per_hour = 3    # 超過就不再重啟，改通知主人
 degraded_before_restart = 2  # 連續幾輪變慢才重啟
-allow_doctor_fix = true      # 重啟無效時可執行 openclaw doctor --fix
+allow_doctor_fix = false     # 不自動跑 openclaw doctor --fix：它會先停 Gateway，在筆電上曾跑 20 分鐘停不下來
 
 [checks]
 check_tailscale_serve = true
