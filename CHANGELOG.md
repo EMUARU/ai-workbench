@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-11
+
+### Fixed
+
+- Windows PowerShell 5.1 執行 `install-doctor.ps1` 時中文亂碼導致解析錯誤：`.ps1` 改存 UTF-8 with BOM，CI 新增編碼檢查（`scripts/check_ps1_encoding.py`）。
+
 ## [0.2.0] - 2026-12-11
 
 ### Added

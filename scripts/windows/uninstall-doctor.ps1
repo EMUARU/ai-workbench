@@ -1,4 +1,4 @@
-<# 停止並移除平台自我修復（不刪設定、狀態和事件紀錄）。 #>
+﻿<# 停止並移除平台自我修復（不刪設定、狀態和事件紀錄）。 #>
 $ErrorActionPreference = 'Stop'
 $lnk = Join-Path ([Environment]::GetFolderPath('Startup')) 'AI Workbench Doctor.lnk'
 if (Test-Path $lnk) { Remove-Item $lnk }
