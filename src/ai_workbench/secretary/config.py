@@ -1,0 +1,96 @@
+"""Secretary settings, read from TOML (template: config/templates/secretary.example.toml)."""
+
+from __future__ import annotations
+
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+
+@dataclass
+class SecretaryConfig:
+    # [paths]
+    gh: str = "gh"
+    self_command: str = "secretary"  # how the agent calls this CLI (shim path)
+    state_dir: str = "secretary-state"
+    commitments_file: str = "secretary/commitments.jsonl"
+    incident_dir: str = ""
+    doctor_state_dir: str = ""
+    quota_ledger: str = ""
+
+    # [time]
+    timezone: str = "Asia/Taipei"
+    quiet_start: str = "23:00"
+    quiet_end: str = "08:00"
+
+    # [github]
+    github_enabled: bool = True
+    github_login: str = ""
+    github_repos: list[str] = field(default_factory=list)
+
+    # [quota]
+    quota_warn_pct: float = 80.0
+    quota_stop: dict[str, float] = field(default_factory=dict)  # provider -> stop pct
+
+    # [commitments]
+    due_soon_hours: float = 24.0
+    due_now_hours: float = 2.0
+
+    # [mail]
+    mail_enabled: bool = False
+    mail_command: list[str] = field(default_factory=list)
+    vip_senders: list[str] = field(default_factory=list)
+    urgent_keywords: list[str] = field(default_factory=list)
+    mute_senders: list[str] = field(default_factory=list)
+
+    # [calendar]
+    calendar_enabled: bool = False
+    calendar_command: list[str] = field(default_factory=list)
+    remind_before_min: float = 60.0
+
+    # [checkin]
+    max_items_per_push: int = 5
+    ack_timeout_min: float = 90.0
+
+    # [rules]
+    auto: list[str] = field(default_factory=list)
+    ask: list[str] = field(default_factory=list)
+    never: list[str] = field(default_factory=list)
+
+
+_SECTIONS = {
+    "paths": {
+        "gh",
+        "self_command",
+        "state_dir",
+        "commitments_file",
+        "incident_dir",
+        "doctor_state_dir",
+        "quota_ledger",
+    },
+    "time": {"timezone", "quiet_start", "quiet_end"},
+    "github": {"github_enabled", "github_login", "github_repos"},
+    "quota": {"quota_warn_pct", "quota_stop"},
+    "commitments": {"due_soon_hours", "due_now_hours"},
+    "mail": {"mail_enabled", "mail_command", "vip_senders", "urgent_keywords", "mute_senders"},
+    "calendar": {"calendar_enabled", "calendar_command", "remind_before_min"},
+    "checkin": {"max_items_per_push", "ack_timeout_min"},
+    "rules": {"auto", "ask", "never"},
+}
+
+
+def load_config(path: str | Path | None) -> SecretaryConfig:
+    """Load settings; unknown keys are an error so typos do not pass silently."""
+    cfg = SecretaryConfig()
+    if path is None:
+        return cfg
+    data = tomllib.loads(Path(path).read_text(encoding="utf-8"))
+    for section, values in data.items():
+        allowed = _SECTIONS.get(section)
+        if allowed is None:
+            raise ValueError(f"unknown section [{section}]")
+        for key, value in values.items():
+            if key not in allowed:
+                raise ValueError(f"unknown key {section}.{key}")
+            setattr(cfg, key, value)
+    return cfg

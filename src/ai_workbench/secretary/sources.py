@@ -1,0 +1,390 @@
+"""Collectors: each turns one source into Items. No model calls, read-only.
+
+A collector that fails returns one INFO item saying what could not be checked,
+so the brief stays honest instead of silently skipping a source.
+"""
+
+from __future__ import annotations
+
+import csv
+import json
+from collections.abc import Callable, Iterable
+from datetime import datetime, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from ai_workbench.doctor.system import System
+from ai_workbench.secretary.commitments import CommitmentStore
+from ai_workbench.secretary.config import SecretaryConfig
+from ai_workbench.secretary.model import Item, Urgency
+
+Collector = Callable[[System, SecretaryConfig, datetime], list[Item]]
+
+
+class SourceError(RuntimeError):
+    pass
+
+
+def _json_cmd(system: System, cmd: list[str], timeout_s: float = 60) -> object:
+    res = system.run(cmd, timeout_s)
+    if res.missing:
+        raise SourceError(f"找不到指令 {cmd[0]}")
+    if res.timed_out:
+        raise SourceError(f"{cmd[0]} 逾時")
+    if res.rc != 0:
+        raise SourceError(f"{cmd[0]} 失敗：{(res.err or res.out).strip()[:200]}")
+    try:
+        return json.loads(res.out or "null")
+    except json.JSONDecodeError as exc:
+        raise SourceError(f"{cmd[0]} 輸出不是 JSON") from exc
+
+
+def _records(data: object, keys: Iterable[str]) -> list[dict]:
+    """Accept a list, or a dict holding the list under one of ``keys``."""
+    if isinstance(data, list):
+        return [d for d in data if isinstance(d, dict)]
+    if isinstance(data, dict):
+        for key in keys:
+            value = data.get(key)
+            if isinstance(value, list):
+                return [d for d in value if isinstance(d, dict)]
+    return []
+
+
+def _clip(text: object, n: int = 120) -> str:
+    s = " ".join(str(text or "").split())
+    return s if len(s) <= n else s[: n - 1] + "…"
+
+
+# --- GitHub -----------------------------------------------------------------
+
+
+def github(system: System, cfg: SecretaryConfig, now: datetime) -> list[Item]:
+    if not cfg.github_enabled or not cfg.github_login:
+        return []
+    items: list[Item] = []
+    login = cfg.github_login
+    queries = [
+        (f"is:open is:pr review-requested:{login}", Urgency.NORMAL, "等你審查"),
+        (f"is:open assignee:{login} label:urgent", Urgency.URGENT, "急件"),
+        (f"is:open assignee:{login}", Urgency.INFO, "指派給你"),
+    ]
+    seen: set[str] = set()
+    for q, urgency, label in queries:
+        data = _json_cmd(
+            system,
+            [cfg.gh, "api", "-X", "GET", "search/issues", "-f", f"q={q}", "-f", "per_page=30"],
+        )
+        for it in _records(data, ["items"]):
+            url = it.get("html_url", "")
+            if url in seen:
+                continue
+            seen.add(url)
+            repo = url.split("github.com/")[-1].split("/issues/")[0].split("/pull/")[0]
+            items.append(
+                Item(
+                    "github",
+                    url,
+                    f"[{label}] {repo}#{it.get('number')} {_clip(it.get('title'), 80)}",
+                    urgency,
+                    url=url,
+                )
+            )
+    for repo in cfg.github_repos:
+        data = _json_cmd(
+            system,
+            [
+                cfg.gh,
+                "api",
+                "-X",
+                "GET",
+                f"repos/{repo}/actions/runs",
+                "-f",
+                "branch=main",
+                "-f",
+                "status=completed",
+                "-f",
+                "per_page=1",
+            ],
+        )
+        runs = _records(data, ["workflow_runs"])
+        if runs and runs[0].get("conclusion") == "failure":
+            run = runs[0]
+            items.append(
+                Item(
+                    "github",
+                    f"ci:{repo}:{run.get('id')}",
+                    f"[CI 失敗] {repo} main：{_clip(run.get('name'), 40)}",
+                    Urgency.URGENT,
+                    url=run.get("html_url", ""),
+                )
+            )
+    return items
+
+
+# --- Commitments --------------------------------------------------------------
+
+
+def commitments(system: System, cfg: SecretaryConfig, now: datetime) -> list[Item]:
+    items: list[Item] = []
+    for c in CommitmentStore(cfg.commitments_file).open():
+        who = "平台" if c.owner == "platform" else "你"
+        due = c.due_at()
+        if due is None:
+            items.append(Item("commitment", c.id, f"{who}答應：{c.text}", Urgency.INFO))
+            continue
+        left = due - now
+        if left < timedelta(0):
+            items.append(
+                Item(
+                    "commitment",
+                    f"{c.id}:overdue",
+                    f"[已逾期] {who}答應：{c.text}",
+                    Urgency.URGENT,
+                    when=c.due,
+                    detail=f"ID {c.id}",
+                )
+            )
+        elif left <= timedelta(hours=cfg.due_now_hours):
+            items.append(
+                Item(
+                    "commitment",
+                    f"{c.id}:now",
+                    f"[快到期] {who}答應：{c.text}",
+                    Urgency.NORMAL,
+                    when=c.due,
+                    detail=f"ID {c.id}",
+                )
+            )
+        elif left <= timedelta(hours=cfg.due_soon_hours):
+            items.append(
+                Item(
+                    "commitment",
+                    f"{c.id}:soon",
+                    f"[今明兩天] {who}答應：{c.text}",
+                    Urgency.INFO,
+                    when=c.due,
+                    detail=f"ID {c.id}",
+                )
+            )
+        else:
+            items.append(Item("commitment", c.id, f"{who}答應：{c.text}", Urgency.INFO, when=c.due))
+    return items
+
+
+# --- Quota ledger -------------------------------------------------------------
+
+
+def quota(system: System, cfg: SecretaryConfig, now: datetime) -> list[Item]:
+    path = Path(cfg.quota_ledger) if cfg.quota_ledger else None
+    if path is None or not path.exists():
+        return []
+    latest: dict[tuple[str, str], dict] = {}
+    with path.open(encoding="utf-8", newline="") as fh:
+        for row in csv.DictReader(fh):
+            latest[(row.get("provider", ""), row.get("window", ""))] = row
+    items: list[Item] = []
+    week = now.astimezone(ZoneInfo(cfg.timezone)).strftime("%G-W%V")
+    for (provider, window), row in latest.items():
+        try:
+            used = float(row.get("used_pct") or "")
+        except ValueError:
+            continue  # blank or UNVERIFIED: nothing to warn about
+        stop = cfg.quota_stop.get(provider)
+        period = week if window == "weekly" else row.get("date", "")
+        if stop is not None and used >= stop:
+            items.append(
+                Item(
+                    "quota",
+                    f"{provider}:{window}:stop:{period}",
+                    f"[額度] {provider} {window} 已用 {used:.0f}%，到停派門檻 {stop:.0f}%",
+                    Urgency.URGENT,
+                    detail=f"重置：{row.get('reset_at') or '未知'}",
+                )
+            )
+        elif used >= cfg.quota_warn_pct:
+            items.append(
+                Item(
+                    "quota",
+                    f"{provider}:{window}:warn:{period}",
+                    f"[額度] {provider} {window} 已用 {used:.0f}%",
+                    Urgency.NORMAL,
+                    detail=f"重置：{row.get('reset_at') or '未知'}",
+                )
+            )
+    return items
+
+
+# --- Platform health (doctor) ------------------------------------------------
+
+
+def platform(system: System, cfg: SecretaryConfig, now: datetime) -> list[Item]:
+    """Doctor already alerts on its own; here incidents only feed the brief (INFO)."""
+    if not cfg.incident_dir:
+        return []
+    folder = Path(cfg.incident_dir)
+    since = now - timedelta(days=1)
+    items: list[Item] = []
+    for path in sorted(folder.glob("*.jsonl"))[-2:]:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            inc = json.loads(line)
+            try:
+                started = datetime.fromisoformat(inc.get("started_at", ""))
+            except ValueError:
+                continue
+            if started < since:
+                continue
+            outcome = "已自動修好" if inc.get("outcome") == "recovered" else "需要你處理"
+            items.append(
+                Item(
+                    "platform",
+                    inc.get("id", ""),
+                    f"[平台] {_clip(inc.get('detail'), 60)}（{outcome}）",
+                    Urgency.INFO,
+                    detail=inc.get("owner_step", ""),
+                )
+            )
+    return items
+
+
+# --- Mail (gog or any command that prints JSON) ------------------------------
+
+
+def _addr(sender: str) -> str:
+    s = sender.lower()
+    return s[s.find("<") + 1 : s.find(">")] if "<" in s and ">" in s else s.strip()
+
+
+def mail(system: System, cfg: SecretaryConfig, now: datetime) -> list[Item]:
+    if not cfg.mail_enabled or not cfg.mail_command:
+        return []
+    data = _json_cmd(system, cfg.mail_command, 90)
+    vip = [v.lower() for v in cfg.vip_senders]
+    mute = [m.lower() for m in cfg.mute_senders]
+    words = [w.lower() for w in cfg.urgent_keywords]
+    items: list[Item] = []
+    for m in _records(data, ["messages", "threads", "items", "results"]):
+        sender = str(m.get("from") or m.get("sender") or "")
+        subject = str(m.get("subject") or m.get("title") or "(無主旨)")
+        addr = _addr(sender)
+        if any(x in addr for x in mute):
+            continue
+        hay = f"{subject} {m.get('snippet', '')}".lower()
+        if any(x in addr for x in vip):
+            urgency = Urgency.URGENT
+        elif any(w in hay for w in words):
+            urgency = Urgency.NORMAL
+        else:
+            urgency = Urgency.INFO
+        key = str(m.get("id") or m.get("threadId") or f"{addr}|{subject}")
+        items.append(
+            Item(
+                "mail",
+                key,
+                f"[信] {_clip(sender, 40)}：{_clip(subject, 70)}",
+                urgency,
+                detail=_clip(m.get("snippet"), 160),
+                untrusted=True,
+            )
+        )
+    return items
+
+
+# --- Calendar ---------------------------------------------------------------
+
+
+def _event_time(value: object, tz: ZoneInfo) -> datetime | None:
+    if isinstance(value, dict):
+        value = value.get("dateTime") or value.get("date")
+    if not value:
+        return None
+    try:
+        t = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return t if t.tzinfo else t.replace(tzinfo=tz)
+
+
+def calendar(system: System, cfg: SecretaryConfig, now: datetime) -> list[Item]:
+    if not cfg.calendar_enabled or not cfg.calendar_command:
+        return []
+    tz = ZoneInfo(cfg.timezone)
+    data = _json_cmd(system, cfg.calendar_command, 90)
+    events = []
+    for e in _records(data, ["events", "items"]):
+        start, end = _event_time(e.get("start"), tz), _event_time(e.get("end"), tz)
+        if start is None:
+            continue
+        all_day = (
+            isinstance(e.get("start"), dict)
+            and "date" in e["start"]
+            and "dateTime" not in e["start"]
+        )
+        events.append((start, end or start, all_day, e))
+    events.sort(key=lambda x: x[0])
+    items: list[Item] = []
+    timed = [x for x in events if not x[2]]
+    for start, _end, all_day, e in events:
+        eid = str(e.get("id") or f"{start.isoformat()}|{e.get('summary')}")
+        label = "全天" if all_day else start.astimezone(tz).strftime("%m/%d %H:%M")
+        title = f"[行程] {label} {_clip(e.get('summary') or '(無標題)', 60)}"
+        items.append(
+            Item("calendar", eid, title, Urgency.INFO, when=start.isoformat(), untrusted=True)
+        )
+        if not all_day and timedelta(0) <= start - now <= timedelta(minutes=cfg.remind_before_min):
+            mins = int((start - now).total_seconds() // 60)
+            items.append(
+                Item(
+                    "calendar",
+                    f"{eid}:soon",
+                    f"[{mins} 分鐘後] {title[5:]}",
+                    Urgency.NORMAL,
+                    when=start.isoformat(),
+                    untrusted=True,
+                )
+            )
+    latest_end, latest = None, None  # the timed event that ends last so far
+    for start, end, _, e in timed:
+        if latest is not None and start < latest_end:
+            key = f"conflict:{latest.get('id')}:{e.get('id')}"
+            when = start.astimezone(tz).strftime("%m/%d %H:%M")
+            title = (
+                f"[撞期] {_clip(latest.get('summary'), 30)} 與 {_clip(e.get('summary'), 30)}"
+                f"（{when}）"
+            )
+            items.append(
+                Item("calendar", key, title, Urgency.NORMAL, when=start.isoformat(), untrusted=True)
+            )
+        if latest_end is None or end > latest_end:
+            latest_end, latest = end, e
+    return items
+
+
+COLLECTORS: dict[str, Collector] = {
+    "github": github,
+    "commitment": commitments,
+    "quota": quota,
+    "platform": platform,
+    "mail": mail,
+    "calendar": calendar,
+}
+
+
+def collect(system: System, cfg: SecretaryConfig, now: datetime | None = None) -> list[Item]:
+    now = now or system.now()
+    items: list[Item] = []
+    for name, fn in COLLECTORS.items():
+        try:
+            items.extend(fn(system, cfg, now))
+        except Exception as exc:  # noqa: BLE001 - one broken source must not hide the others
+            items.append(
+                Item(
+                    "secretary",
+                    f"error:{name}",
+                    f"無法檢查 {name}：{_clip(exc, 120)}",
+                    Urgency.INFO,
+                )
+            )
+    return items
