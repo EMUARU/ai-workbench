@@ -183,3 +183,33 @@ def test_refresh_result_is_kept_for_the_report(tmp_path):
     run(["usage", "--refresh"], FakeSystem(rc=-2), cfg)
     out = run(["usage"], FakeSystem(), cfg)[1]
     assert "上次自動讀 OpenClaw：12/11 22:00 OpenClaw 額度讀取失敗（逾時）" in out
+
+
+def test_personal_spend_is_shown_but_not_counted(tmp_path):
+    s = tmp_path / "spend.csv"
+    s.write_text(
+        "month,item,kind,amount_usd,charged_on,renewal_date,note\n2026-12,舊列,other,1,,,\n",
+        encoding="utf-8",
+    )
+    usage.record_spend(s, "2026-12", "Muse", "subscription", "5")  # old header: rewritten
+    usage.record_spend(
+        s,
+        "2026-12",
+        "Claude API（草個人）",
+        "credits_used",
+        "35.31",
+        "2026-12-11",
+        scope="personal",
+    )
+    usage.record_spend(s, "2026-12", "Claude API（平台）", "other", "2")
+    text = usage.report(tmp_path / "q.csv", s, NOW, TPE)
+    assert "本月平台花費：已知 US$8.00" in text
+    assert "你個人的用量（只顯示，不算進上面的總額）：US$35.31" in text
+    assert usage._rows(s)[0]["scope"] == ""  # old rows default to platform
+
+
+def test_cli_spend_personal_flag(tmp_path):
+    cfg = SecretaryConfig(quota_ledger=str(tmp_path / "quota-daily.csv"), github_enabled=False)
+    run(["usage", "spend", "Claude API", "other", "10", "--personal"], FakeSystem(), cfg)
+    out = run(["usage"], FakeSystem(), cfg)[1]
+    assert "本月平台花費：已知 US$0.00" in out and "US$10.00" in out

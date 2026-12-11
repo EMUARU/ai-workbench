@@ -11,7 +11,7 @@
     orders [--write AGENTS.md]   standing orders for the OpenClaw workspace
     usage [--refresh]  whole-service usage and spend in plain language
     usage quota PROVIDER WINDOW PCT [--reset ISO] [--source S]   add a reading
-    usage spend ITEM KIND AMOUNT_USD [--month YYYY-MM] [--on DATE]   add money
+    usage spend ITEM KIND AMOUNT_USD [--personal] [--month YYYY-MM] [--on DATE]   add money
 
 The config path can also come from AI_WORKBENCH_SECRETARY_CONFIG.
 """
@@ -88,6 +88,11 @@ def _parser() -> argparse.ArgumentParser:
     us.add_argument("--month", default="")
     us.add_argument("--on", default="")
     us.add_argument("--note", default="")
+    us.add_argument(
+        "--personal",
+        action="store_true",
+        help="the owner's own use: shown, not counted in the platform total",
+    )
     return p
 
 
@@ -142,7 +147,16 @@ def _usage(args: argparse.Namespace, system: System, cfg: SecretaryConfig) -> tu
     if args.action == "spend":
         month = args.month or now.astimezone(tz).strftime("%Y-%m")
         on = args.on or now.astimezone(tz).date().isoformat()
-        usage.record_spend(spend_path, month, args.item, args.kind, args.amount_usd, on, args.note)
+        usage.record_spend(
+            spend_path,
+            month,
+            args.item,
+            args.kind,
+            args.amount_usd,
+            on,
+            args.note,
+            "personal" if args.personal else "platform",
+        )
         return 0, f"已記錄 {month} {args.item} US${args.amount_usd}"
     note = refresh_usage(system, cfg) + "\n\n" if args.refresh else ""
     budget = usage.Budget(cfg.budget_normal_usd, cfg.budget_max_usd)
