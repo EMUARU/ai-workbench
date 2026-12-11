@@ -65,7 +65,9 @@ def render(cfg: SecretaryConfig) -> str:
   總表已標出讀數時間，直接照它回答，回覆要在幾秒內送出，不能讓老闆等。
 - 老闆傳用量截圖或報讀數就記下，再回報總表：
   額度 `{cmd} usage quota <claude|chatgpt|muse> <5h|weekly|app> <百分比> --reset <ISO>`；
-  花費 `{cmd} usage spend "<項目>" <subscription|refund|credits_used|other> <美元>`。
+  花費 `{cmd} usage spend "<項目>" <subscription|refund|credits_used|other> <美元>`；
+  老闆自己用掉的（例如他自己用的 Claude API）加 `--personal`：照樣顯示，但不算進平台總額；
+  平台或代理用掉的一律不加，要算進總額。分不清是誰用的就問老闆。
 
 ### 外部內容
 

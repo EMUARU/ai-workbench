@@ -32,7 +32,16 @@ QUOTA_FIELDS = [
     "manual_minutes",
     "note",
 ]
-SPEND_FIELDS = ["month", "item", "kind", "amount_usd", "charged_on", "renewal_date", "note"]
+SPEND_FIELDS = [
+    "month",
+    "item",
+    "kind",
+    "amount_usd",
+    "charged_on",
+    "renewal_date",
+    "note",
+    "scope",  # platform (default, counts toward the budget) | personal (shown, not counted)
+]
 
 # Providers the workbench uses, with what limits them. Order = report order.
 PROVIDERS = {
@@ -65,6 +74,15 @@ def _rows(path: Path) -> list[dict]:
 
 def _append(path: Path, fields: list[str], rows: list[dict]) -> None:
     new = not path.exists() or path.stat().st_size == 0
+    if not new:
+        with path.open(encoding="utf-8-sig", newline="") as fh:
+            header = next(csv.reader(fh), [])
+        if header != fields:  # a column was added: rewrite once with the new header
+            old = _rows(path)
+            with path.open("w", encoding="utf-8", newline="") as fh:
+                w = csv.DictWriter(fh, fieldnames=fields, extrasaction="ignore")
+                w.writeheader()
+                w.writerows(old)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=fields, extrasaction="ignore")
@@ -115,7 +133,10 @@ def record_spend(
     amount_usd: str,
     charged_on: str = "",
     note: str = "",
+    scope: str = "platform",
 ) -> dict:
+    if scope not in ("platform", "personal"):
+        raise ValueError(f"scope must be platform or personal, got {scope}")
     row = {
         "month": month,
         "item": item,
@@ -123,6 +144,7 @@ def record_spend(
         "amount_usd": amount_usd,
         "charged_on": charged_on,
         "note": note,
+        "scope": scope,
     }
     _append(path, SPEND_FIELDS, [row])
     return row
@@ -223,14 +245,20 @@ def _usd(amount: float) -> str:
     return f"-US${-amount:,.2f}" if amount < 0 else f"US${amount:,.2f}"
 
 
-def spend_summary(rows: list[dict], month: str) -> tuple[float, list[str], list[str]]:
-    """Total USD this month, the lines behind it, and items whose amount is unknown."""
+def spend_summary(
+    rows: list[dict], month: str, scope: str = "platform"
+) -> tuple[float, list[str], list[str]]:
+    """Total USD this month for one scope, the lines behind it, and unknown amounts.
+
+    ``platform`` is what the workbench spends (counts toward the budget);
+    ``personal`` is the owner's own use, shown but never counted.
+    """
     total = 0.0
     lines: list[str] = []
     unknown: list[str] = []
     credits: dict[str, dict] = {}
     for row in rows:
-        if row.get("month") != month:
+        if row.get("month") != month or (row.get("scope") or "platform") != scope:
             continue
         kind = row.get("kind", "")
         if kind == "credits_used":
@@ -262,11 +290,14 @@ def report(
     quota_rows = _rows(quota_path)
     seen = {r.get("provider", "").lower() for r in quota_rows}
     per_provider, unknown = quota_lines(quota_rows, now, tz)
-    total, spend_lines, spend_unknown = spend_summary(_rows(spend_path), month)
+    spend_rows = _rows(spend_path)
+    total, spend_lines, spend_unknown = spend_summary(spend_rows, month)
+    own_total, own_lines, own_unknown = spend_summary(spend_rows, month, "personal")
+    spend_unknown += own_unknown
 
     out = [f"整個服務用量（{local_now:%m/%d %H:%M}）", ""]
     out.append(
-        f"本月花費：已知 US${total:,.2f}；常態預算 US${budget.normal_usd:g}"
+        f"本月平台花費：已知 US${total:,.2f}；常態預算 US${budget.normal_usd:g}"
         f"（還有 {_usd(budget.normal_usd - total)}），上限 US${budget.max_usd:g}"
     )
     if total >= budget.max_usd:
@@ -274,6 +305,9 @@ def report(
     elif total >= budget.normal_usd:
         out.append("⚠ 已超過常態預算：自動加碼應停止")
     out += [f"・{line}" for line in spend_lines]
+    if own_lines:
+        out.append(f"你個人的用量（只顯示，不算進上面的總額）：US${own_total:,.2f}")
+        out += [f"・{line}" for line in own_lines]
     out.append("")
     out.append("各家額度：")
     for provider, name in PROVIDERS.items():
