@@ -1,7 +1,7 @@
 ﻿<#
 .SYNOPSIS
   安裝祕書：裝好 Python 套件、建立 secretary 指令、把祕書規則寫進 OpenClaw 的 AGENTS.md，
-  用 openclaw automations 建立三個排程（晨報、晚間收尾、週回顧），
+  用 secretary jobs 建立 OpenClaw 的三個排程（晨報、晚間收尾、週回顧），
   白天檢查則在 OpenClaw 外面背景執行（登入 Windows 時自動啟動）。
 
 .DESCRIPTION
@@ -22,9 +22,7 @@ param(
   [Parameter(Mandatory)] [string] $Workspace,
   [string] $VenvDir  = 'D:\AI_Workbench\doctor-venv',
   [string] $BinDir   = 'D:\AI_Workbench\bin',
-  [string] $OpenClaw = 'D:\AI_Workbench\runtime\node\openclaw.cmd',
   [string] $Python   = 'py',
-  [string] $TimeZone = 'Asia/Taipei',
   [switch] $Recreate,
   [switch] $SkipAutomations
 )
@@ -78,43 +76,12 @@ Write-Host "白天檢查已在背景執行：$lnk"
 
 if ($SkipAutomations) { Write-Host '已略過排程建立'; exit 0 }
 
-# 6. 排程
-$raw = (& $OpenClaw automations list --all --json) -join "`n"
-if ($LASTEXITCODE -ne 0) { throw '讀不到現有排程（openclaw automations list 失敗）' }
-$parsed = $raw | ConvertFrom-Json
-$allJobs = @(if ($parsed.jobs) { $parsed.jobs } else { $parsed })
-function Find-Jobs([string] $Name) { @($allJobs | Where-Object { $_.name -eq $Name }) }
-
-function Add-Job([string] $Name, [string[]] $JobArgs) {
-  $found = Find-Jobs $Name
-  if ($found.Count -gt 0) {
-    if (-not $Recreate) { Write-Host "已存在，略過：$Name"; return }
-    foreach ($j in $found) { & $OpenClaw automations remove $j.id | Out-Null }
-  }
-  & $OpenClaw automations add --name $Name @JobArgs
-  if ($LASTEXITCODE -ne 0) { throw "建立排程失敗：$Name" }
-  Write-Host "已建立：$Name"
-}
-
-$brief = {
-  param([string] $Kind, [string] $Ask)
-  "執行 $shim brief --kind $Kind 取得素材，依 AGENTS.md 的祕書規則寫給老闆。$Ask 給出最終回覆之前，先執行素材最後一行的 ack 指令。素材完全沒有事項時，先 ack 再回覆 NO_REPLY。"
-}
-
-Add-Job '祕書：晨報' @('--cron', '30 8 * * *', '--tz', $TimeZone, '--session', 'main',
-  '--message', (& $brief 'morning' '寫成晨報，不超過 12 行：今天行程、最急的三件事、需要老闆決定的事（附推薦）。'))
-
-# 舊版的「祕書：白天檢查」用觸發腳本，會卡住 Gateway：有的話刪掉
-foreach ($j in (Find-Jobs '祕書：白天檢查')) {
-  & $OpenClaw automations remove $j.id | Out-Null
-  Write-Host '已移除舊的：祕書：白天檢查'
-}
-
-Add-Job '祕書：晚間收尾' @('--cron', '0 21 * * *', '--tz', $TimeZone, '--session', 'main',
-  '--message', (& $brief 'evening' '寫成晚間收尾，不超過 8 行：今天完成了什麼、還沒完成的承諾、明天第一件事；逾期的事問老闆要延後還是放掉（附推薦）。'))
-
-Add-Job '祕書：週回顧' @('--cron', '0 20 * * 0', '--tz', $TimeZone, '--session', 'main',
-  '--message', (& $brief 'weekly' '寫成週回顧，不超過 12 行：本週完成、拖延最久的承諾、平台出過的問題、額度使用、下週建議的三件事。'))
+# 6. 排程（晨報、晚間收尾、週回顧）：由 Python 比對與建立，已存在就略過、重複的會刪掉
+#    （以前在 PowerShell 比對中文名稱，0.4.x 在筆電上兩次重複建立排程）
+$jobArgs = @('jobs')
+if ($Recreate) { $jobArgs += '--recreate' }
+& $shim @jobArgs
+if ($LASTEXITCODE -ne 0) { throw '建立排程失敗，請看上面的訊息' }
 
 Write-Host ''
-Write-Host '完成。要在手機收到推播：用手機瀏覽器開 OpenClaw 網頁，加到主畫面，從主畫面打開後到 Settings → Notifications 開啟通知。'
+Write-Host '完成。手機推播：在手機裝 ntfy App，訂閱 secretary.toml [push] 的 ntfy_topic，再執行 secretary push "測試" 確認。'

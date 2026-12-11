@@ -322,3 +322,128 @@ def test_quiet_checkin_does_not_touch_openclaw(cfg):
     sys = FakeSystem()
     assert json.loads(run(["checkin", "--notify"], sys, cfg)[1])["fire"] is False
     assert sys.calls == []
+
+
+# --- phone push (ntfy) --------------------------------------------------------
+
+
+@pytest.fixture
+def sent(monkeypatch):
+    from ai_workbench.secretary import push
+
+    calls = []
+
+    def fake(url, body, headers, timeout_s):
+        calls.append((url, json.loads(body.decode("utf-8")), headers))
+        return 200
+
+    monkeypatch.setattr(push, "SEND", fake)
+    return calls
+
+
+def _push_cfg(cfg):
+    cfg.ntfy_enabled = True
+    cfg.ntfy_topic = "secret-topic"
+    cfg.ntfy_click = "https://laptop.example.ts.net/"
+    return cfg
+
+
+def test_checkin_pushes_short_title_after_openclaw(cfg, sent):
+    _push_cfg(cfg)
+    sys = FakeSystem(outputs={"system event": (0, "")})
+    run(
+        ["commit", "add", "回覆報價給王先生", "--due", "2026-12-11T10:00"], sys, cfg
+    )  # overdue -> urgent
+    res = json.loads(run(["checkin", "--notify"], sys, cfg)[1])
+    assert res["pushed"]
+    url, body, headers = sent[0]
+    assert url == "https://ntfy.sh" and body["topic"] == "secret-topic"
+    assert body["title"] == "祕書：1 件新事，1 件急" and body["priority"] == 4
+    assert body["click"] == "https://laptop.example.ts.net/"
+    assert "報價" not in json.dumps(body, ensure_ascii=False)  # no content leaves the laptop
+    assert "Authorization" not in headers
+
+
+def test_no_push_when_openclaw_fails_or_push_off(cfg, sent):
+    _push_cfg(cfg)
+    run(["commit", "add", "x", "--due", "+1h"], FakeSystem(), cfg)
+    assert "pushed" not in json.loads(run(["checkin", "--notify"], FakeSystem(), cfg)[1])
+    cfg.ntfy_enabled = False
+    ok = FakeSystem(outputs={"system event": (0, "")})
+    assert json.loads(run(["checkin", "--notify"], ok, cfg)[1])["pushed"] is False
+    assert sent == []
+
+
+def test_push_failure_is_not_fatal(cfg, monkeypatch):
+    from ai_workbench.secretary import push
+
+    def boom(*_a):
+        raise OSError("offline")
+
+    monkeypatch.setattr(push, "SEND", boom)
+    assert push.send(_push_cfg(cfg), "x") is False
+    assert run(["push", "測試"], FakeSystem(), cfg)[0] == 1
+
+
+def test_push_command_and_brief_push(cfg, sent):
+    _push_cfg(cfg)
+    cfg.ntfy_token = "tok"
+    assert run(["push", "測試", "--priority", "9"], FakeSystem(), cfg) == (0, "已推播")
+    assert sent[0][1]["priority"] == 5 and sent[0][2]["Authorization"] == "Bearer tok"
+    run(["brief"], FakeSystem(), cfg)  # nothing to report -> no push
+    assert len(sent) == 1
+    run(["commit", "add", "x", "--due", "+30m"], FakeSystem(), cfg)
+    run(["brief", "--kind", "evening"], FakeSystem(), cfg)
+    assert sent[-1][1]["title"] == "祕書：晚間收尾"
+
+
+# --- OpenClaw automations ----------------------------------------------------
+
+JOBS_JSON = "🦞 OpenClaw 2026.12.8\n" + json.dumps(
+    {
+        "jobs": [
+            {"id": "a1", "name": "祕書：晨報"},
+            {"id": "a2", "name": "祕書：晨報"},
+            {"id": "b1", "name": "祕書：白天檢查"},
+            {"id": "c1", "name": "Memory Dreaming"},
+        ]
+    },
+    ensure_ascii=False,
+)
+
+
+def test_jobs_sync_skips_existing_removes_dupes_and_old(cfg):
+    sys = FakeSystem(
+        outputs={
+            "automations list": (0, JOBS_JSON),
+            "automations remove": (0, ""),
+            "automations add": (0, ""),
+        }
+    )
+    code, out = run(["jobs"], sys, cfg)
+    assert code == 0
+    removed = [c[-1] for c in sys.calls if c[1:3] == ["automations", "remove"]]
+    added = [c[c.index("--name") + 1] for c in sys.calls if c[1:3] == ["automations", "add"]]
+    assert sorted(removed) == ["a2", "b1"]
+    assert added == ["祕書：晚間收尾", "祕書：週回顧"]
+    add = next(c for c in sys.calls if c[1:3] == ["automations", "add"])
+    assert add[add.index("--tz") + 1] == "Asia/Taipei" and "--session" in add
+
+
+def test_jobs_sync_creates_nothing_when_list_unreadable(cfg):
+    sys = FakeSystem(outputs={"automations list": (0, "Gateway busy, try again")})
+    code, out = run(["jobs"], sys, cfg)
+    assert code == 1 and not any("add" in c for c in sys.calls)
+
+
+def test_jobs_recreate_replaces(cfg):
+    sys = FakeSystem(
+        outputs={
+            "automations list": (0, JOBS_JSON),
+            "automations remove": (0, ""),
+            "automations add": (0, ""),
+        }
+    )
+    run(["jobs", "--recreate"], sys, cfg)
+    removed = [c[-1] for c in sys.calls if c[1:3] == ["automations", "remove"]]
+    assert sorted(removed) == ["a1", "a2", "b1"]
