@@ -37,6 +37,7 @@ class DoctorConfig:
 
     notify_openclaw: bool = True
     notify_toast: bool = True
+    notify_session_key: str = ""  # empty: the agent's main session
     renotify_hours: float = 6.0
 
     incident_git_commit: bool = False
@@ -68,7 +69,7 @@ _SECTIONS = {
     },
     "checks": {"check_tailscale_serve", "check_gh", "check_model_auth"},
     "disk": {"disk_paths", "disk_warn_gb", "disk_fail_gb", "cleanup_dirs", "cleanup_min_age_days"},
-    "notify": {"notify_openclaw", "notify_toast", "renotify_hours"},
+    "notify": {"notify_openclaw", "notify_toast", "notify_session_key", "renotify_hours"},
     "incidents": {"incident_git_commit", "incident_git_push"},
     "schedule": {"interval_s"},
 }
