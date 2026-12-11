@@ -1,6 +1,6 @@
 # OpenClaw plugins
 
-平台自己的擴充（路由、帳本、記憶、任務單、提示注入隔離）做成 OpenClaw plugin 放在這裡。
+平台自己的擴充（跨家分派與帳本、任務單、受污染規則）做成 OpenClaw plugin 放在這裡。OpenClaw 已內建的功能（記憶、換模型、注入標記等）不重寫。
 
 規則：
 
