@@ -97,13 +97,34 @@ def _ledgers(cfg: SecretaryConfig) -> tuple[Path, Path]:
     return quota, spend
 
 
+REFRESH_TIMEOUT_S = 600  # `openclaw status --usage` took 3-4 minutes on the laptop (2026-12-11)
+
+
 def refresh_usage(system: System, cfg: SecretaryConfig) -> str:
-    """Append OpenClaw's live quota readings to the ledger. Returns a short note."""
-    res = system.run([cfg.openclaw, "status", "--usage", "--json"], 300)
+    """Append OpenClaw's live quota readings to the ledger. Returns a short note.
+
+    The note is also kept in ``state_dir/usage-refresh.txt``: the background
+    watcher has no console, so a failure would otherwise go unseen.
+    """
+    res = system.run([cfg.openclaw, "status", "--usage", "--json"], REFRESH_TIMEOUT_S)
     if res.rc != 0 or "{" not in res.out:
-        return f"OpenClaw 額度讀取失敗（{'逾時' if res.timed_out else res.rc}），以下用帳本舊讀數"
-    n = usage.refresh_from_openclaw(_ledgers(cfg)[0], res.out, system.now())
-    return f"已從 OpenClaw 讀到 {n} 筆即時額度"
+        why = "逾時" if res.timed_out else f"結束碼 {res.rc}"
+        note = f"OpenClaw 額度讀取失敗（{why}），以下用帳本舊讀數"
+    else:
+        n = usage.refresh_from_openclaw(_ledgers(cfg)[0], res.out, system.now())
+        note = f"已從 OpenClaw 讀到 {n} 筆即時額度"
+    stamp = system.now().astimezone(ZoneInfo(cfg.timezone)).strftime("%m/%d %H:%M")
+    path = Path(cfg.state_dir) / "usage-refresh.txt"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"{stamp} {note}\n", encoding="utf-8")
+    return note
+
+
+def _last_refresh(cfg: SecretaryConfig) -> str:
+    path = Path(cfg.state_dir) / "usage-refresh.txt"
+    if not path.exists():
+        return ""
+    return f"上次自動讀 OpenClaw：{path.read_text(encoding='utf-8').strip()}"
 
 
 def _usage(args: argparse.Namespace, system: System, cfg: SecretaryConfig) -> tuple[int, str]:
@@ -125,7 +146,9 @@ def _usage(args: argparse.Namespace, system: System, cfg: SecretaryConfig) -> tu
         return 0, f"已記錄 {month} {args.item} US${args.amount_usd}"
     note = refresh_usage(system, cfg) + "\n\n" if args.refresh else ""
     budget = usage.Budget(cfg.budget_normal_usd, cfg.budget_max_usd)
-    return 0, note + usage.report(quota_path, spend_path, now, tz, budget)
+    text = note + usage.report(quota_path, spend_path, now, tz, budget)
+    last = "" if args.refresh else _last_refresh(cfg)
+    return 0, text + (f"\n{last}" if last else "")
 
 
 def run(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[int, str]:

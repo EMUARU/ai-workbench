@@ -172,3 +172,14 @@ def test_platform_reports_latest_state_per_check(tmp_path):
         "[平台] model_auth 目前正常（過去一天出過 2 次狀況，已恢復）",
     ]
     assert items[1].detail == ""
+
+
+def test_refresh_result_is_kept_for_the_report(tmp_path):
+    cfg = SecretaryConfig(
+        quota_ledger=str(tmp_path / "quota-daily.csv"),
+        state_dir=str(tmp_path / "state"),
+        github_enabled=False,
+    )
+    run(["usage", "--refresh"], FakeSystem(rc=-2), cfg)
+    out = run(["usage"], FakeSystem(), cfg)[1]
+    assert "上次自動讀 OpenClaw：12/11 22:00 OpenClaw 額度讀取失敗（逾時）" in out
