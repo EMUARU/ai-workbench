@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-11
+
+### Fixed
+
+- 背景執行的 doctor／祕書每次呼叫 `openclaw.cmd` 都會跳出空白黑視窗：子程序改用 `CREATE_NO_WINDOW`（只在 Windows）。
+
 ## [0.3.0] - 2026-12-11
 
 ### Added
