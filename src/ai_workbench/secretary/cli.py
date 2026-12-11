@@ -1,7 +1,8 @@
 """Command line: ``python -m ai_workbench.secretary <command> [--config FILE]``.
 
     observe            list everything found now (JSON with --json)
-    checkin            JSON {fire, message, batch}; for the OpenClaw trigger script
+    checkin [--notify] JSON {fire, message, batch}; --notify hands new items to OpenClaw
+    watch              checkin --notify every checkin.interval_min minutes (background)
     brief [--kind K]   digest material (morning|evening|weekly), Markdown
     ack BATCH          mark a delivered batch as told
     commit add|list|done|drop|snooze
@@ -16,6 +17,7 @@ import argparse
 import json
 import os
 import sys
+import time
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -24,6 +26,7 @@ from ai_workbench.secretary import orders
 from ai_workbench.secretary.commitments import CommitmentStore, parse_when
 from ai_workbench.secretary.config import SecretaryConfig, load_config
 from ai_workbench.secretary.engine import Secretary, State
+from ai_workbench.secretary.notify import hand_to_agent
 from ai_workbench.secretary.sources import collect
 
 ENV = "AI_WORKBENCH_SECRETARY_CONFIG"
@@ -35,7 +38,9 @@ def _parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="cmd", required=True)
     o = sub.add_parser("observe")
     o.add_argument("--json", action="store_true")
-    sub.add_parser("checkin")
+    ck = sub.add_parser("checkin")
+    ck.add_argument("--notify", action="store_true")
+    sub.add_parser("watch")
     b = sub.add_parser("brief")
     b.add_argument("--kind", choices=["morning", "evening", "weekly"], default="morning")
     a = sub.add_parser("ack")
@@ -72,11 +77,26 @@ def run(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[int, str
             f"{int(i.urgency)} {i.source:10} {i.title}" for i in items
         ) or "（沒有事項）"
 
+    if args.cmd == "watch":
+        while True:
+            try:
+                code, out = run(["checkin", "--notify"], system, cfg)
+                if '"fire": true' in out:
+                    print(out, flush=True)
+            except Exception as exc:  # noqa: BLE001 - the watcher itself must never die
+                print(f"secretary checkin failed: {exc!r}", file=sys.stderr, flush=True)
+            time.sleep(cfg.interval_min * 60)
+
     if args.cmd in ("checkin", "brief", "ack"):
         state = State.load(state_path)
         sec = Secretary(cfg, state)
         if args.cmd == "checkin":
             result = sec.checkin(collect(system, cfg, now), now)
+            if args.notify and result["fire"]:
+                result["notified"] = hand_to_agent(system, cfg, result["message"])
+                if not result["notified"]:
+                    # OpenClaw is down: forget the batch so the next round offers it again.
+                    sec.state.pending.pop(result["batch"], None)
             out = json.dumps(result, ensure_ascii=False)
         elif args.cmd == "brief":
             out = sec.brief(collect(system, cfg, now), now, args.kind)["markdown"]

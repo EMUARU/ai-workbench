@@ -17,11 +17,13 @@
 ## 怎麼運作
 
 ```text
-每 30 分鐘  觸發腳本 → secretary checkin（Python，收集＋比對）
-              ├─ 沒有新事 → fire:false，結束（不跑模型）
-              └─ 有新事   → 主對話跑一輪：寫短訊 → 推播到手機 → secretary ack
-08:30 / 21:00 / 週日 20:00 → secretary brief → 寫晨報／收尾／週回顧 → ack
+每 30 分鐘  背景程序 secretary watch → checkin（Python，收集＋比對，約 4 秒）
+              ├─ 沒有新事 → 結束（不碰 OpenClaw、不跑模型）
+              └─ 有新事   → openclaw system event → 主對話跑一輪：先 ack → 寫短訊 → 推播到手機
+08:30 / 21:00 / 週日 20:00（OpenClaw 排程）→ secretary brief → 先 ack → 寫晨報／收尾／週回顧
 ```
+
+白天檢查不用 OpenClaw 的觸發腳本：在 2026.12.8 上每次評估都讓 Gateway 卡住約 3 分鐘（2026-12-11 實測）。
 
 急迫程度：`0` 只進晨報、`1` 白天推、`2` 白天推且放最前、`3` 安靜時段也推。
 
@@ -71,7 +73,8 @@ secretary commit snooze C1211-1 --due +2d
 
 ```text
 secretary observe [--json]      現在看到的所有事項
-secretary checkin               觸發腳本用：有新事才 fire
+secretary checkin [--notify]    有新事才 fire；--notify 交給 OpenClaw 代理
+secretary watch                 背景常駐，每 30 分鐘 checkin --notify
 secretary brief --kind morning  晨報素材（evening / weekly）
 secretary ack <批次>            代理送出後確認
 secretary orders --write AGENTS.md

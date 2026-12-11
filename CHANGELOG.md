@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-11
+
+### Changed
+
+- 祕書的白天檢查改成在 OpenClaw 外面背景執行（`secretary watch`，登入時自動啟動），有新事才用 `openclaw system event` 叫代理。舊做法用 automations 觸發腳本，在 OpenClaw 2026.12.8 每次評估都讓 Gateway 卡住約 3 分鐘、手機一直重新連線。安裝腳本會移除舊的「祕書：白天檢查」排程。
+
 ## [0.3.2] - 2026-12-11
 
 ### Fixed

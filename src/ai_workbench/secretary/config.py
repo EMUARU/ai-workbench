@@ -11,6 +11,7 @@ from pathlib import Path
 class SecretaryConfig:
     # [paths]
     gh: str = "gh"
+    openclaw: str = "openclaw"
     self_command: str = "secretary"  # how the agent calls this CLI (shim path)
     state_dir: str = "secretary-state"
     commitments_file: str = "secretary/commitments.jsonl"
@@ -49,6 +50,8 @@ class SecretaryConfig:
     remind_before_min: float = 60.0
 
     # [checkin]
+    interval_min: float = 30.0
+    session_key: str = ""  # empty: the agent's main session
     max_items_per_push: int = 5
     ack_timeout_min: float = 90.0
 
@@ -61,6 +64,7 @@ class SecretaryConfig:
 _SECTIONS = {
     "paths": {
         "gh",
+        "openclaw",
         "self_command",
         "state_dir",
         "commitments_file",
@@ -74,7 +78,7 @@ _SECTIONS = {
     "commitments": {"due_soon_hours", "due_now_hours"},
     "mail": {"mail_enabled", "mail_command", "vip_senders", "urgent_keywords", "mute_senders"},
     "calendar": {"calendar_enabled", "calendar_command", "remind_before_min"},
-    "checkin": {"max_items_per_push", "ack_timeout_min"},
+    "checkin": {"interval_min", "session_key", "max_items_per_push", "ack_timeout_min"},
     "rules": {"auto", "ask", "never"},
 }
 
