@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "ai-workbench"
 version = "0.5.0"
-description = "Self-built parts of a personal single-window AI workbench: router and quota ledger, tiered memory, eval harness."
+description = "Self-built parts of a personal single-window AI workbench: cross-provider quota ledger and dispatch rules, eval task format, team-mode workflow."
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.12"

@@ -1,14 +1,16 @@
 # ai-workbench
 
-一個「單一窗口」的個人 AI 工作台：在一個聊天網頁裡交辦工作，由平台自動分派給合適的 AI 模型，並記帳、記憶、評測。
+一個「單一窗口」的個人 AI 工作台：在一個聊天網頁裡交辦工作，由平台自動分派給合適的 AI 模型，並記帳、評測。
 
-聊天窗口使用現成的開源工具 [OpenClaw](https://docs.openclaw.ai/)，本 repo 只放自建的部分：
+聊天窗口使用現成的開源工具 [OpenClaw](https://docs.openclaw.ai/)。原則是**現成的做得好就直接用，只自建三件**：跨家額度帳本與分派規則、我們自己的評測題目、團隊模式的流程設定。記憶、同一家內換模型、子代理、自動更新、提示注入隔離都用 OpenClaw 內建，評測執行用 [promptfoo](https://www.promptfoo.dev/docs/providers/openclaw/)。每個內建功能都要先實測過才依賴，測不過就換掉（例如 OpenClaw 網頁推播收不到，已換成 ntfy）。詳見 [架構概要](docs/architecture.md)。
+
+本 repo 放的部分：
 
 | 元件 | 資料夾 | 做什麼 |
 | --- | --- | --- |
-| 路由與額度帳本 | `src/ai_workbench/router/` | 依任務類型與剩餘額度決定派給哪個模型，並記錄用量 |
-| 分層記憶 | `src/ai_workbench/memory/` | 長期偏好、專案脈絡、單次對話，分層存取 |
-| 評測集執行器 | `src/ai_workbench/evals/` | 用固定題目比較模型，決定要不要換模型 |
+| 跨家額度帳本與分派規則 | `src/ai_workbench/router/` | 依任務類型與剩餘額度決定派給哪一家（GPT／Claude／Muse），記錄用量，Claude 週額度 70% 停派 |
+| 評測題目格式 | `src/ai_workbench/evals/` | 題目的格式與檢查；題目本身在私有 repo，執行交給 promptfoo |
+| 團隊模式流程 | `skills/` | 角色、模型與審查時機的流程 skill（第 2 週） |
 | 自我修復 | `src/ai_workbench/doctor/` | 定時健康檢查，壞了自己重啟或修好，修不好才通知主人唯一一步（[說明](docs/self-healing.md)） |
 | 主動祕書 | `src/ai_workbench/secretary/` | 晨報、白天檢查（沒新事不花額度）、追承諾、預先授權規則（[說明](docs/secretary.md)） |
 | Skills | `skills/` | 給 AI 的工作說明（`SKILL.md`），清單在 [`skills/registry.md`](skills/registry.md) |

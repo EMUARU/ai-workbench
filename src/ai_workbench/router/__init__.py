@@ -1,7 +1,9 @@
-"""Router and quota ledger (build week 3).
+"""Cross-provider dispatch rules and quota ledger (build week 3).
 
-Decides which model gets a task based on task type and remaining quota,
-and records usage in the ledger. Only the data model and the stop rule
+Decides which provider (GPT, Claude, Muse) gets a task based on task type
+and remaining quota, and records usage in the ledger. Rotation between
+accounts and fallback within one provider are left to OpenClaw's built-in
+model failover. Only the data model and the stop rule
 exist so far.
 """
 
