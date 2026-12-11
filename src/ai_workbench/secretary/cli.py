@@ -9,6 +9,9 @@
     jobs [--recreate]  create the OpenClaw automations (brief jobs) if missing
     commit add|list|done|drop|snooze
     orders [--write AGENTS.md]   standing orders for the OpenClaw workspace
+    usage [--refresh]  whole-service usage and spend in plain language
+    usage quota PROVIDER WINDOW PCT [--reset ISO] [--source S]   add a reading
+    usage spend ITEM KIND AMOUNT_USD [--month YYYY-MM] [--on DATE]   add money
 
 The config path can also come from AI_WORKBENCH_SECRETARY_CONFIG.
 """
@@ -24,6 +27,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from ai_workbench.doctor.system import RealSystem, System
+from ai_workbench.router import usage
 from ai_workbench.secretary import jobs, orders, push
 from ai_workbench.secretary.commitments import CommitmentStore, parse_when
 from ai_workbench.secretary.config import SecretaryConfig, load_config
@@ -67,7 +71,61 @@ def _parser() -> argparse.ArgumentParser:
     sn.add_argument("--due", required=True)
     w = sub.add_parser("orders")
     w.add_argument("--write", metavar="AGENTS_MD")
+    u = sub.add_parser("usage")
+    u.add_argument("--refresh", action="store_true", help="read OpenClaw first (about 3 min)")
+    usub = u.add_subparsers(dest="action")
+    uq = usub.add_parser("quota")
+    uq.add_argument("provider", choices=sorted(usage.PROVIDERS))
+    uq.add_argument("window", choices=sorted(usage.WINDOW_NAMES))
+    uq.add_argument("pct", type=float)
+    uq.add_argument("--reset", default="")
+    uq.add_argument("--source", default="manual")
+    uq.add_argument("--note", default="")
+    us = usub.add_parser("spend")
+    us.add_argument("item")
+    us.add_argument("kind", choices=["subscription", "refund", "credits_used", "other"])
+    us.add_argument("amount_usd")
+    us.add_argument("--month", default="")
+    us.add_argument("--on", default="")
+    us.add_argument("--note", default="")
     return p
+
+
+def _ledgers(cfg: SecretaryConfig) -> tuple[Path, Path]:
+    quota = Path(cfg.quota_ledger or "ledger/quota-daily.csv")
+    spend = Path(cfg.spend_ledger) if cfg.spend_ledger else quota.with_name("spend.csv")
+    return quota, spend
+
+
+def refresh_usage(system: System, cfg: SecretaryConfig) -> str:
+    """Append OpenClaw's live quota readings to the ledger. Returns a short note."""
+    res = system.run([cfg.openclaw, "status", "--usage", "--json"], 300)
+    if res.rc != 0 or "{" not in res.out:
+        return f"OpenClaw 額度讀取失敗（{'逾時' if res.timed_out else res.rc}），以下用帳本舊讀數"
+    n = usage.refresh_from_openclaw(_ledgers(cfg)[0], res.out, system.now())
+    return f"已從 OpenClaw 讀到 {n} 筆即時額度"
+
+
+def _usage(args: argparse.Namespace, system: System, cfg: SecretaryConfig) -> tuple[int, str]:
+    now = system.now()
+    tz = ZoneInfo(cfg.timezone)
+    quota_path, spend_path = _ledgers(cfg)
+    if args.action == "quota":
+        reset = args.reset
+        if reset and usage._parse_time(reset) is None:
+            return 1, f"重置時間看不懂：{reset}（用 ISO，例如 2026-12-12T02:00+08:00）"
+        row = usage.record_quota(
+            quota_path, now, args.provider, args.window, args.pct, reset, args.source, args.note
+        )
+        return 0, f"已記錄 {row['provider']} {row['window']} {row['used_pct']}%"
+    if args.action == "spend":
+        month = args.month or now.astimezone(tz).strftime("%Y-%m")
+        on = args.on or now.astimezone(tz).date().isoformat()
+        usage.record_spend(spend_path, month, args.item, args.kind, args.amount_usd, on, args.note)
+        return 0, f"已記錄 {month} {args.item} US${args.amount_usd}"
+    note = refresh_usage(system, cfg) + "\n\n" if args.refresh else ""
+    budget = usage.Budget(cfg.budget_normal_usd, cfg.budget_max_usd)
+    return 0, note + usage.report(quota_path, spend_path, now, tz, budget)
 
 
 def run(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[int, str]:
@@ -94,7 +152,11 @@ def run(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[int, str
         code, lines = jobs.sync(system, cfg, recreate=args.recreate)
         return code, "\n".join(lines)
 
+    if args.cmd == "usage":
+        return _usage(args, system, cfg)
+
     if args.cmd == "watch":
+        last_refresh = float("-inf")
         while True:
             try:
                 code, out = run(["checkin", "--notify"], system, cfg)
@@ -102,6 +164,15 @@ def run(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[int, str
                     print(out, flush=True)
             except Exception as exc:  # noqa: BLE001 - the watcher itself must never die
                 print(f"secretary checkin failed: {exc!r}", file=sys.stderr, flush=True)
+            if (
+                cfg.usage_refresh_min
+                and time.monotonic() - last_refresh >= cfg.usage_refresh_min * 60
+            ):
+                last_refresh = time.monotonic()
+                try:
+                    refresh_usage(system, cfg)  # no model call: OpenClaw reads its own usage bars
+                except Exception as exc:  # noqa: BLE001
+                    print(f"usage refresh failed: {exc!r}", file=sys.stderr, flush=True)
             time.sleep(cfg.interval_min * 60)
 
     if args.cmd in ("checkin", "brief", "ack"):

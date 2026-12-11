@@ -1,0 +1,174 @@
+import json
+from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
+
+from ai_workbench.doctor.system import CmdResult
+from ai_workbench.router import usage
+from ai_workbench.secretary.cli import run
+from ai_workbench.secretary.config import SecretaryConfig
+from ai_workbench.secretary.sources import platform
+
+TPE = ZoneInfo("Asia/Taipei")
+NOW = datetime(2026, 12, 11, 14, 0, tzinfo=UTC)  # 22:00 Taipei
+
+OPENCLAW = {
+    "usage": {
+        "providers": [
+            {
+                "provider": "openai",
+                "plan": "plus",
+                "windows": [
+                    {"label": "5h", "usedPercent": 21, "resetAt": 1797016033000},
+                    {"label": "Week", "usedPercent": 62, "resetAt": 1797072132000},
+                ],
+            }
+        ]
+    }
+}
+
+
+class FakeSystem:
+    def __init__(self, out="", rc=0):
+        self.out, self.rc, self.calls = out, rc, []
+
+    def now(self):
+        return NOW
+
+    def run(self, cmd, timeout_s):
+        self.calls.append(cmd)
+        return CmdResult(self.rc, self.out)
+
+
+def test_openclaw_readings_map_providers_and_windows():
+    rows = usage.openclaw_readings(OPENCLAW, NOW)
+    assert [(r["provider"], r["window"], r["used_pct"]) for r in rows] == [
+        ("chatgpt", "5h", "21"),
+        ("chatgpt", "weekly", "62"),
+    ]
+    assert rows[0]["source"] == "openclaw"
+
+
+def test_report_uses_latest_reading_and_lists_unknowns(tmp_path):
+    q, s = tmp_path / "quota-daily.csv", tmp_path / "spend.csv"
+    usage.record_quota(
+        q,
+        datetime(2026, 12, 11, 0, 0, tzinfo=UTC),
+        "claude",
+        "weekly",
+        22,
+        "2026-12-17T07:00+00:00",
+        "截圖",
+    )
+    usage.record_quota(
+        q,
+        datetime(2026, 12, 11, 13, 0, tzinfo=UTC),
+        "claude",
+        "weekly",
+        48,
+        "2026-12-17T07:00+00:00",
+        "Claude 用量卡",
+    )
+    text = usage.report(q, s, NOW, TPE)
+    assert "已用 48%" in text and "已用 22%" not in text
+    assert "ChatGPT Plus（OpenClaw 主力）：帳本沒有讀數" in text
+    assert "Muse：帳本沒有讀數" in text
+    assert "本機模型：不計額度" in text
+
+
+def test_reading_past_its_reset_is_not_shown_as_current(tmp_path):
+    q = tmp_path / "quota-daily.csv"
+    usage.record_quota(
+        q,
+        datetime(2026, 12, 11, 0, 0, tzinfo=UTC),
+        "claude",
+        "5h",
+        72,
+        "2026-12-11T01:40+00:00",
+        "截圖",
+    )
+    text = usage.report(q, tmp_path / "spend.csv", NOW, TPE)
+    assert "已在 12/11 09:40 重置，現在用量不明" in text
+
+
+def test_spend_counts_latest_credit_reading_once(tmp_path):
+    s = tmp_path / "spend.csv"
+    usage.record_spend(s, "2026-12", "Claude 額外用量", "credits_used", "25.11", "2026-12-11")
+    usage.record_spend(s, "2026-12", "Claude 額外用量", "credits_used", "35.31", "2026-12-11")
+    usage.record_spend(s, "2026-12", "Muse", "subscription", "5")
+    usage.record_spend(s, "2026-12", "Muse 退款", "refund", "-5")
+    usage.record_spend(s, "2026-12", "ChatGPT Plus", "subscription", "")
+    usage.record_spend(s, "2026-11", "舊月份", "other", "99")
+    total, lines, unknown = usage.spend_summary(usage._rows(s), "2026-12")
+    assert round(total, 2) == 35.31
+    assert unknown == ["ChatGPT Plus：金額未記帳"]
+
+
+def test_report_warns_over_budget(tmp_path):
+    s = tmp_path / "spend.csv"
+    usage.record_spend(s, "2026-12", "Claude 額外用量", "credits_used", "70")
+    text = usage.report(tmp_path / "q.csv", s, NOW, TPE)
+    assert "已超過常態預算" in text
+
+
+def test_cli_refresh_appends_openclaw_rows(tmp_path):
+    cfg = SecretaryConfig(quota_ledger=str(tmp_path / "quota-daily.csv"), github_enabled=False)
+    system = FakeSystem("[plugins] noise\n" + json.dumps(OPENCLAW))
+    code, out = run(["usage", "--refresh"], system, cfg)
+    assert code == 0
+    assert "已從 OpenClaw 讀到 2 筆" in out
+    assert "每週：已用 62%，剩 38%" in out
+    assert system.calls[0][1:] == ["status", "--usage", "--json"]
+
+
+def test_cli_refresh_failure_falls_back_to_ledger(tmp_path):
+    cfg = SecretaryConfig(quota_ledger=str(tmp_path / "quota-daily.csv"), github_enabled=False)
+    code, out = run(["usage", "--refresh"], FakeSystem(rc=-2), cfg)
+    assert code == 0 and "讀取失敗" in out
+
+
+def test_cli_records_quota_and_spend(tmp_path):
+    cfg = SecretaryConfig(quota_ledger=str(tmp_path / "quota-daily.csv"), github_enabled=False)
+    assert run(["usage", "quota", "claude", "5h", "11"], FakeSystem(), cfg)[0] == 0
+    assert run(["usage", "spend", "Muse", "subscription", "5"], FakeSystem(), cfg)[0] == 0
+    assert "Muse：US$5.00" in run(["usage"], FakeSystem(), cfg)[1]
+
+
+def _incident(folder, **kw):
+    with (folder / "2026-12.jsonl").open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(kw, ensure_ascii=False) + "\n")
+
+
+def test_platform_reports_latest_state_per_check(tmp_path):
+    _incident(
+        tmp_path,
+        id="A",
+        check="model_auth",
+        outcome="escalated",
+        started_at="2026-12-11T08:14:51+00:00",
+        detail="模型登入失效",
+        owner_step="重新登入",
+    )
+    _incident(
+        tmp_path,
+        id="B",
+        check="model_auth",
+        outcome="resolved",
+        started_at="2026-12-11T10:27:25+00:00",
+        detail="已恢復正常",
+    )
+    _incident(
+        tmp_path,
+        id="C",
+        check="disk",
+        outcome="escalated",
+        started_at="2026-12-11T11:00:00+00:00",
+        detail="磁碟快滿",
+        owner_step="清理",
+    )
+    items = platform(None, SecretaryConfig(incident_dir=str(tmp_path)), NOW)
+    titles = [i.title for i in items]
+    assert titles == [
+        "[平台] 磁碟快滿（目前仍需要你處理）",
+        "[平台] model_auth 目前正常（過去一天出過 2 次狀況，已恢復）",
+    ]
+    assert items[1].detail == ""
