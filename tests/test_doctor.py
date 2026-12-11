@@ -294,6 +294,7 @@ def test_restart_cap_then_escalate_once(cfg):
 
 
 def test_restart_fails_then_doctor_fix_tier2(cfg):
+    cfg.allow_doctor_fix = True  # opt-in only
     sys, state, doc = make(cfg)
     sys.gateway = "down"
     sys.restart_rc = 1  # start fails...
@@ -310,6 +311,15 @@ def test_restart_fails_then_doctor_fix_tier2(cfg):
     gw = report.incidents[0]
     assert [s.tier for s in gw.steps] == [1, 2]
     assert gw.outcome == "recovered"
+
+
+def test_restart_fails_without_doctor_fix_escalates(cfg):
+    sys, state, doc = make(cfg)
+    sys.gateway = "down"
+    sys.restart_rc = 1
+    gw = doc.run_once().incidents[0]
+    assert not any("doctor --fix" in " ".join(c) for c in sys.calls)
+    assert gw.outcome == "escalated"
 
 
 # ---------------------------------------------------------------- tier 2 / 3
@@ -443,11 +453,27 @@ def test_subprocess_has_no_window_flag_on_windows(monkeypatch):
     from ai_workbench.doctor import system as system_mod
 
     seen = {}
+    real_popen = subprocess.Popen
 
-    def fake_run(cmd, **kw):
+    def fake_popen(cmd, **kw):
         seen.update(kw)
-        return subprocess.CompletedProcess(cmd, 0, "", "")
+        kw["creationflags"] = 0
+        return real_popen(cmd, **kw)
 
-    monkeypatch.setattr(system_mod.subprocess, "run", fake_run)
-    system_mod.RealSystem().run(["python3", "-V"], 5)
+    monkeypatch.setattr(system_mod.subprocess, "Popen", fake_popen)
+    res = system_mod.RealSystem().run(["python3", "-c", "print('hi')"], 10)
+    assert res.rc == 0 and res.out.strip() == "hi"
     assert seen["creationflags"] == system_mod.NO_WINDOW
+
+
+def test_timeout_stops_the_command():
+    from ai_workbench.doctor import system as system_mod
+
+    res = system_mod.RealSystem().run(["python3", "-c", "import time; time.sleep(30)"], 1)
+    assert res.timed_out and res.elapsed_s < 15
+
+
+def test_doctor_fix_is_off_by_default():
+    from ai_workbench.doctor.config import DoctorConfig
+
+    assert DoctorConfig().allow_doctor_fix is False

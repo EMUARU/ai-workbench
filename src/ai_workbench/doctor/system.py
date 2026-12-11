@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import shutil
 import subprocess  # noqa: S404 - commands are fixed lists from the config, never a shell string
 import sys
@@ -50,6 +51,24 @@ class System(Protocol):
     def sleep(self, seconds: float) -> None: ...
 
 
+def kill_tree(proc: subprocess.Popen) -> None:
+    """Stop a timed-out command and everything it started.
+
+    ``openclaw.cmd`` runs node under cmd.exe; killing only cmd.exe left a
+    ``doctor --fix`` node process running with the Gateway stopped (2026-12-11).
+    """
+    if sys.platform == "win32":
+        subprocess.run(  # noqa: S603
+            ["taskkill", "/PID", str(proc.pid), "/T", "/F"],  # noqa: S607
+            capture_output=True,
+            check=False,
+            creationflags=NO_WINDOW,
+        )
+    proc.kill()
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        proc.communicate(timeout=10)
+
+
 class RealSystem:
     """The real machine."""
 
@@ -59,21 +78,23 @@ class RealSystem:
             return CmdResult(-1, err=f"not found: {cmd[0]}")
         start = time.monotonic()
         try:
-            proc = subprocess.run(  # noqa: S603
+            proc = subprocess.Popen(  # noqa: S603
                 [exe, *cmd[1:]],
-                capture_output=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
                 text=True,
                 encoding="utf-8",
                 errors="replace",
-                timeout=timeout_s,
-                check=False,
                 creationflags=NO_WINDOW,
             )
-        except subprocess.TimeoutExpired:
-            return CmdResult(-2, err="timed out", elapsed_s=time.monotonic() - start)
         except OSError as exc:
             return CmdResult(-1, err=str(exc))
-        return CmdResult(proc.returncode, proc.stdout, proc.stderr, time.monotonic() - start)
+        try:
+            out, err = proc.communicate(timeout=timeout_s)
+        except subprocess.TimeoutExpired:
+            kill_tree(proc)
+            return CmdResult(-2, err="timed out", elapsed_s=time.monotonic() - start)
+        return CmdResult(proc.returncode, out, err, time.monotonic() - start)
 
     def http_get(self, url: str, timeout_s: float) -> HttpResult:
         if not url.startswith(("http://127.0.0.1", "http://localhost")):
