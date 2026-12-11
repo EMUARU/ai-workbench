@@ -16,6 +16,7 @@ gh_login_script = 'D:\AI_Workbench\scripts\gh-login.ps1'
 gateway_url = "http://127.0.0.1:18789"
 slow_s = 5                   # 超過就算「變慢」
 timeout_s = 20               # 超過就算「卡住」
+cli_timeout_s = 150          # openclaw 指令（約 30 秒）超過才記錄「變慢」；只有找不到指令才算壞
 startup_grace_s = 180        # 重啟後這段時間內「啟動中」不算故障
 max_restarts_per_hour = 3    # 超過就不再重啟，改通知主人
 degraded_before_restart = 2  # 連續幾輪變慢才重啟
