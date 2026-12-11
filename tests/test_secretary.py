@@ -292,3 +292,33 @@ def test_orders_render_and_splice(cfg):
     cfg.auto = ["新規則"]
     doc2 = orders.splice(doc, orders.render(cfg))
     assert "新規則" in doc2 and "整理信箱標籤" not in doc2 and doc2.startswith("# AGENTS\n")
+
+
+# --- notify (check-in outside the Gateway) -----------------------------------
+
+
+def test_checkin_notify_hands_one_line_to_openclaw(cfg):
+    cfg.openclaw = "openclaw.cmd"
+    sys = FakeSystem(outputs={"system event": (0, "")})
+    run(["commit", "add", "額度到 72%", "--due", "+1h"], sys, cfg)
+    res = json.loads(run(["checkin", "--notify"], sys, cfg)[1])
+    assert res["fire"] and res["notified"]
+    cmd = sys.calls[-1]
+    assert cmd[:5] == ["openclaw.cmd", "system", "event", "--mode", "now"]
+    assert cmd[-2] == "--text" and "\n" not in cmd[-1] and "%" not in cmd[-1]
+    assert "72％" in cmd[-1] and "ack " + res["batch"] in cmd[-1]
+
+
+def test_checkin_notify_failure_retries_next_round(cfg):
+    sys = FakeSystem()  # openclaw missing -> rc -1
+    run(["commit", "add", "x", "--due", "+1h"], sys, cfg)
+    first = json.loads(run(["checkin", "--notify"], sys, cfg)[1])
+    assert first["fire"] and not first["notified"]
+    again = json.loads(run(["checkin", "--notify"], sys, cfg)[1])
+    assert again["fire"]
+
+
+def test_quiet_checkin_does_not_touch_openclaw(cfg):
+    sys = FakeSystem()
+    assert json.loads(run(["checkin", "--notify"], sys, cfg)[1])["fire"] is False
+    assert sys.calls == []

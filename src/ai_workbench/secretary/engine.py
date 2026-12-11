@@ -166,7 +166,8 @@ def checkin_message(
     items: list[Item], batch: str, more: int, quiet: bool, cmd: str = "secretary"
 ) -> str:
     lines = [
-        "【祕書檢查：有新事項】",
+        "【祕書檢查：有新事項】請依 AGENTS.md 的祕書規則，寫成一則簡短提醒給老闆，"
+        "最急的放最前面，要決定的附推薦。",
         *[_line(i) for i in items],
     ]
     if more:
