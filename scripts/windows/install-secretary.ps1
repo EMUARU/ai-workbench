@@ -55,7 +55,9 @@ $stateDir = Join-Path (Split-Path $BinDir -Parent) 'secretary-state'
 New-Item -ItemType Directory -Force -Path $stateDir | Out-Null
 $trigger = Join-Path $stateDir 'checkin-trigger.js'
 $template = Get-Content -Raw -Encoding UTF8 (Join-Path $RepoDir 'plugins\secretary\checkin-trigger.template.js')
-$quoted = ConvertTo-Json ('"' + $shim + '"')
+# 不加引號：觸發腳本的 exec 在 PowerShell 裡跑，"路徑" checkin 會被當成字串而報錯（路徑不能有空格）
+if ($shim -match '\s') { throw "secretary 指令路徑不能有空格：$shim" }
+$quoted = ConvertTo-Json $shim
 [IO.File]::WriteAllText($trigger, $template.Replace('__SECRETARY_CMD__', $quoted), [Text.UTF8Encoding]::new($false))
 
 if ($SkipAutomations) { Write-Host '已略過排程建立'; exit 0 }
@@ -76,14 +78,14 @@ function Add-Job([string] $Name, [string[]] $JobArgs) {
 
 $brief = {
   param([string] $Kind, [string] $Ask)
-  "執行 $shim brief --kind $Kind 取得素材，依 AGENTS.md 的祕書規則寫給老闆。$Ask 發送後執行素材最後一行的 ack 指令。素材完全沒有事項時回覆 NO_REPLY。"
+  "執行 $shim brief --kind $Kind 取得素材，依 AGENTS.md 的祕書規則寫給老闆。$Ask 給出最終回覆之前，先執行素材最後一行的 ack 指令。素材完全沒有事項時，先 ack 再回覆 NO_REPLY。"
 }
 
 Add-Job '祕書：晨報' @('--cron', '30 8 * * *', '--tz', $TimeZone, '--session', 'main',
   '--message', (& $brief 'morning' '寫成晨報，不超過 12 行：今天行程、最急的三件事、需要老闆決定的事（附推薦）。'))
 
 Add-Job '祕書：白天檢查' @('--every', '30m', '--trigger-script', $trigger, '--session', 'main',
-  '--message', '依 AGENTS.md 的祕書規則，把下面的新事項寫成一則簡短提醒發給老闆，最急的放最前面，要決定的附推薦。發送後執行最後一行的 ack 指令。')
+  '--message', '依 AGENTS.md 的祕書規則，把下面的新事項寫成一則簡短提醒發給老闆，最急的放最前面，要決定的附推薦。給出最終回覆之前，先執行最後一行的 ack 指令。')
 
 Add-Job '祕書：晚間收尾' @('--cron', '0 21 * * *', '--tz', $TimeZone, '--session', 'main',
   '--message', (& $brief 'evening' '寫成晚間收尾，不超過 8 行：今天完成了什麼、還沒完成的承諾、明天第一件事；逾期的事問老闆要延後還是放掉（附推薦）。'))

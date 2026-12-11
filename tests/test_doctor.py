@@ -80,6 +80,10 @@ class FakeSystem:
             self.tailscale = {"BackendState": "Running"}
             return CmdResult(0)
         if "models status" in joined:
+            if self.models == "timeout":
+                return CmdResult(-2, err="timed out")
+            if self.models == "missing":
+                return CmdResult(-1, err="not found")
             out = self.models if isinstance(self.models, str) else json.dumps(self.models)
             return CmdResult(0, out)
         if cmd[1:] == ["auth", "status"]:
@@ -222,6 +226,23 @@ def test_unreadable_status_never_asks_for_sign_in(cfg):
     assert checks.check_model_auth(sys, cfg, None).symptom == "model_auth_unknown"
     doc.run_once()
     assert notified(sys) == []
+
+
+def test_slow_cli_is_logged_not_reported_as_broken(cfg):
+    """2026-12-11: models status took >60 s while other CLI calls ran -> false alarm."""
+    sys, _, doc = make(cfg)
+    sys.models = "timeout"
+    assert checks.check_model_auth(sys, cfg, None).symptom == "openclaw_cli_slow"
+    doc.run_once()
+    assert notified(sys) == []
+
+
+def test_missing_cli_is_still_reported(cfg):
+    sys, _, doc = make(cfg)
+    sys.models = "missing"
+    assert checks.check_model_auth(sys, cfg, None).symptom == "openclaw_cli_broken"
+    doc.run_once()
+    assert notified(sys) != []
 
 
 # ---------------------------------------------------------------- tier 1

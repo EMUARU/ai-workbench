@@ -117,9 +117,18 @@ def check_model_auth(sys: System, cfg: DoctorConfig, _: datetime | None) -> Chec
     while the sign-in is fine (seen on the laptop 2026-12-11).
     """
     name = "model_auth"
-    res = sys.run([cfg.openclaw, "models", "status", "--json"], 60)
-    if res.missing or res.timed_out:
+    res = sys.run([cfg.openclaw, "models", "status", "--json"], cfg.cli_timeout_s)
+    if res.missing:
         return CheckResult(name, Status.FAIL, "openclaw_cli_broken", "OpenClaw 指令無法執行")
+    if res.timed_out:
+        # This command normally takes ~30 s and is slower while other CLI calls run;
+        # a slow run is logged, not reported as broken (false alarm on 2026-12-11).
+        return CheckResult(
+            name,
+            Status.DEGRADED,
+            "openclaw_cli_slow",
+            f"OpenClaw 指令超過 {cfg.cli_timeout_s:g} 秒沒回應，先記錄",
+        )
     try:
         data = json.loads(res.out)
         if not isinstance(data, dict):

@@ -20,6 +20,7 @@ class DoctorConfig:
     gateway_url: str = "http://127.0.0.1:18789"
     slow_s: float = 5.0
     timeout_s: float = 20.0
+    cli_timeout_s: float = 150.0  # openclaw models status takes ~30 s on the laptop
     startup_grace_s: float = 180.0
     max_restarts_per_hour: int = 3
     degraded_before_restart: int = 2
@@ -62,6 +63,7 @@ _SECTIONS = {
         "gateway_url",
         "slow_s",
         "timeout_s",
+        "cli_timeout_s",
         "startup_grace_s",
         "max_restarts_per_hour",
         "degraded_before_restart",
