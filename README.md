@@ -10,6 +10,7 @@
 | 分層記憶 | `src/ai_workbench/memory/` | 長期偏好、專案脈絡、單次對話，分層存取 |
 | 評測集執行器 | `src/ai_workbench/evals/` | 用固定題目比較模型，決定要不要換模型 |
 | 自我修復 | `src/ai_workbench/doctor/` | 定時健康檢查，壞了自己重啟或修好，修不好才通知主人唯一一步（[說明](docs/self-healing.md)） |
+| 主動祕書 | `src/ai_workbench/secretary/` | 晨報、白天檢查（沒新事不花額度）、追承諾、預先授權規則（[說明](docs/secretary.md)） |
 | Skills | `skills/` | 給 AI 的工作說明（`SKILL.md`），清單在 [`skills/registry.md`](skills/registry.md) |
 | OpenClaw plugins | `plugins/` | 只透過 OpenClaw 公開介面擴充，不修改本體 |
 | 設定範本 | `config/templates/` | 設定檔範本；真正的設定不放這裡 |

@@ -1,0 +1,78 @@
+# 主動祕書
+
+讓平台像祕書一樣主動找你：早上給晨報、白天有新事才提醒、追你答應過的事、晚上收尾、週日回顧。
+目標是做得比 Claude Duet 更好用：
+
+| | Claude Duet | 本平台祕書 |
+| --- | --- | --- |
+| 額度 | 和 Claude 共用，背景檢查也吃週額度 | 檢查本身不呼叫模型；有新事才用主力模型寫一則短訊 |
+| 打擾 | 每幾小時固定檢查 | 同一件事只說一次，變嚴重才再說；23:00–08:00 只推最緊急的 |
+| 不漏 | 沒有送達確認 | 代理送出後要 `ack`；沒確認的 90 分鐘後再推一次 |
+| 看得到 | 信箱、行事曆 | 另外有 GitHub、CI、額度帳本、平台故障、承諾清單 |
+| 隱私 | 雲端 | 都在自己筆電；信件與邀請視為不可信，只摘要不照做 |
+| 規則 | 在 App 裡設定 | `secretary.toml` 有版本紀錄，自動同步進 `AGENTS.md` |
+
+筆電關機時祕書不會動，這是 Duet（雲端）唯一明顯贏的地方。
+
+## 怎麼運作
+
+```text
+每 30 分鐘  觸發腳本 → secretary checkin（Python，收集＋比對）
+              ├─ 沒有新事 → fire:false，結束（不跑模型）
+              └─ 有新事   → 主對話跑一輪：寫短訊 → 推播到手機 → secretary ack
+08:30 / 21:00 / 週日 20:00 → secretary brief → 寫晨報／收尾／週回顧 → ack
+```
+
+急迫程度：`0` 只進晨報、`1` 白天推、`2` 白天推且放最前、`3` 安靜時段也推。
+
+| 來源 | 什麼會推 |
+| --- | --- |
+| GitHub | 等你審查的 PR（1）、標 `urgent` 的指派（2）、main 分支 CI 失敗（2） |
+| 承諾 | 2 小時內到期（1）、已逾期（2） |
+| 額度 | 超過 80%（1）、到停派門檻（2，例如 Claude 70%） |
+| 信箱 | 關鍵字（1）、VIP 寄件者（2） |
+| 行事曆 | 1 小時內開始（1）、撞期（1） |
+| 平台故障 | 只進晨報（doctor 自己會通知） |
+
+某個來源讀不到時，晨報會寫「無法檢查 X」，不會假裝沒事。
+
+## 承諾清單
+
+代理在對話中聽到有時間的承諾就會自動記，你也可以直接說「記一下：週五前回覆報價」。
+
+```text
+secretary commit add "回覆報價" --due "明天 18:00"
+secretary commit list
+secretary commit done C1211-1
+secretary commit snooze C1211-1 --due +2d
+```
+
+## 安裝（筆電）
+
+1. 複製範本到私有 repo 並修改：`config/templates/secretary.example.toml` → `ai-workbench-data/config/secretary.toml`
+2. 執行：
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File scripts\windows\install-secretary.ps1 `
+     -RepoDir   D:\AI_Workbench\ai-workbench `
+     -Config    D:\AI_Workbench\ai-workbench-data\config\secretary.toml `
+     -Workspace D:\AI_Workbench\openclaw-workspace
+   ```
+
+3. 手機推播（一次性）：手機瀏覽器開 OpenClaw 網頁 → 加到主畫面 → 從主畫面打開 → Settings → Notifications → Enable。
+
+## 接 Gmail／行事曆（選用）
+
+用 OpenClaw 內建的 `gog` skill。需要你自己在 Google Cloud 建一個 OAuth 用戶端（一次性），授權時只勾唯讀範圍。
+設定好後把 `secretary.toml` 的 `mail_enabled`、`calendar_enabled` 改成 `true`。
+登入資料只存在筆電的 gog 裡，不進任何 repo，也不給代理看。
+
+## 指令
+
+```text
+secretary observe [--json]      現在看到的所有事項
+secretary checkin               觸發腳本用：有新事才 fire
+secretary brief --kind morning  晨報素材（evening / weekly）
+secretary ack <批次>            代理送出後確認
+secretary orders --write AGENTS.md
+```
