@@ -1,0 +1,47 @@
+# 自我修復設定範本。真正的設定放在私有 repo：ai-workbench-data/config/doctor.toml
+# 這裡不放任何登入資料。
+
+[paths]
+openclaw = 'D:\AI_Workbench\runtime\node\openclaw.cmd'
+tailscale = 'C:\Program Files\Tailscale\tailscale.exe'
+gh = 'C:\Program Files\GitHub CLI\gh.exe'
+winget = 'winget'
+git = 'git'
+state_dir = 'D:\AI_Workbench\doctor-state'
+# 事件紀錄寫在私有資料 repo 的 incidents 資料夾
+incident_dir = 'D:\AI_Workbench\ai-workbench-data\incidents'
+gh_login_script = 'D:\AI_Workbench\scripts\gh-login.ps1'
+
+[gateway]
+gateway_url = "http://127.0.0.1:18789"
+slow_s = 5                   # 超過就算「變慢」
+timeout_s = 20               # 超過就算「卡住」
+startup_grace_s = 180        # 重啟後這段時間內「啟動中」不算故障
+max_restarts_per_hour = 3    # 超過就不再重啟，改通知主人
+degraded_before_restart = 2  # 連續幾輪變慢才重啟
+allow_doctor_fix = true      # 重啟無效時可執行 openclaw doctor --fix
+
+[checks]
+check_tailscale_serve = true
+check_gh = true
+check_model_auth = true
+
+[disk]
+disk_paths = ['C:\', 'D:\']
+disk_warn_gb = 10
+disk_fail_gb = 3
+# 只清這些資料夾裡超過 cleanup_min_age_days 天的檔案
+cleanup_dirs = ['D:\AI_Workbench\openclaw-workspace\.openclaw\tmp']
+cleanup_min_age_days = 1
+
+[notify]
+notify_openclaw = true   # Gateway 正常時，送進 OpenClaw 主對話
+notify_toast = true      # 同時跳 Windows 通知
+renotify_hours = 6       # 同一個問題多久才再提醒一次
+
+[incidents]
+incident_git_commit = true
+incident_git_push = false  # 推送屬於對外動作，依核准規則決定是否開啟
+
+[schedule]
+interval_s = 300

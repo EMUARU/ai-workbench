@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "ai-workbench"
-version = "0.1.0"
+version = "0.2.0"
 description = "Self-built parts of a personal single-window AI workbench: router and quota ledger, tiered memory, eval harness."
 readme = "README.md"
 license = "MIT"
@@ -32,3 +32,4 @@ ignore = ["S101"]
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S"]
 "scripts/scan_skills.py" = ["S105"]
+"src/ai_workbench/doctor/notify.py" = ["E501"]  # embedded PowerShell

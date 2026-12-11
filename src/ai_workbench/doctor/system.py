@@ -1,0 +1,113 @@
+"""Side effects behind one small interface, so checks and repairs are testable."""
+
+from __future__ import annotations
+
+import shutil
+import subprocess  # noqa: S404 - commands are fixed lists from the config, never a shell string
+import time
+import urllib.error
+import urllib.request
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Protocol
+
+
+@dataclass(frozen=True)
+class CmdResult:
+    rc: int  # -1: command not found, -2: timed out
+    out: str = ""
+    err: str = ""
+    elapsed_s: float = 0.0
+
+    @property
+    def missing(self) -> bool:
+        return self.rc == -1
+
+    @property
+    def timed_out(self) -> bool:
+        return self.rc == -2
+
+
+@dataclass(frozen=True)
+class HttpResult:
+    status: int | None  # None: no connection (refused, reset, timeout)
+    elapsed_s: float
+    error: str = ""
+
+
+class System(Protocol):
+    def run(self, cmd: list[str], timeout_s: float) -> CmdResult: ...
+    def http_get(self, url: str, timeout_s: float) -> HttpResult: ...
+    def disk_free_gb(self, path: str) -> float | None: ...
+    def clean_old_files(self, directory: str, min_age_days: float) -> int: ...
+    def now(self) -> datetime: ...
+    def monotonic(self) -> float: ...
+    def sleep(self, seconds: float) -> None: ...
+
+
+class RealSystem:
+    """The real machine."""
+
+    def run(self, cmd: list[str], timeout_s: float) -> CmdResult:
+        exe = shutil.which(cmd[0]) or (cmd[0] if Path(cmd[0]).exists() else None)
+        if exe is None:
+            return CmdResult(-1, err=f"not found: {cmd[0]}")
+        start = time.monotonic()
+        try:
+            proc = subprocess.run(  # noqa: S603
+                [exe, *cmd[1:]],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=timeout_s,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            return CmdResult(-2, err="timed out", elapsed_s=time.monotonic() - start)
+        except OSError as exc:
+            return CmdResult(-1, err=str(exc))
+        return CmdResult(proc.returncode, proc.stdout, proc.stderr, time.monotonic() - start)
+
+    def http_get(self, url: str, timeout_s: float) -> HttpResult:
+        if not url.startswith(("http://127.0.0.1", "http://localhost")):
+            raise ValueError("doctor only probes the local gateway")
+        start = time.monotonic()
+        try:
+            with urllib.request.urlopen(url, timeout=timeout_s) as resp:  # noqa: S310
+                return HttpResult(resp.status, time.monotonic() - start)
+        except urllib.error.HTTPError as exc:
+            return HttpResult(exc.code, time.monotonic() - start)
+        except (urllib.error.URLError, OSError, TimeoutError) as exc:
+            return HttpResult(None, time.monotonic() - start, str(exc))
+
+    def disk_free_gb(self, path: str) -> float | None:
+        try:
+            return shutil.disk_usage(path).free / 1024**3
+        except OSError:
+            return None
+
+    def clean_old_files(self, directory: str, min_age_days: float) -> int:
+        root = Path(directory)
+        if not root.is_dir():
+            return 0
+        cutoff = time.time() - min_age_days * 86400
+        removed = 0
+        for item in root.rglob("*"):
+            try:
+                if item.is_file() and not item.is_symlink() and item.stat().st_mtime < cutoff:
+                    item.unlink()
+                    removed += 1
+            except OSError:
+                continue
+        return removed
+
+    def now(self) -> datetime:
+        return datetime.now(UTC)
+
+    def monotonic(self) -> float:
+        return time.monotonic()
+
+    def sleep(self, seconds: float) -> None:
+        time.sleep(seconds)
