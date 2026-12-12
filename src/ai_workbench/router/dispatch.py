@@ -7,13 +7,19 @@ to OpenClaw's built-in model failover.
 Rules, in order:
 
 1. Private data goes to the local model and nowhere else.
+   A task of any type can be marked private (``private=True``) with the same effect.
 2. Each task type has a preference list (``[routes]`` in ``router.toml``).
 3. A cloud provider is skipped when
    - automatic dispatch to it is off (``auto_dispatch = false``),
    - its weekly reading is unknown, unverified, past its reset or stale,
    - its weekly usage has reached the stop threshold (default 70%),
-   - or its 5-hour window is full.
-4. If every provider is skipped, nothing is dispatched automatically: the task
+   - or its 5-hour window is known to be full (an unknown 5-hour reading does not
+     block, because Claude's 5-hour window is usually stale between manual
+     readings; it is named in the reason instead).
+4. A provider not configured at all, Claude and Muse included, is not dispatched
+   to automatically: the safe defaults match ``router.example.toml``.
+5. A review always skips the author's provider; the author must be named.
+6. If every provider is skipped, nothing is dispatched automatically: the task
    waits for the owner, with every reason listed. Unknown never means "go".
 
 The result says why, so the window can show the owner one line per dispatch.
@@ -21,6 +27,7 @@ The result says why, so the window can show the owner one line per dispatch.
 
 from __future__ import annotations
 
+import math
 import tomllib
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -39,6 +46,14 @@ DEFAULT_ROUTES: dict[str, list[str]] = {
     "writing": ["claude", "chatgpt"],
     "private": ["local"],
 }
+# Other names people use for a provider (CONTRIBUTING says "Codex", "GPT", ...).
+ALIASES = {
+    "gpt": "chatgpt",
+    "codex": "chatgpt",
+    "openai": "chatgpt",
+    "anthropic": "claude",
+    "meta": "muse",
+}
 NO_QUOTA = {"local"}  # providers that cost nothing and have no quota window
 FIVE_HOUR_FULL_PCT = 95.0
 
@@ -50,16 +65,31 @@ class ProviderRule:
     notify_each_dispatch: bool = False
 
 
+def normalize(provider: str) -> str:
+    name = str(provider).strip().lower()
+    return ALIASES.get(name, name)
+
+
+# Used when router.toml is missing or leaves a provider out. Same as the template:
+# Claude and Muse stay manual until verified; anything unknown is never automatic.
+DEFAULT_PROVIDERS: dict[str, ProviderRule] = {
+    "chatgpt": ProviderRule(),
+    "claude": ProviderRule(auto_dispatch=False, notify_each_dispatch=True),
+    "muse": ProviderRule(auto_dispatch=False),
+    "local": ProviderRule(),
+}
+
+
 @dataclass(frozen=True)
 class RouterConfig:
     routes: dict[str, list[str]] = field(default_factory=lambda: dict(DEFAULT_ROUTES))
-    providers: dict[str, ProviderRule] = field(default_factory=dict)
+    providers: dict[str, ProviderRule] = field(default_factory=lambda: dict(DEFAULT_PROVIDERS))
     stop_at_weekly_pct: float = 70.0
     stale_hours: float = 24.0
 
     def rule(self, provider: str) -> ProviderRule:
         return self.providers.get(
-            provider, ProviderRule(stop_at_weekly_pct=self.stop_at_weekly_pct)
+            provider, ProviderRule(auto_dispatch=False, stop_at_weekly_pct=self.stop_at_weekly_pct)
         )
 
 
@@ -71,15 +101,21 @@ def load_config(path: Path) -> RouterConfig:
     stale = float((data.get("dispatch") or {}).get("stale_hours", 24))
     routes = dict(DEFAULT_ROUTES)
     for task, order in (data.get("routes") or {}).items():
-        routes[task] = [str(p) for p in order]
-    providers = {}
+        if not isinstance(order, list) or not all(isinstance(p, str) for p in order):
+            raise ValueError(f"[routes] {task} must be a list of provider names, got {order!r}")
+        routes[task.strip().lower()] = [normalize(p) for p in order]
+    providers = {
+        name: ProviderRule(rule.auto_dispatch, stop, rule.notify_each_dispatch)
+        for name, rule in DEFAULT_PROVIDERS.items()
+    }
     for name, raw in (data.get("providers") or {}).items():
         if not isinstance(raw, dict):
             continue
-        providers[name] = ProviderRule(
-            auto_dispatch=bool(raw.get("auto_dispatch", True)),
+        base = providers.get(normalize(name), ProviderRule(auto_dispatch=False))
+        providers[normalize(name)] = ProviderRule(
+            auto_dispatch=bool(raw.get("auto_dispatch", base.auto_dispatch)),
             stop_at_weekly_pct=float(raw.get("stop_at_weekly_pct", stop)),
-            notify_each_dispatch=bool(raw.get("notify_each_dispatch", False)),
+            notify_each_dispatch=bool(raw.get("notify_each_dispatch", base.notify_each_dispatch)),
         )
     return RouterConfig(routes, providers, stop, stale)
 
@@ -99,7 +135,7 @@ def latest_quota(rows: list[dict], now: datetime, stale_hours: float) -> dict:
         t = usage._parse_time(row.get("date", ""))
         if t is None or row.get("purpose", "daily") == "eval":
             continue
-        key = (row.get("provider", "").lower(), row.get("window", ""))
+        key = (normalize(row.get("provider", "")), row.get("window", "").strip().lower())
         if key not in latest or t >= latest[key][0]:
             latest[key] = (t, row)
     out = {}
@@ -107,14 +143,20 @@ def latest_quota(rows: list[dict], now: datetime, stale_hours: float) -> dict:
         cell = (row.get("used_pct") or "").strip()
         reset = usage._parse_time(row.get("reset_at", ""))
         limit = 5.0 if key[1] == "5h" else stale_hours
+        try:
+            pct = float(cell)
+        except ValueError:
+            pct = math.nan
         if not cell or cell == "unverified":
             out[key] = Quota(None, "讀數未驗證")
+        elif not math.isfinite(pct) or not 0 <= pct <= 100:
+            out[key] = Quota(None, f"讀數格式錯誤（{cell}）")
         elif reset is not None and reset <= now:
             out[key] = Quota(None, "上次讀數之後已重置，現在不明")
         elif now - t > timedelta(hours=limit):
             out[key] = Quota(None, f"讀數已超過 {limit:g} 小時")
         else:
-            out[key] = Quota(float(cell))
+            out[key] = Quota(pct)
     return out
 
 
@@ -135,10 +177,10 @@ class Decision:
 
 
 def _check(provider: str, quotas: dict, rule: ProviderRule) -> tuple[bool, str]:
-    if provider in NO_QUOTA:
-        return True, "本機模型，不計額度"
     if not rule.auto_dispatch:
         return False, "設定為不自動派工"
+    if provider in NO_QUOTA:
+        return True, "本機模型，不計額度"
     weekly = quotas.get((provider, "weekly"))
     if weekly is None:
         return False, "帳本沒有每週讀數"
@@ -146,10 +188,13 @@ def _check(provider: str, quotas: dict, rule: ProviderRule) -> tuple[bool, str]:
         return False, f"每週讀數不明（{weekly.why_unknown}）"
     if weekly.used_pct >= rule.stop_at_weekly_pct:
         return False, f"本週已用 {weekly.used_pct:g}%，達停派門檻 {rule.stop_at_weekly_pct:g}%"
+    why = f"本週已用 {weekly.used_pct:g}%，停派門檻 {rule.stop_at_weekly_pct:g}%"
     five = quotas.get((provider, "5h"))
     if five is not None and five.used_pct is not None and five.used_pct >= FIVE_HOUR_FULL_PCT:
         return False, f"5 小時額度已用 {five.used_pct:g}%"
-    return True, f"本週已用 {weekly.used_pct:g}%，停派門檻 {rule.stop_at_weekly_pct:g}%"
+    if five is None or five.used_pct is None:
+        why += "；5 小時額度不明"
+    return True, why
 
 
 def choose(
@@ -157,14 +202,22 @@ def choose(
     quotas: dict,
     cfg: RouterConfig | None = None,
     author: str | None = None,
+    private: bool = False,
 ) -> Decision:
-    """Pick a provider for one task. ``author`` (for reviews) is never picked."""
+    """Pick a provider for one task. ``author`` (required for reviews) is never picked."""
     cfg = cfg or RouterConfig()
     if task_type not in cfg.routes:
         raise ValueError(f"unknown task type {task_type!r}; known: {sorted(cfg.routes)}")
+    if task_type == "review" and not author:
+        raise ValueError("a review needs the author's provider, so it can be skipped")
+    author = normalize(author) if author else None
+    private = private or task_type == "private"
     skipped: dict[str, str] = {}
-    for provider in cfg.routes[task_type]:
-        if task_type == "private" and provider not in NO_QUOTA:
+    order = list(cfg.routes[task_type])
+    if private:
+        order += [p for p in cfg.routes.get("private", []) if p not in order]
+    for provider in order:
+        if private and provider not in NO_QUOTA:
             skipped[provider] = "私密資料不出筆電"
             continue
         if author and provider == author:
@@ -185,7 +238,8 @@ def route(
     now: datetime,
     cfg: RouterConfig | None = None,
     author: str | None = None,
+    private: bool = False,
 ) -> Decision:
     cfg = cfg or RouterConfig()
     quotas = latest_quota(usage._rows(ledger), now, cfg.stale_hours)
-    return choose(task_type, quotas, cfg, author)
+    return choose(task_type, quotas, cfg, author, private)
