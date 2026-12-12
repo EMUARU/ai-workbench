@@ -9,9 +9,9 @@ The chat window itself is [OpenClaw](https://docs.openclaw.ai/), self-hosted and
 ```
  phone ─┐ (Tailscale, no public endpoint)
  laptop ┴─► OpenClaw web UI ──► ChatGPT / Codex   chat, research, routine engineering
-                    │      ├──► Claude            hard problems, writing, reviews (quota-guarded)
+                    │      ├──► Claude            hard problems, writing, reviews (paced, owner reserve)
                     │      ├──► Muse              manual, until its usage can be read
-                    │      └──► local Ollama      private data never leaves the laptop
+                    │      └──► paid lane (off)   owner switch, monthly cap (ADR 0009)
                     │
                     └─ this repo: router (who gets the task) · usage ledger · eval tasks
                                   team-mode skill · self-healing doctor · proactive secretary

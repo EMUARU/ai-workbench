@@ -6,7 +6,13 @@ Short records of decisions that shaped this project: the context, what was decid
 | --- | --- | --- |
 | [0001](0001-openclaw-as-the-window.md) | Use OpenClaw as the single chat window | Accepted |
 | [0002](0002-self-build-only-three-things.md) | Self-build only three things; built-ins must pass a real test first | Accepted |
-| [0003](0003-unknown-quota-never-dispatches.md) | Unknown quota never means "go" | Accepted |
+| [0003](0003-unknown-quota-never-dispatches.md) | Unknown quota never means "go" | Accepted (narrowed by 0010) |
 | [0004](0004-public-code-private-data.md) | Public code repo, private data repo | Accepted |
 | [0005](0005-cross-model-review.md) | Every change is reviewed by a different model | Accepted |
 | [0006](0006-ntfy-for-phone-push.md) | Replace OpenClaw web push with ntfy | Accepted |
+| [0007](0007-cloud-models-for-private.md) | Private chats use cloud subscription models, not local models | Accepted |
+| [0008](0008-conversations-are-not-memory.md) | Conversations are not memory; memory has scopes | Accepted |
+| [0009](0009-owner-controlled-paid-lane.md) | Paid fallback lane is an owner-only switch with a monthly cap | Accepted |
+| [0010](0010-pace-strong-quota.md) | Pace the strong model's quota, keep a reserve for the owner | Accepted |
+| [0011](0011-vendors-as-config.md) | Vendors are configuration; subscriptions and APIs are separate | Accepted |
+| [0012](0012-own-ui-and-north-star.md) | Own UI over the gateway; one north-star metric | Accepted |
