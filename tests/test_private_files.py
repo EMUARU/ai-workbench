@@ -28,7 +28,8 @@ def test_openclaw_memory_and_ledgers_are_flagged(tmp_path):
 
 def test_addresses_and_topics_in_contents_are_flagged(tmp_path):
     (tmp_path / "a.toml").write_text('ntfy_topic = "my-secret-topic"\n', encoding="utf-8")
-    (tmp_path / "b.md").write_text("open https://laptop-x.tail1234ab.ts.net/\n", encoding="utf-8")
+    address = "laptop-x.tail" + "1234ab.ts.net"  # split: this file is scanned too
+    (tmp_path / "b.md").write_text(f"open https://{address}/\n", encoding="utf-8")
     (tmp_path / "c.toml").write_text('ntfy_topic = ""   # filled in privately\n', encoding="utf-8")
     problems = cpf.check(tmp_path, ["a.toml", "b.md", "c.toml"])
     assert problems == ["a.toml: ntfy-topic", "b.md: tailscale-address"]
