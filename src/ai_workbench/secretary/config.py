@@ -35,6 +35,9 @@ class SecretaryConfig:
     quota_stop: dict[str, float] = field(default_factory=dict)  # provider -> stop pct
     budget_normal_usd: float = 60.0
     budget_max_usd: float = 100.0
+    budget_notice_usd: float = 0.0  # remind once a month above this (0 = off)
+    # fixed fees assumed until the real charge is recorded, e.g. {"ChatGPT Plus" = 20}
+    monthly_fixed: dict[str, float] = field(default_factory=dict)
     usage_refresh_min: float = 60.0  # watch: read OpenClaw usage this often (0 = never)
     # Providers OpenClaw must report; a missing one is named after each refresh.
     # Drop "claude" if you chose to record Claude by hand (docs/usage.md, option C).
@@ -98,6 +101,8 @@ _SECTIONS = {
         "quota_stop",
         "budget_normal_usd",
         "budget_max_usd",
+        "budget_notice_usd",
+        "monthly_fixed",
         "usage_refresh_min",
         "usage_live_providers",
         "platform_activity_poll",

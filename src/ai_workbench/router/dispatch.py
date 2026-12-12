@@ -113,7 +113,7 @@ class RouterConfig:
     routes: dict[str, list[str]] = field(default_factory=lambda: dict(DEFAULT_ROUTES))
     providers: dict[str, ProviderRule] = field(default_factory=lambda: dict(DEFAULT_PROVIDERS))
     stop_at_weekly_pct: float = 70.0
-    stale_hours: float = 24.0
+    stale_hours: float = 1.0
     private_local_only: bool = False
     rework_threshold: float = 0.3  # promote a task class to strong accounts above this
     rework_min_samples: int = 5
@@ -190,7 +190,7 @@ def load_config(path: Path) -> RouterConfig:
         data = tomllib.load(fh)
     disp = data.get("dispatch") or {}
     stop = _number("dispatch", disp, "stop_at_weekly_pct", 70, 1, 100)
-    stale = _number("dispatch", disp, "stale_hours", 24, 0.1, 24 * 30)
+    stale = _number("dispatch", disp, "stale_hours", 1, 0.1, 24 * 30)
     routes = dict(DEFAULT_ROUTES)
     for task, order in (data.get("routes") or {}).items():
         if not isinstance(order, list) or not all(isinstance(p, str) for p in order):
@@ -242,7 +242,7 @@ def latest_quota(rows: list[dict], now: datetime, stale_hours: float) -> dict:
     for key, (t, row) in latest.items():
         cell = (row.get("used_pct") or "").strip()
         reset = usage._parse_time(row.get("reset_at", ""))
-        limit = 5.0 if key[1] == "5h" else stale_hours
+        limit = min(5.0, stale_hours) if key[1] == "5h" else stale_hours
         try:
             pct = float(cell)
         except ValueError:

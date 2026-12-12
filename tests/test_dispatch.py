@@ -127,8 +127,8 @@ def test_ledger_readings_unknown_when_stale_reset_unverified_or_malformed():
 
 def _ledger(tmp_path):
     path = tmp_path / "quota-daily.csv"
-    usage.record_quota(path, NOW - timedelta(hours=2), "claude", "weekly", 30)
-    usage.record_quota(path, NOW - timedelta(hours=1), "chatgpt", "weekly", 5)
+    usage.record_quota(path, NOW - timedelta(minutes=50), "claude", "weekly", 30)
+    usage.record_quota(path, NOW - timedelta(minutes=30), "chatgpt", "weekly", 5)
     return path
 
 
@@ -153,6 +153,14 @@ def test_route_reads_the_ledger_and_config(tmp_path):
     assert cfg.rule("claude").notify_each_dispatch  # kept from the safe default
     d = route("writing", ledger, NOW, cfg)
     assert d.provider == "chatgpt" and "達停派門檻 25%" in d.skipped["claude"]
+
+
+def test_default_limit_is_one_hour(tmp_path):
+    """Owner rule 2026-12-13: a reading older than an hour never decides a dispatch."""
+    path = tmp_path / "quota-daily.csv"
+    usage.record_quota(path, NOW - timedelta(minutes=61), "chatgpt", "weekly", 5)
+    d = route("chat", path, NOW)
+    assert d.provider is None and "讀數已超過 1 小時" in d.skipped["chatgpt"]
 
 
 def test_route_list_must_be_a_list(tmp_path):

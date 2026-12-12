@@ -21,8 +21,10 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import sys
 import time
+import uuid
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -105,31 +107,60 @@ def _ledgers(cfg: SecretaryConfig) -> tuple[Path, Path]:
 REFRESH_TIMEOUT_S = 600  # `openclaw status --usage` took 3-4 minutes on the laptop (2026-12-11)
 
 
+def _muse_gap(system: System) -> str:
+    """Why there is no Muse reading. ``muse usage`` reads the plan without a model turn."""
+    muse = shutil.which("muse")
+    if not muse:
+        return "muse CLI 不存在"
+    res = system.run([muse, "usage"], 45)
+    if res.rc == 0:
+        # No percentage is guessed from unstructured output.
+        return "muse usage 成功，但輸出格式尚未有驗證解析器；不得分派"
+    if "credential_rejected" in res.out + res.err:
+        return "muse usage: credential_rejected"
+    return "muse usage 逾時" if res.timed_out else f"muse usage 結束碼 {res.rc}"
+
+
 def refresh_usage(system: System, cfg: SecretaryConfig) -> str:
     """Append OpenClaw's live quota readings to the ledger. Returns a short note.
 
     The note is also kept in ``state_dir/usage-refresh.txt``: the background
     watcher has no console, so a failure would otherwise go unseen.
     """
-    res = system.run([cfg.openclaw, "status", "--usage", "--json"], REFRESH_TIMEOUT_S)
+    quota_path = _ledgers(cfg)[0]
+    notes: list[str] = []
     data = None
-    if res.rc == 0:
-        try:
-            data = usage.parse_openclaw(res.out)
-        except ValueError:
-            data = None
+    failed = ""
+    try:
+        res = system.run([cfg.openclaw, "status", "--usage", "--json"], REFRESH_TIMEOUT_S)
+    except OSError as exc:
+        failed = type(exc).__name__
+    else:
+        if res.rc != 0:
+            failed = "逾時" if res.timed_out else f"結束碼 {res.rc}"
+        else:
+            try:
+                data = usage.parse_openclaw(res.out)
+            except ValueError:
+                failed = "輸出看不懂"
+    expected = tuple(cfg.usage_live_providers)
     if data is None:
-        why = "逾時" if res.timed_out else f"結束碼 {res.rc}" if res.rc != 0 else "輸出看不懂"
-        note = f"OpenClaw 額度讀取失敗（{why}），以下用帳本舊讀數"
+        why = f"OpenClaw 額度讀取失敗（{failed}）"
+        notes.append(why)
+        gaps = dict.fromkeys(expected, why)
     else:
         rows = usage.openclaw_readings(data, system.now())
-        usage.record_readings(_ledgers(cfg)[0], rows)
-        note = f"已從 OpenClaw 讀到 {len(rows)} 筆即時額度"
-        gaps = usage.openclaw_gaps(data, tuple(cfg.usage_live_providers))
-        if gaps:
-            note += "；" + "；".join(
-                f"{usage.PROVIDERS.get(p, p)} 讀不到：{why}" for p, why in gaps.items()
-            )
+        usage.record_readings(quota_path, rows)
+        notes.append(f"已從 OpenClaw 讀到 {len(rows)} 筆即時額度")
+        gaps = usage.openclaw_gaps(data, expected)
+        notes += [f"{usage.PROVIDERS.get(p, p)} 讀不到：{why}" for p, why in gaps.items()]
+    # A failed read is recorded as unverified, so an old number is never reused as current.
+    for provider, why in gaps.items():
+        usage.failed_reading(quota_path, provider, system.now(), why)
+    why = _muse_gap(system)
+    usage.failed_reading(quota_path, "muse", system.now(), why)
+    notes.append(why)
+    note = "；".join(notes)
     stamp = system.now().astimezone(ZoneInfo(cfg.timezone)).strftime("%m/%d %H:%M")
     path = Path(cfg.state_dir) / "usage-refresh.txt"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -190,13 +221,15 @@ def _usage(args: argparse.Namespace, system: System, cfg: SecretaryConfig) -> tu
         )
         return 0, f"已記錄 {month} {args.item} US${args.amount_usd}"
     note = refresh_usage(system, cfg) + "\n\n" if args.refresh else ""
-    budget = usage.Budget(cfg.budget_normal_usd, cfg.budget_max_usd)
-    text = note + usage.report(quota_path, spend_path, now, tz, budget)
+    budget = usage.Budget(
+        cfg.budget_normal_usd, cfg.budget_max_usd, cfg.budget_notice_usd, cfg.monthly_fixed
+    )
+    text = note + usage.report(quota_path, spend_path, system.now(), tz, budget)
     last = "" if args.refresh else _last_refresh(cfg)
     return 0, text + (f"\n{last}" if last else "")
 
 
-def run(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[int, str]:
+def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[int, str]:
     args = _parser().parse_args(argv)
     now = system.now()
     tz = ZoneInfo(cfg.timezone)
@@ -322,6 +355,42 @@ def main(argv: list[str] | None = None) -> int:
     code, out = run(argv, RealSystem(), cfg)
     print(out, file=sys.stdout if code == 0 else sys.stderr)
     return code
+
+
+def run(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[int, str]:
+    """Events cover this CLI, not external Gateway sessions or model workers."""
+    path = _ledgers(cfg)[0].with_name("task-events.jsonl")
+    task_id = uuid.uuid4().hex
+    # Never log argv: spend notes and message payloads may contain private data.
+    task = "secretary:" + _parser().parse_args(argv).cmd
+
+    def event(phase, result):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as stream:
+            stream.write(
+                json.dumps(
+                    dict(
+                        time=system.now().isoformat(),
+                        task_id=task_id,
+                        task=task,
+                        phase=phase,
+                        model="local Python; no model call",
+                        result=result,
+                        quota_consumed=0,
+                    ),
+                    ensure_ascii=False,
+                )
+                + "\n"
+            )
+
+    event("start", "待驗證")
+    try:
+        result = _run_impl(argv, system, cfg)
+    except BaseException:
+        event("end", "失敗")
+        raise
+    event("end", "完成" if result[0] == 0 else "失敗")
+    return result
 
 
 if __name__ == "__main__":
