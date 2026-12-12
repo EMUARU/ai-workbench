@@ -6,6 +6,7 @@
 
 ### Added
 
+- 私密與一般對話：`python -m ai_workbench.scopes`。用 OpenClaw 兩個代理分開記憶（一般看不到私密，私密看得到兩邊）；`render` 產生設定、`audit` 檢查六種洩漏路徑（含 OpenClaw 預設開著的跨代理讀對話紀錄）、`scan`／`move` 找出並搬走一般記憶裡看起來私密的句子；一般代理存記憶前先問。已在 OpenClaw 2026.12.8 實跑驗證關鍵字搜尋的隔離。說明見 `docs/private-general.md`。
 - 開源與作品集整備：英文 README（中文移到 `README.zh-TW.md`）、`CODE_OF_CONDUCT.md`、`docs/adr/` 六份架構決策紀錄、`docs/data-boundary.md`（記憶與個資放哪裡、怎麼守住）、CONTRIBUTING 與 SECURITY 加英文摘要。
 - CI 個資檢查 `scripts/check_private_files.py`：OpenClaw 記憶與人設檔、帳本、日誌、狀態庫、Tailscale 機器網址、填了值的 ntfy 頻道一律不准進公開 repo（`git add -f` 也擋）。
 - 團隊模式流程 skill `skills/team-mode/SKILL.md`：主控寫任務單、分派規則挑工程者、工程者在獨立 worktree 做、另一家模型審查（ACP 叫 Claude Code，或 codex-plugin-cc 的 `/codex:review`）、測試當裁判、最多退回兩次、主人合併。尚未在筆電上實跑（#4）。
