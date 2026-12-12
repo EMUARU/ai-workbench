@@ -54,6 +54,7 @@ The lead never writes the code itself and never reviews its own plan's output.
 - Ask the router before every spawn, not once per task: readings change while work runs.
 - A spawn the router refuses is not retried on another provider by hand. Unknown quota means stop.
 - Every Claude dispatch posts the router's one-line notice in the original chat.
+- Jobs started outside OpenClaw sessions (a Claude Code or Codex run in a worktree) are wrapped so the owner can tell the platform's use from their own: `python -m ai_workbench.router.attribution run <provider> --task <ID> -- <command>` (set `AI_WORKBENCH_LEDGER` to the data repo's quota-daily.csv so it works from any worktree). OpenClaw sessions are logged by the secretary's watcher.
 
 ## Safety
 

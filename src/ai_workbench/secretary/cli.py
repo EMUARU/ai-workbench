@@ -137,6 +137,25 @@ def refresh_usage(system: System, cfg: SecretaryConfig) -> str:
     return note
 
 
+SESSIONS_TIMEOUT_S = 60
+
+
+def poll_platform_activity(system: System, cfg: SecretaryConfig) -> int:
+    """Log OpenClaw sessions that used tokens since the last poll as platform activity."""
+    from ai_workbench.router import attribution
+
+    res = system.run([cfg.openclaw, "sessions", "--all-agents", "--json"], SESSIONS_TIMEOUT_S)
+    if res.rc != 0:
+        return 0
+    try:
+        data = usage.parse_openclaw(res.out)
+    except ValueError:
+        return 0
+    act_path = _ledgers(cfg)[0].with_name(attribution.ACTIVITY_FILE)
+    state = Path(cfg.state_dir) / "sessions-tokens.json"
+    return attribution.poll(data, state, act_path, system.now())
+
+
 def _last_refresh(cfg: SecretaryConfig) -> str:
     path = Path(cfg.state_dir) / "usage-refresh.txt"
     if not path.exists():
@@ -213,6 +232,11 @@ def run(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[int, str
                     print(out, flush=True)
             except Exception as exc:  # noqa: BLE001 - the watcher itself must never die
                 print(f"secretary checkin failed: {exc!r}", file=sys.stderr, flush=True)
+            if cfg.platform_activity_poll:
+                try:
+                    poll_platform_activity(system, cfg)
+                except Exception as exc:  # noqa: BLE001
+                    print(f"activity poll failed: {exc!r}", file=sys.stderr, flush=True)
             if (
                 cfg.usage_refresh_min
                 and time.monotonic() - last_refresh >= cfg.usage_refresh_min * 60
