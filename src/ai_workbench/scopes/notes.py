@@ -33,7 +33,8 @@ def scan(workspace: Path) -> list[Note]:
     """Lines of general memory that look private."""
     notes = []
     for path in memory_files(workspace):
-        for i, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        text = path.read_text(encoding="utf-8", errors="replace")
+        for i, line in enumerate(text.splitlines(), 1):
             cats = classify(line)
             if cats and line.strip():
                 notes.append(Note(path, i, line, frozenset(cats)))

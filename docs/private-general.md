@@ -24,7 +24,7 @@ python -m ai_workbench.scopes render D:\AI_Workbench\openclaw-workspace D:\AI_Wo
 python -m ai_workbench.scopes audit --openclaw D:\AI_Workbench\runtime\node\openclaw.cmd
 ```
 
-`render` 印出要併進 `openclaw.json` 的設定；`audit` 用 `openclaw config get` 讀目前設定，列出每條可能讓一般對話看到私密內容的路徑（error 會讓結束碼變 1）。
+`render` 印出要併進 `openclaw.json` 的設定（含 `agents.defaults.systemAgent`：有兩個代理時 OpenClaw 要知道系統工作歸誰；一般代理也改成關鍵字搜尋，因為預設的向量搜尋要 API 金鑰、筆電上沒有時會什麼都搜不到）；`openclaw memory index` 只能在 Gateway 停止時跑；`audit` 用 `openclaw config get` 讀目前設定，列出每條可能讓一般對話看到私密內容的路徑（error 會讓結束碼變 1）。
 
 ## audit 檢查的洩漏路徑
 
@@ -50,7 +50,7 @@ python -m ai_workbench.scopes audit --openclaw D:\AI_Workbench\runtime\node\open
 
 | 項目 | 狀態 | 證據 |
 | --- | --- | --- |
-| 一般代理搜不到私密記憶；私密代理搜得到兩邊 | **已實跑** | 雲端乾淨安裝 OpenClaw 2026.12.8，套用 `render` 產生的設定，`openclaw memory index` 後 `memory search`：一般搜私密關鍵字 → `[]`；私密搜一般關鍵字 → `../ws-general/MEMORY.md`；私密搜自己的 → `MEMORY.md` |
+| 一般代理搜不到私密記憶；私密代理搜得到兩邊 | **已實跑（雲端＋筆電）** | 筆電 OpenClaw 2026.12.10（2026-12-13）：一般搜不到私密測試字、私密兩邊都搜得到，`audit --openclaw` 零錯誤，測試筆記已刪。雲端乾淨安裝 OpenClaw 2026.12.8，套用 `render` 產生的設定，`openclaw memory index` 後 `memory search`：一般搜私密關鍵字 → `[]`；私密搜一般關鍵字 → `../ws-general/MEMORY.md`；私密搜自己的 → `MEMORY.md` |
 | `render` 的設定 OpenClaw 接受 | 已實跑 | 同上，設定通過 OpenClaw 載入檢查 |
 | `audit --openclaw` 讀得到真實設定 | 已實跑 | 對同一個安裝跑，只回報 `commands` 警告 |
 | 每條洩漏路徑都會被抓到（含上層資料夾、相對路徑、`agents.defaults`） | 已測 | `tests/test_scopes.py` |

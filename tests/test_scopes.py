@@ -29,7 +29,16 @@ def test_private_reads_general_memory_but_not_the_reverse():
     cfg = render(GW, PW)
     private_paths = cfg["agents"]["entries"]["private"]["memory"]["search"]["extraPaths"]
     assert all(p.startswith(GW) for p in private_paths)
-    assert "memory" not in cfg["agents"]["entries"]["main"]
+    general_search = cfg["agents"]["entries"]["main"]["memory"]["search"]
+    assert general_search == {"provider": "none"}  # keyword only, no extra paths
+    assert cfg["agents"]["defaults"]["systemAgent"]["agentId"] == "main"
+
+
+def test_scan_survives_non_utf8_notes(tmp_path):
+    from ai_workbench.scopes.notes import scan
+
+    (tmp_path / "MEMORY.md").write_bytes("電話 0912-345-678\n".encode() + b"\xff\xfe bad\n")
+    assert scan(tmp_path)  # no UnicodeDecodeError, the phone line is still found
 
 
 @pytest.mark.parametrize(

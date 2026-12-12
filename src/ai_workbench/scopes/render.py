@@ -41,14 +41,20 @@ def render(
         private_entry["model"] = {"primary": local_model, "fallbacks": []}
     return {
         "agents": {
+            # with more than one agent OpenClaw needs to know which one runs system work
+            # (found on the laptop, OpenClaw 2026.12.10)
+            "defaults": {"systemAgent": {"agentId": general}},
             "entries": {
                 general: {
                     "workspace": general_workspace,
                     "identity": {"name": "一般"},
                     "tools": {"fs": {"workspaceOnly": True}},
+                    # keyword search: the default embedding search needs an API key the
+                    # laptop doesn't have, and silently found nothing there
+                    "memory": {"search": {"provider": "none"}},
                 },
                 private: private_entry,
-            }
+            },
         },
         "tools": {"sessions": {"visibility": "agent"}, "agentToAgent": {"enabled": False}},
     }
