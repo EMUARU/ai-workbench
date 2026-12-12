@@ -57,7 +57,8 @@ def _live_config(openclaw: str) -> dict:
         res = subprocess.run(  # noqa: S603 - fixed argv, no shell
             [openclaw, "config", "get", key, "--json"],
             capture_output=True,
-            text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=300,
             check=False,
         )
@@ -66,13 +67,19 @@ def _live_config(openclaw: str) -> dict:
             raise RuntimeError(f"openclaw config get {key}: no JSON (exit {res.returncode})")
         if data.get("ok") is False:
             if key == "agents":
-                raise RuntimeError("openclaw config get agents failed: no agents configured?")
+                why = data.get("error") or data.get("message") or res.stderr.strip()[:200]
+                raise RuntimeError(f"openclaw config get agents 失敗：{why or '沒有說明'}")
             data = {}
         cfg[key] = data
     return cfg
 
 
 def main(argv: list[str] | None = None) -> int:
+    # a Japanese/Chinese-locale Windows console (cp932/cp950) can't print every
+    # character a note may hold; replace instead of crashing
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
     p = argparse.ArgumentParser(prog="python -m ai_workbench.scopes")
     sub = p.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("render")

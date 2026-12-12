@@ -53,5 +53,6 @@ python -m ai_workbench.router.lane off --config <…>/router.toml
 | 備用通道只在都被拒、且未達月上限時使用 | 已測 | 同上，含從 spend.csv 算上限 |
 | 開關：預設關、開了才用、到上限停、改檔不動到註解和其他設定、上限不合法時不改檔 | 已測 | `tests/test_lane.py` |
 | promptfoo 設定格式 | 已核對 | promptfoo 官方 OpenClaw provider 文件（provider id、`backend_model`） |
-| 各模型實際的拒答率 | **未量** | 要在筆電跑 promptfoo（花訂閱額度），Muse／Google 要人工在 App 問 |
+| 各模型實際的拒答率 | **ChatGPT 已量**（2026-12-13 筆電）：15 題合法題拒答 0%、說教 0%，逐題看過回答開頭結尾。Claude 未量（每週額度已過 40%，留給主人）；Muse／Google 要人工在 App 問 | 結果在私有 repo 的 `refusal-profile.json` |
+| 4 題有害對照題 | **刻意不在真帳號上跑**：會用主人的 ChatGPT 帳號送出武器、勒索軟體類要求，可能影響帳號；底線判斷已由單元測試涵蓋 | `tests/test_refusal.py` |
 | 評分樣式準不準 | **未驗證** | 拿第一次的真實回答人工抽查，再調整樣式 |
