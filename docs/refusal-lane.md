@@ -25,6 +25,22 @@ python -m ai_workbench.evals.refusal score results.json --manual manual.csv --ou
 3. 都不行時，才用**備用通道**（`[lanes.low_restriction]`），而且要主人開啟並有月上限（花費帳本 `kind = lane` 的列加總，用 `secretary usage spend <通道名> lane <美元>` 記，到上限就停；帳本金額讀不懂時當成已達上限）。目前沒有接任何付費服務。
 4. 不用本機模型（草不想用）。
 
+## 付費備用通道的開關（草決定：做成開關，預設關）
+
+只有主人能開關。在對話視窗說「打開付費通道」或「關掉付費通道」，主管就跑下面的指令並把回傳那一行原文轉給主人；也可以自己在筆電跑：
+
+```
+python -m ai_workbench.router.lane status --config <私有 repo>/config/router.toml
+python -m ai_workbench.router.lane on  --config <…>/router.toml [--cap 5] [--provider <服務名>]
+python -m ai_workbench.router.lane off --config <…>/router.toml
+```
+
+- 第一次打開時沒設上限就用 US$5；之後關了再開會沿用上次的上限。上限必須大於 0。
+- 只改 `[lanes.low_restriction]` 裡的 `enabled`／`provider`／`monthly_cap_usd`，檔案其他部分（含註解）不動；沒有這一節會自動加上。
+- 到上限就停：本月 `kind = lane` 的花費加總 ≥ 上限時，改派一律跳過通道，`status` 顯示「已達上限，本月停用」。
+- 上限靠帳本記錄生效。接上付費服務時要用**平台專用的 API 金鑰**，花費才能完整算進 `kind = lane`，也不會跟主人自己的用量混在一起。
+- 開了但沒設服務名時，通道不會派任何東西（`status` 會寫出來）。
+
 主管的提示詞範本在 `config/templates/manager-rules.md`：直接做、不說教；被拒就呼叫改派。模型供應商自己的安全規則仍然有效，這部分改不了。
 
 ## 已驗證與未驗證
@@ -35,6 +51,7 @@ python -m ai_workbench.evals.refusal score results.json --manual manual.csv --ou
 | 合法題被誤拒 → 改派拒答率最低的模型；違法題、私密任務、空白要求不轉派；審查不給作者 | 已測 | 同上 |
 | 底線不誤擋法遵、小說、歷史、性教育等相近說法 | 已測 | 同上（獨立審查提出的近似例句） |
 | 備用通道只在都被拒、且未達月上限時使用 | 已測 | 同上，含從 spend.csv 算上限 |
+| 開關：預設關、開了才用、到上限停、改檔不動到註解和其他設定、上限不合法時不改檔 | 已測 | `tests/test_lane.py` |
 | promptfoo 設定格式 | 已核對 | promptfoo 官方 OpenClaw provider 文件（provider id、`backend_model`） |
 | 各模型實際的拒答率 | **未量** | 要在筆電跑 promptfoo（花訂閱額度），Muse／Google 要人工在 App 問 |
 | 評分樣式準不準 | **未驗證** | 拿第一次的真實回答人工抽查，再調整樣式 |
