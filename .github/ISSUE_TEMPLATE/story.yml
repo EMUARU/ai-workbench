@@ -1,0 +1,30 @@
+name: 使用者故事（PO）
+description: 產品負責人要的功能：寫給誰、要什麼、為什麼，以及怎樣算驗收通過
+labels: ["story"]
+body:
+  - type: textarea
+    id: story
+    attributes:
+      label: 使用者故事
+      description: 身為〈誰〉，我想要〈什麼〉，這樣〈好處〉
+      value: "身為主人，我想要 …，這樣 …"
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 驗收條件
+      description: PO 驗收時逐項確認；每項要能用測試、指令輸出或畫面證明
+      value: "- [ ] "
+    validations:
+      required: true
+  - type: dropdown
+    id: priority
+    attributes:
+      label: 優先順序（PO 決定）
+      options: ["P1 這週", "P2 這個月", "P3 有空再做"]
+  - type: textarea
+    id: po-decisions
+    attributes:
+      label: 需要 PO 決定的事
+      description: 只放產品決定（做什麼、先後、花多少錢）；技術做法由團隊決定

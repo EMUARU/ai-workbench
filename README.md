@@ -23,6 +23,9 @@ The chat window itself is [OpenClaw](https://docs.openclaw.ai/), self-hosted and
 | --- | --- | --- |
 | Cross-provider router | [`src/ai_workbench/router/`](src/ai_workbench/router/) | Picks a provider per task type from fresh quota readings; stops at 70% weekly use; unknown quota never dispatches ([docs](docs/router.md), [ADR 0003](docs/adr/0003-unknown-quota-never-dispatches.md)) |
 | Usage ledger | [`src/ai_workbench/router/usage.py`](src/ai_workbench/router/usage.py) | Whole-service quota and spend in plain words; names every provider it cannot read and why ([docs](docs/usage.md)) |
+| Owner vs platform usage | [`src/ai_workbench/router/attribution.py`](src/ai_workbench/router/attribution.py) | Splits each quota and bill between the owner's own use and the platform's: exact from provider bills and OpenAI's per-app numbers, otherwise bounds that never overstate certainty ([docs](docs/attribution.md)) |
+| Refusal reroute | [`src/ai_workbench/evals/refusal.py`](src/ai_workbench/evals/refusal.py), [`router/legality.py`](src/ai_workbench/router/legality.py) | Measures which subscription model over-refuses legal requests; reroutes to the least-refusing one; a legality floor is never crossed; an optional paid lane is off until the owner switches it on, with a monthly cap ([docs](docs/refusal-lane.md)) |
+| Private / general memory | [`src/ai_workbench/scopes/`](src/ai_workbench/scopes/) | Two OpenClaw agents: general chats see only general memory, private chats see both; an audit checks six leak paths ([docs](docs/private-general.md)) |
 | Eval task format | [`src/ai_workbench/evals/`](src/ai_workbench/evals/) | Validates our own eval tasks; [promptfoo](https://www.promptfoo.dev/docs/providers/openclaw/) runs them |
 | Team-mode workflow | [`skills/team-mode/`](skills/team-mode/SKILL.md) | Lead, builder in its own git worktree, reviewer from a different provider, tests as the judge |
 | Self-healing doctor | [`src/ai_workbench/doctor/`](src/ai_workbench/doctor/) | Health checks every 5 minutes, tiered repair, asks the owner only for the one step it cannot do ([docs](docs/self-healing.md)) |
@@ -32,6 +35,7 @@ The chat window itself is [OpenClaw](https://docs.openclaw.ai/), self-hosted and
 ## Engineering practice
 
 - **Issue → branch → PR → CI → review by a different model → squash merge → SemVer release** ([CONTRIBUTING](CONTRIBUTING.md), [ADR 0005](docs/adr/0005-cross-model-review.md)). Each PR states what was verified, with the test or command, and what still is not.
+- **Roles**: the owner is the Product Owner (what, priority, budget, acceptance); the model team decides how ([process](docs/process.md)). Work arrives as user stories with acceptance criteria.
 - **CI**: ruff lint and format, pytest (no real model calls), gitleaks, a skill security scan, a PowerShell encoding check, and a personal-data check.
 - **Decisions are recorded** in [`docs/adr/`](docs/adr/).
 - **Built-ins are tested before they are trusted.** Two have been replaced so far after failing on real hardware (web push → ntfy, `openclaw doctor --fix` → our doctor), and one gap was traced to source (OpenClaw cannot read Claude usage from a setup-token sign-in).
