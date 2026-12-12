@@ -55,6 +55,23 @@ OPENCLAW_PROVIDER = {"openai": "chatgpt", "anthropic": "claude", "meta": "muse"}
 OPENCLAW_WINDOW = {"5h": "5h", "week": "weekly", "weekly": "weekly"}
 STALE_HOURS = {"5h": 5.0, "weekly": 24.0, "app": 24.0}
 
+# Providers that OpenClaw is expected to report live. A provider listed here but
+# missing from ``openclaw status --usage --json`` is named, never skipped silently.
+LIVE_PROVIDERS = ("chatgpt", "claude")
+# Why a provider can be missing. OpenClaw 2026.12.8 leaves Anthropic out, with no error,
+# when it has no credential that may read usage: a setup-token alone (inference-only,
+# no ``user:profile`` scope), no claude.ai web session key, and no logged-in
+# ``claude-cli`` backend. Verified with a clean install; see docs/usage.md.
+MISSING_REASON = {
+    "claude": (
+        "OpenClaw 沒回報 Claude 額度：沒有能讀用量的登入"
+        "（例如只有 setup-token，或 Claude Code 登入已過期），見 docs/usage.md"
+    ),
+}
+# Providers whose readings are typed in by hand when OpenClaw cannot read them.
+MANUAL_SOURCE = {"claude": "claude.ai 設定 → 用量"}
+ERROR_MAX_CHARS = 160
+
 
 @dataclass(frozen=True)
 class Budget:
@@ -183,8 +200,63 @@ def openclaw_readings(data: dict, now: datetime) -> list[dict]:
     return rows
 
 
+def parse_openclaw(text: str) -> dict:
+    """Parse ``openclaw status --usage --json`` output.
+
+    OpenClaw may print log lines before and after the JSON (some contain braces), so
+    try each ``{`` that starts a line and decode one object from there.
+    Raises ``ValueError`` when no JSON object is found.
+    """
+    decoder = json.JSONDecoder()
+    for i, ch in enumerate(text):
+        if ch == "{" and (i == 0 or text[i - 1] == "\n"):
+            try:
+                data, _ = decoder.raw_decode(text, i)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(data, dict):
+                return data
+    raise ValueError("no JSON object in OpenClaw output")
+
+
+def _one_line(text: str) -> str:
+    flat = " ".join(str(text).split())
+    return flat if len(flat) <= ERROR_MAX_CHARS else flat[: ERROR_MAX_CHARS - 1] + "…"
+
+
+def openclaw_gaps(data: dict, expected: tuple[str, ...] = LIVE_PROVIDERS) -> dict[str, str]:
+    """Providers OpenClaw did not give a reading for, with the reason in plain words."""
+    seen: dict[str, str] = {}
+    for prov in (data.get("usage") or {}).get("providers") or []:
+        provider = OPENCLAW_PROVIDER.get(str(prov.get("provider", "")).lower())
+        if not provider:
+            continue
+        # Count only windows that become ledger rows (same test as openclaw_readings).
+        has_window = any(
+            OPENCLAW_WINDOW.get(str(w.get("label", "")).lower()) is not None
+            and isinstance(w.get("usedPercent"), int | float)
+            for w in prov.get("windows") or []
+        )
+        if has_window:
+            seen[provider] = ""
+        elif provider not in seen:
+            seen[provider] = _one_line(prov.get("error") or "沒有 5 小時或每週的額度視窗")
+    gaps = {}
+    for provider in expected:
+        if provider not in seen:
+            gaps[provider] = MISSING_REASON.get(provider, "OpenClaw 沒回報這家的額度")
+        elif seen[provider]:
+            gaps[provider] = f"OpenClaw 讀取出錯：{seen[provider]}"
+    return gaps
+
+
+def record_readings(path: Path, rows: list[dict]) -> None:
+    _append(path, QUOTA_FIELDS, rows)
+
+
 def refresh_from_openclaw(path: Path, openclaw_json: str, now: datetime) -> int:
-    rows = openclaw_readings(json.loads(openclaw_json[openclaw_json.find("{") :]), now)
+    """Append live readings; raises ``ValueError`` if the output holds no JSON."""
+    rows = openclaw_readings(parse_openclaw(openclaw_json), now)
     _append(path, QUOTA_FIELDS, rows)
     return len(rows)
 
@@ -237,6 +309,11 @@ def quota_lines(rows: list[dict], now: datetime, tz: ZoneInfo) -> tuple[dict, li
         line += f"（{src}，{_ago(t, now)}）"
         if now - t > timedelta(hours=STALE_HOURS.get(window, 24)):
             line += "；讀數已舊，僅供參考"
+            if provider in MANUAL_SOURCE:
+                line += (
+                    f"（到 {MANUAL_SOURCE[provider]} 看，再用 `secretary usage quota {provider} "
+                    f"{window} <百分比> --reset <重置時間>` 記）"
+                )
         out.setdefault(provider, []).append(line)
     return out, unknown
 
@@ -283,8 +360,9 @@ def spend_summary(
 
 
 def report(
-    quota_path: Path, spend_path: Path, now: datetime, tz: ZoneInfo, budget: Budget = Budget()
+    quota_path: Path, spend_path: Path, now: datetime, tz: ZoneInfo, budget: Budget | None = None
 ) -> str:
+    budget = budget or Budget()
     local_now = now.astimezone(tz)
     month = local_now.strftime("%Y-%m")
     quota_rows = _rows(quota_path)

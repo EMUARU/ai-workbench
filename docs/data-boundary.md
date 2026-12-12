@@ -1,0 +1,28 @@
+# Data boundary · 資料界線
+
+This repository is public. It holds **code, templates and docs only**. Everything personal stays on the owner's laptop or in a separate **private** repository (`ai-workbench-data`).
+
+本 repo 公開，只放程式、設定範本與文件。個人的東西只放在筆電或私有 repo `ai-workbench-data`。
+
+| What · 什麼 | Where · 放哪裡 | Why · 為什麼 |
+| --- | --- | --- |
+| OpenClaw memory: `USER.md`, `MEMORY.md`, `SOUL.md`, `IDENTITY.md`, `DREAMS.md`, daily notes in `memory/` · OpenClaw 記憶與人設檔 | Laptop (OpenClaw workspace); encrypted backup to the private repo (git-crypt, build week 4) · 筆電；加密備份到私有 repo | Preferences, life context and conversation summaries · 偏好、生活脈絡、對話摘要 |
+| Quota and spend ledgers, handoffs, chat ratings · 額度與花費帳本、交接、談心評分 | Private repo `ledger/`, `journal/` | Usage habits and money · 使用習慣與花費 |
+| Real settings (`secretary.toml`, `doctor.toml`, `router.toml`, budget) · 真正的設定 | Private repo `config/` | Contain the phone-push topic and machine address, which work like passwords · 內含推播頻道與機器網址，等同密碼 |
+| Incident log, secretary commitments · 故障紀錄、祕書承諾清單 | Private repo `incidents/`, `secretary/` | Personal schedule and errands · 個人行程與待辦 |
+| Eval tasks (from the owner's own projects) · 評測題目 | Private repo `eval/` | Based on private code · 取自私人專案 |
+| Sign-ins, tokens, OpenClaw state database and backups · 登入、token、OpenClaw 狀態庫與備份 | Laptop only, never in any repo · 只在筆電，任何 repo 都不放 | Full account access · 等同帳號本身 |
+| Runtime state (`secretary-state/`, `doctor-state/`) · 執行狀態 | Laptop only · 只在筆電 | Machine-specific, changes every minute · 每分鐘在變 |
+
+## How it is enforced · 怎麼守住
+
+1. `.gitignore` blocks the files above, including OpenClaw memory file names anywhere in the tree.
+2. CI runs `scripts/check_private_files.py` on every pull request: it fails on those paths even if someone uses `git add -f`, and on contents that look like a Tailscale machine address or a filled-in ntfy topic.
+3. CI runs gitleaks for tokens and keys.
+4. Tests run in a temporary folder (`tests/conftest.py`), so default relative state folders can no longer be created inside the repo. This closed a real leak: a runtime status file had been committed in PR #32 and is removed here.
+
+## Memory specifically · 關於記憶
+
+Memory is not self-built (ADR 0002). OpenClaw's built-in memory keeps its files in the OpenClaw workspace on the laptop, with vector search on a local Ollama model so memory content does not leave the machine. This repo contains no memory code and no memory files; the only memory-related work here is the CI check above.
+
+記憶不自己寫，用 OpenClaw 內建（檔案在筆電的 OpenClaw 工作區，向量搜尋用本機 Ollama，內容不出筆電）。本 repo 沒有記憶程式、也不放記憶檔，只有上面的 CI 檢查。備份到私有 repo 並用 git-crypt 加密是第 4 週（issue #6）的工作，尚未完成。
