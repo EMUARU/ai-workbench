@@ -7,6 +7,7 @@
 ### Added
 
 - 工作方式 `docs/process.md`：草是產品負責人（決定做什麼、先後、花費並驗收），模型團隊決定怎麼做；新增「使用者故事」issue 範本與 `story`／`po-decision`／`po-accept`／`needs-laptop`／P1–P3 標籤。
+- 分清「你自己用」和「平台用」：`python -m ai_workbench.router.attribution`。付費 API 依平台專用 workspace／project 匯入官方帳單（精確）；ChatGPT 用 OpenAI 自己的分 App 數字（精確）；Claude、Muse 用平台活動紀錄估上下界。祕書背景程式自動記錄 OpenClaw 對話的活動，團隊模式的外部工作用 `attribution run` 包裝。用量總表多一段「誰用的」。說明見 `docs/attribution.md`。
 - 付費備用通道開關 `python -m ai_workbench.router.lane on|off|status`：預設關，只有主人能開；第一次打開預設月上限 US$5、可用 `--cap` 改，到上限本月就停（只算平台的花費，主人自己的 `--personal` 不算）。只改設定檔那一節、保留註解；改完先驗證再原子替換，看不懂的寫法一律不動檔案。設定值可疑時（字串 "false"、訂閱模型當通道、無限大上限）一律視為關或已達上限。主人在對話裡說「打開／關掉付費通道」即可。
 - 私密與一般對話：`python -m ai_workbench.scopes`。用 OpenClaw 兩個代理分開記憶（一般看不到私密，私密看得到兩邊）；`render` 產生設定、`audit` 檢查六種洩漏路徑（含 OpenClaw 預設開著的跨代理讀對話紀錄）、`scan`／`move` 找出並搬走一般記憶裡看起來私密的句子；一般代理存記憶前先問。已在 OpenClaw 2026.12.8 實跑驗證關鍵字搜尋的隔離。說明見 `docs/private-general.md`。
 - 開源與作品集整備：英文 README（中文移到 `README.zh-TW.md`）、`CODE_OF_CONDUCT.md`、`docs/adr/` 六份架構決策紀錄、`docs/data-boundary.md`（記憶與個資放哪裡、怎麼守住）、CONTRIBUTING 與 SECURITY 加英文摘要。
