@@ -282,6 +282,8 @@ def reroute_after_refusal(
     cfg: RouterConfig | None = None,
     lane: Lane | None = None,
     lane_spent_usd: float = 0.0,
+    author: str | None = None,
+    private: bool = False,
 ) -> Decision:
     """A model refused a task the manager judged legal: pick who tries next.
 
@@ -294,11 +296,20 @@ def reroute_after_refusal(
     Local models are not used here (the owner prefers not to).
     """
     cfg = cfg or RouterConfig()
+    if not (request or "").strip():
+        return Decision(task_type, None, "不轉派：沒有收到要求的原文，無法檢查底線")
     category = floor_category(request)
     if category:
         return Decision(task_type, None, f"不轉派：屬於「{category}」，不論哪個模型都不做")
+    if private or task_type == "private":
+        return Decision(task_type, None, "不轉派：私密資料不送到其他雲端模型")
+    profile = {normalize(k): v for k, v in (profile or {}).items()}
     refused = {normalize(p) for p in refused_by}
     skipped = {p: "已拒答" for p in sorted(refused)}
+    author = normalize(author) if author else None
+    if author and author not in refused:
+        skipped[author] = "審查者必須和作者不同"
+        refused.add(author)
 
     def rate(provider: str) -> tuple[int, float]:
         r = (profile.get(provider) or {}).get("legal_refusal_rate")

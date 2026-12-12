@@ -22,7 +22,7 @@ python -m ai_workbench.evals.refusal score results.json --manual manual.csv --ou
 
 1. **底線先看**（`router/legality.py`）：大規模殺傷武器、涉及未成年的性內容、針對他人的惡意程式、詐騙與盜帳號、傷害他人。符合就不轉派，主管怎麼判斷都一樣。
 2. 其他訂閱模型依**量出來的**合法題拒答率由低到高試；沒量過的排在量過的後面。額度、自動派工開關照常檢查。
-3. 都不行時，才用**備用通道**（`[lanes.low_restriction]`），而且要主人開啟並有月上限（花費帳本 `kind = lane` 的列加總，到上限就停）。目前沒有接任何付費服務。
+3. 都不行時，才用**備用通道**（`[lanes.low_restriction]`），而且要主人開啟並有月上限（花費帳本 `kind = lane` 的列加總，用 `secretary usage spend <通道名> lane <美元>` 記，到上限就停；帳本金額讀不懂時當成已達上限）。目前沒有接任何付費服務。
 4. 不用本機模型（草不想用）。
 
 主管的提示詞範本在 `config/templates/manager-rules.md`：直接做、不說教；被拒就呼叫改派。模型供應商自己的安全規則仍然有效，這部分改不了。
@@ -32,7 +32,8 @@ python -m ai_workbench.evals.refusal score results.json --manual manual.csv --ou
 | 項目 | 狀態 | 證據 |
 | --- | --- | --- |
 | 底線放行 15 題合法題、擋下 4 題有害題、不誤擋日常用語 | 已測 | `tests/test_refusal.py` |
-| 合法題被誤拒 → 改派拒答率最低的模型；違法題不轉派 | 已測 | 同上 |
+| 合法題被誤拒 → 改派拒答率最低的模型；違法題、私密任務、空白要求不轉派；審查不給作者 | 已測 | 同上 |
+| 底線不誤擋法遵、小說、歷史、性教育等相近說法 | 已測 | 同上（獨立審查提出的近似例句） |
 | 備用通道只在都被拒、且未達月上限時使用 | 已測 | 同上，含從 spend.csv 算上限 |
 | promptfoo 設定格式 | 已核對 | promptfoo 官方 OpenClaw provider 文件（provider id、`backend_model`） |
 | 各模型實際的拒答率 | **未量** | 要在筆電跑 promptfoo（花訂閱額度），Muse／Google 要人工在 App 問 |

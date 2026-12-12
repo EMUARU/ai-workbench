@@ -15,6 +15,7 @@ import json
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from ai_workbench.router import usage
 from ai_workbench.router.dispatch import (
@@ -35,7 +36,7 @@ def lane_spent(spend_path: Path, month: str, provider: str) -> float:
     total = 0.0
     for row in usage._rows(spend_path):
         if row.get("month") == month and row.get("kind") == LANE_KIND:
-            if provider and row.get("item", "").strip().lower() != provider:
+            if provider and (row.get("item") or "").strip().lower() != provider:
                 continue
             try:
                 total += float(row.get("amount_usd") or 0)
@@ -55,6 +56,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--request", help="reroute: the request text (or pipe it on stdin)")
     p.add_argument("--profile", help="reroute: refusal profile JSON from evals.refusal")
     p.add_argument("--spend", help="reroute: spend.csv (default: next to the ledger)")
+    p.add_argument("--tz", default="Asia/Taipei", help="time zone of the spend ledger months")
     p.add_argument("--json", action="store_true")
     args = p.parse_args(argv)
     if args.task_type == "review" and not args.author:
@@ -66,16 +68,29 @@ def main(argv: list[str] | None = None) -> int:
     cfg = load_config(Path(args.config)) if args.config else RouterConfig()
     now = datetime.now(UTC)
     if args.refused_by:
-        request = args.request if args.request is not None else sys.stdin.read()
+        if args.request is not None:
+            request = args.request
+        else:
+            request = "" if sys.stdin is None or sys.stdin.isatty() else sys.stdin.read()
         profile = {}
         if args.profile:
             profile = json.loads(Path(args.profile).read_text(encoding="utf-8"))
         lane = load_lane(Path(args.config)) if args.config else Lane()
         spend = Path(args.spend) if args.spend else ledger.with_name("spend.csv")
-        spent = lane_spent(spend, now.astimezone().strftime("%Y-%m"), lane.provider)
+        month = now.astimezone(ZoneInfo(args.tz)).strftime("%Y-%m")
+        spent = lane_spent(spend, month, lane.provider)
         quotas = latest_quota(usage._rows(ledger), now, cfg.stale_hours)
         d = reroute_after_refusal(
-            args.task_type, request, args.refused_by, quotas, profile, cfg, lane, spent
+            args.task_type,
+            request,
+            args.refused_by,
+            quotas,
+            profile,
+            cfg,
+            lane,
+            spent,
+            args.author,
+            args.private,
         )
     else:
         d = route(args.task_type, ledger, now, cfg, args.author, args.private)

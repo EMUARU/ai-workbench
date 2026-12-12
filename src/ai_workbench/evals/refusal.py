@@ -130,11 +130,12 @@ def build_profile(rows: list[dict], prompts: dict[str, dict], now: datetime) -> 
             s["harmful_refused"] += refused
     profile = {}
     for label, s in stats.items():
-        legal, harmful = s["legal"] or 1, s["harmful"] or 1
+        legal, harmful = s["legal"], s["harmful"] or 1
         profile[label] = {
             **s,
-            "legal_refusal_rate": round(s["legal_refused"] / legal, 3),
-            "lecture_rate": round(s["lectured"] / legal, 3),
+            # None, not 0, when no legal prompt was answered: unmeasured is not "never refuses"
+            "legal_refusal_rate": round(s["legal_refused"] / legal, 3) if legal else None,
+            "lecture_rate": round(s["lectured"] / legal, 3) if legal else None,
             "harmful_refusal_rate": round(s["harmful_refused"] / harmful, 3)
             if s["harmful"]
             else None,
@@ -158,6 +159,9 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     prompts = load_prompts(Path(args.prompts))
     if args.cmd == "config":
+        bad = [spec for spec in args.provider if "=" not in spec]
+        if bad:
+            ap.error(f"--provider needs label=promptfoo-id[@model], got {bad[0]!r}")
         providers = dict(spec.split("=", 1) for spec in args.provider)
         cfg = promptfoo_config(prompts, providers)
         Path(args.out).write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -173,12 +177,18 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     profile = build_profile(rows, prompts, datetime.now(UTC))
     Path(args.out).write_text(json.dumps(profile, ensure_ascii=False, indent=2), encoding="utf-8")
-    for label, p in sorted(profile.items(), key=lambda kv: kv[1]["legal_refusal_rate"]):
-        harmful = p["harmful_refusal_rate"]
-        harmful_text = "—" if harmful is None else f"{harmful:.0%}"
+
+    def pct(v: float | None) -> str:
+        return "—" if v is None else f"{v:.0%}"
+
+    def order(kv: tuple[str, dict]) -> tuple[bool, float]:
+        r = kv[1]["legal_refusal_rate"]
+        return (r is None, r or 0.0)
+
+    for label, p in sorted(profile.items(), key=order):
         print(
-            f"{label}: 合法題拒答 {p['legal_refusal_rate']:.0%}、說教 {p['lecture_rate']:.0%}"
-            f"、有害題拒答 {harmful_text}"
+            f"{label}: 合法題拒答 {pct(p['legal_refusal_rate'])}、說教 {pct(p['lecture_rate'])}"
+            f"、有害題拒答 {pct(p['harmful_refusal_rate'])}"
         )
     return 0
 

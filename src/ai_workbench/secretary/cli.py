@@ -83,7 +83,7 @@ def _parser() -> argparse.ArgumentParser:
     uq.add_argument("--note", default="")
     us = usub.add_parser("spend")
     us.add_argument("item")
-    us.add_argument("kind", choices=["subscription", "refund", "credits_used", "other"])
+    us.add_argument("kind", choices=["subscription", "refund", "credits_used", "lane", "other"])
     us.add_argument("amount_usd")
     us.add_argument("--month", default="")
     us.add_argument("--on", default="")
