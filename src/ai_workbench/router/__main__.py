@@ -23,6 +23,7 @@ from ai_workbench.router.dispatch import (
     TASK_TYPES,
     Lane,
     RouterConfig,
+    build_context,
     latest_quota,
     load_config,
     load_lane,
@@ -30,6 +31,7 @@ from ai_workbench.router.dispatch import (
     route,
 )
 
+OVERRIDES_FILE = "overrides.csv"  # every "現在就做" past the platform's own limits
 LANE_KIND = "lane"  # spend.csv rows of this kind count toward the lane's monthly cap
 
 
@@ -52,6 +54,18 @@ def lane_spent(spend_path: Path, month: str, provider: str) -> float:
     return total
 
 
+def log_override(path: Path, now: datetime, d) -> None:
+    import csv
+
+    new = not path.exists() or path.stat().st_size == 0
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8", newline="") as fh:
+        w = csv.writer(fh)
+        if new:
+            w.writerow(["date", "task_type", "provider", "reason"])
+        w.writerow([now.isoformat(timespec="minutes"), d.task_type, d.provider, d.reason])
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="python -m ai_workbench.router")
     p.add_argument("task_type", choices=TASK_TYPES)
@@ -59,10 +73,18 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--config", help="router.toml (defaults built in when omitted)")
     p.add_argument("--author", help="for reviews: the provider that wrote the work")
     p.add_argument("--private", action="store_true", help="the task carries private data")
+    p.add_argument(
+        "--direct", action="store_true", help="the owner asked for this themself (not background)"
+    )
+    p.add_argument(
+        "--override",
+        action="store_true",
+        help="the owner said 這個重要，現在就做: past the platform's own limits, logged",
+    )
     p.add_argument("--refused-by", action="append", help="reroute: provider(s) that refused")
     p.add_argument("--request", help="reroute: the request text (or pipe it on stdin)")
     p.add_argument("--profile", help="reroute: refusal profile JSON from evals.refusal")
-    p.add_argument("--spend", help="reroute: spend.csv (default: next to the ledger)")
+    p.add_argument("--spend", help="spend.csv (default: next to the ledger)")
     p.add_argument("--tz", default="Asia/Taipei", help="time zone of the spend ledger months")
     p.add_argument("--json", action="store_true")
     args = p.parse_args(argv)
@@ -74,6 +96,7 @@ def main(argv: list[str] | None = None) -> int:
         return 3
     cfg = load_config(Path(args.config)) if args.config else RouterConfig()
     now = datetime.now(UTC)
+    spend = Path(args.spend) if args.spend else ledger.with_name("spend.csv")
     if args.refused_by:
         if args.request is not None:
             request = args.request
@@ -83,7 +106,6 @@ def main(argv: list[str] | None = None) -> int:
         if args.profile:
             profile = json.loads(Path(args.profile).read_text(encoding="utf-8"))
         lane = load_lane(Path(args.config)) if args.config else Lane()
-        spend = Path(args.spend) if args.spend else ledger.with_name("spend.csv")
         month = now.astimezone(ZoneInfo(args.tz)).strftime("%Y-%m")
         spent = lane_spent(spend, month, lane.provider)
         quotas = latest_quota(usage._rows(ledger), now, cfg.stale_hours)
@@ -98,9 +120,23 @@ def main(argv: list[str] | None = None) -> int:
             spent,
             args.author,
             args.private,
+            build_context(ledger, now, cfg, args.tz, spend),
         )
     else:
-        d = route(args.task_type, ledger, now, cfg, args.author, args.private)
+        d = route(
+            args.task_type,
+            ledger,
+            now,
+            cfg,
+            args.author,
+            args.private,
+            args.direct,
+            args.override,
+            spend,
+            args.tz,
+        )
+        if d.override:
+            log_override(ledger.with_name(OVERRIDES_FILE), now, d)
     if args.json:
         out = {
             "task_type": d.task_type,
@@ -108,6 +144,8 @@ def main(argv: list[str] | None = None) -> int:
             "reason": d.reason,
             "skipped": d.skipped,
             "notify": d.notify,
+            "override": d.override,
+            "options": d.options,
             "line": d.line(),
         }
         print(json.dumps(out, ensure_ascii=False))

@@ -49,7 +49,7 @@ def test_unknown_reading_never_dispatches():
     assert d.provider is None
     assert "讀數已超過 24 小時" in d.skipped["claude"]
     assert d.skipped["chatgpt"] == "帳本沒有每週讀數"
-    assert d.line().startswith("沒有自動派工")
+    assert d.line().startswith("現在沒有派工")
 
 
 def test_defaults_without_config_keep_claude_and_muse_manual():
@@ -66,16 +66,22 @@ def test_unknown_five_hour_reading_is_named_not_blocking():
     assert choose("chat", quotas, OPEN).reason.endswith("5 小時額度不明")
 
 
-def test_private_data_only_goes_local():
-    cfg = RouterConfig(routes={"private": ["claude", "local"]}, providers=OPEN.providers)
+def test_private_goes_to_cloud_by_default():
+    # the owner chose cloud models for private conversations (2026-12-12)
+    d = choose("private", q(chatgpt=10, claude=0), OPEN)
+    assert d.provider == "chatgpt"
+
+
+def test_private_local_only_when_configured():
+    cfg = RouterConfig(
+        routes={"private": ["claude", "local"], "review": ["claude", "chatgpt"]},
+        providers=OPEN.providers,
+        private_local_only=True,
+    )
     d = choose("private", q(claude=0), cfg)
     assert d.provider == "local" and d.skipped == {"claude": "私密資料不出筆電"}
-
-
-def test_any_task_marked_private_stays_local():
-    d = choose("review", q(claude=0, chatgpt=0), OPEN, author="claude", private=True)
+    d = choose("review", q(claude=0, chatgpt=0), cfg, author="claude", private=True)
     assert d.provider == "local"
-    assert d.skipped["chatgpt"] == "私密資料不出筆電"
 
 
 def test_reviewer_differs_from_author_under_any_name():
@@ -160,7 +166,10 @@ def test_template_config_loads():
     cfg = load_config(Path(__file__).parent.parent / "config/templates/router.example.toml")
     assert cfg.rule("claude").auto_dispatch is False
     assert cfg.rule("muse").auto_dispatch is False
-    assert cfg.routes["private"] == ["local"]
+    assert cfg.routes["private"] == ["chatgpt", "claude"]
+    claude = cfg.rule("claude")
+    assert (claude.tier, claude.pace, claude.reserve_pct) == ("strong", True, 30)
+    assert cfg.private_local_only is False
 
 
 def test_cli_exit_codes_and_json(tmp_path, capsys):
@@ -168,8 +177,8 @@ def test_cli_exit_codes_and_json(tmp_path, capsys):
     assert "找不到帳本" in capsys.readouterr().err
     ledger = tmp_path / "quota-daily.csv"
     ledger.write_text("date,provider,window,purpose,used_pct\n", encoding="utf-8")
-    assert main(["private", "--ledger", str(ledger), "--json"]) == 0
-    assert '"provider": "local"' in capsys.readouterr().out
+    assert main(["private", "--ledger", str(ledger), "--json"]) == 2  # no readings: wait
+    assert '"provider": null' in capsys.readouterr().out
     assert main(["hard", "--ledger", str(ledger)]) == 2
     with pytest.raises(SystemExit):
         main(["review", "--ledger", str(ledger)])
