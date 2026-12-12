@@ -36,6 +36,9 @@ class SecretaryConfig:
     budget_normal_usd: float = 60.0
     budget_max_usd: float = 100.0
     usage_refresh_min: float = 60.0  # watch: read OpenClaw usage this often (0 = never)
+    # Providers OpenClaw must report; a missing one is named after each refresh.
+    # Drop "claude" if you chose to record Claude by hand (docs/usage.md, option C).
+    usage_live_providers: list[str] = field(default_factory=lambda: ["chatgpt", "claude"])
 
     # [commitments]
     due_soon_hours: float = 24.0
@@ -93,6 +96,7 @@ _SECTIONS = {
         "budget_normal_usd",
         "budget_max_usd",
         "usage_refresh_min",
+        "usage_live_providers",
     },
     "commitments": {"due_soon_hours", "due_now_hours"},
     "mail": {"mail_enabled", "mail_command", "vip_senders", "urgent_keywords", "mute_senders"},

@@ -1,17 +1,38 @@
 # Router settings template. Copy to the private data repo and fill in real values.
-# Never put credentials in this file.
+# Never put credentials in this file. Read by `python -m ai_workbench.router --config`.
 
 [dispatch]
 # Stop automatic dispatch to a provider at this share of its weekly quota.
 stop_at_weekly_pct = 70
+# A weekly reading older than this counts as unknown (unknown never dispatches).
+stale_hours = 24
 
-[providers.gpt]
-role = "orchestrator"   # chat, research, dispatch
-[providers.codex]
-role = "engineering"
+# Preference order per task type. The first provider that passes the checks wins.
+# Task types: chat, research, engineering, review, hard, writing, private.
+[routes]
+chat = ["chatgpt", "claude"]
+research = ["chatgpt", "claude"]
+engineering = ["chatgpt", "muse", "claude"]
+review = ["claude", "chatgpt"]     # the author's provider is always skipped
+hard = ["claude", "chatgpt"]       # architecture, stuck bugs, major reviews
+writing = ["claude", "chatgpt"]
+private = ["local"]                # private data never leaves the machine
+
+[providers.chatgpt]
+auto_dispatch = true
+
 [providers.claude]
-role = "hard-tasks"     # architecture, stuck bugs, major reviews, important writing
-auto_dispatch = false   # enable only after verification
+auto_dispatch = false   # enable only after Gate 0 item F passes
 notify_each_dispatch = true
-[providers.local]
-role = "private-data"   # data must not leave the machine
+stop_at_weekly_pct = 70
+
+[providers.muse]
+auto_dispatch = false   # manual only until its usage can be read
+
+# Optional extra provider for LEGAL tasks that every subscription model refused.
+# Off until the owner approves a provider and budget. Spend rows with kind = "lane"
+# in spend.csv count toward the cap; at the cap the lane stops for the month.
+[lanes.low_restriction]
+provider = ""          # e.g. a hosted open-weight model reachable through OpenClaw
+enabled = false
+monthly_cap_usd = 5
