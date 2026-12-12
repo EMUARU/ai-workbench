@@ -2,6 +2,8 @@ import json
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
+import pytest
+
 from ai_workbench.doctor.system import CmdResult
 from ai_workbench.router import usage
 from ai_workbench.secretary.cli import run
@@ -219,7 +221,7 @@ def test_gaps_name_a_provider_openclaw_skipped():
     # OpenClaw 2026.12.8 leaves Anthropic out when Claude signs in with a setup-token.
     gaps = usage.openclaw_gaps(OPENCLAW)
     assert list(gaps) == ["claude"]
-    assert "setup-token" in gaps["claude"]
+    assert "沒有能讀用量的登入" in gaps["claude"]
 
 
 def test_gaps_report_openclaw_errors_and_clear_when_read():
@@ -261,7 +263,10 @@ def test_stale_claude_reading_says_how_to_update(tmp_path):
         "Claude 用量卡",
     )
     text = usage.report(q, s, NOW, TPE)
-    assert "讀數已舊，僅供參考（到 claude.ai 設定 → 用量看數字" in text
+    assert (
+        "讀數已舊，僅供參考（到 claude.ai 設定 → 用量 看，再用 "
+        "`secretary usage quota claude weekly <百分比> --reset <重置時間>` 記）"
+    ) in text
 
 
 # Real output of OpenClaw 2026.12.8 (`openclaw status --usage --json`, `usage` part),
@@ -289,9 +294,56 @@ REAL_WEB_SESSION_FAILED = json.dumps(
 
 def test_real_openclaw_output_with_setup_token_names_the_gap():
     gaps = usage.openclaw_gaps(usage.parse_openclaw(REAL_SETUP_TOKEN_ONLY))
-    assert "setup-token" in gaps["claude"]
+    assert "沒有能讀用量的登入" in gaps["claude"]
 
 
 def test_real_openclaw_error_is_passed_through():
     gaps = usage.openclaw_gaps(usage.parse_openclaw(REAL_WEB_SESSION_FAILED))
     assert gaps["claude"].startswith("OpenClaw 讀取出錯：Claude web usage unavailable")
+
+
+def test_window_with_unknown_label_is_still_a_gap():
+    data = json.loads(json.dumps(OPENCLAW))
+    data["usage"]["providers"].append(
+        {"provider": "anthropic", "windows": [{"label": "Opus", "usedPercent": 30}]}
+    )
+    assert usage.openclaw_readings(data, NOW)[-1]["provider"] == "chatgpt"
+    assert "沒有 5 小時或每週" in usage.openclaw_gaps(data)["claude"]
+
+
+def test_multiline_error_is_flattened_and_cut():
+    data = {
+        "usage": {"providers": [{"provider": "anthropic", "error": "HTTP 500\n<html>" + "x" * 400}]}
+    }
+    why = usage.openclaw_gaps(data, ("claude",))["claude"]
+    assert "\n" not in why and why.endswith("…") and len(why) < 200
+
+
+def test_parse_skips_log_lines_with_braces_before_and_after():
+    text = "[warn] plugin {x} slow\n" + json.dumps(OPENCLAW) + "\n[info] done {ok}\n"
+    assert usage.parse_openclaw(text) == OPENCLAW
+    with pytest.raises(ValueError):
+        usage.parse_openclaw("[warn] nothing {here}")
+
+
+def test_unreadable_output_is_a_failure_note_not_a_crash(tmp_path):
+    cfg = SecretaryConfig(
+        quota_ledger=str(tmp_path / "quota-daily.csv"),
+        state_dir=str(tmp_path / "state"),
+        github_enabled=False,
+    )
+    run(["usage", "--refresh"], FakeSystem("[warn] plugin {x} slow"), cfg)
+    kept = (tmp_path / "state" / "usage-refresh.txt").read_text(encoding="utf-8")
+    assert "讀取失敗（輸出看不懂）" in kept
+
+
+def test_live_providers_setting_silences_a_chosen_manual_provider(tmp_path):
+    cfg = SecretaryConfig(
+        quota_ledger=str(tmp_path / "quota-daily.csv"),
+        state_dir=str(tmp_path / "state"),
+        github_enabled=False,
+        usage_live_providers=["chatgpt"],
+    )
+    run(["usage", "--refresh"], FakeSystem(json.dumps(OPENCLAW)), cfg)
+    kept = (tmp_path / "state" / "usage-refresh.txt").read_text(encoding="utf-8")
+    assert "讀不到" not in kept

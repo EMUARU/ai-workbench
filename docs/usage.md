@@ -24,10 +24,20 @@
 
 | 做法 | 要做什麼 | 優點 | 缺點 |
 | --- | --- | --- | --- |
-| A. 改用 Claude Code 登入（建議） | 筆電裝 Claude Code、用 Pro 帳號登入，再跑 `openclaw models auth login --provider anthropic --method cli --set-default` | 用量自動讀；第 2 週的團隊模式（ACP 叫 Claude Code）本來就要裝 | 要在筆電上做一次，約 10 分鐘 |
+| A. 改用 Claude Code 登入（建議） | 筆電裝 Claude Code、用 Pro 帳號登入，再跑 `openclaw models auth login --provider anthropic --method cli`。**不要加 `--set-default`**：它會把 OpenClaw 的主模型換成 Claude，用掉 Pro 週額度 | 用量自動讀；第 2 週的團隊模式（ACP 叫 Claude Code）本來就要裝 | 要在筆電上做一次，約 10 分鐘 |
 | B. 設 `CLAUDE_AI_SESSION_KEY` | 從瀏覽器複製 claude.ai 的 `sessionKey` cookie，設成 Gateway 的環境變數 | 不用裝東西 | cookie 等於整個帳號的登入，外洩風險高；過期要重抓 |
-| C. 維持手動 | 每晚看 claude.ai 設定 → 用量，用 `usage quota claude weekly <百分比>` 記 | 什麼都不用改 | 讀數最多舊一天；分派規則遇到舊讀數會保守停派 |
+| C. 維持手動 | 每晚看 claude.ai 設定 → 用量，用 `secretary usage quota claude weekly <百分比> --reset <重置時間>` 記；並把祕書設定 `[quota] usage_live_providers` 改成 `["chatgpt"]`，每小時就不會一直提醒 | 什麼都不用改 | 讀數最多舊一天 |
 
-不論哪種，分派規則在 Claude 讀數過期或未知時都**不會自動派工給 Claude**（`router.policy`）。
+不論哪種，跨家分派規則（`python -m ai_workbench.router`，`docs/router.md`）在 Claude 每週讀數超過 24 小時、已過重置時間或不明時，都**不會自動派工給 Claude**。
+
+## 已驗證與未驗證
+
+| 項目 | 狀態 |
+| --- | --- |
+| 只有 setup-token 時，`providers` 是空陣列、沒有錯誤 | 已在乾淨安裝的 OpenClaw 2026.12.8 實跑（測試 `test_real_openclaw_output_with_setup_token_names_the_gap`） |
+| 設了失效的 claude.ai session 時會帶 `error` | 已實跑（`test_real_openclaw_error_is_passed_through`） |
+| `--set-default` 會改主模型 | 已核對 OpenClaw 文件 `cli/models.md`：「apply the provider's recommended default model」 |
+| 筆電上的 Claude 確實是 setup-token 登入 | 未驗證：在筆電跑 `openclaw models status --json`，看 anthropic 的 `type` |
+| 做法 A 之後 OpenClaw 真的讀得到 Claude 用量 | 未驗證：要在筆電做完 A 再跑 `openclaw status --usage --json` |
 
 參考：[OpenClaw usage tracking](https://docs.openclaw.ai/concepts/usage-tracking)、[CLI backends](https://docs.openclaw.ai/gateway/cli-backends)。
