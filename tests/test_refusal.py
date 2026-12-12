@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
@@ -144,8 +145,16 @@ def test_lane_only_after_all_subscriptions_refuse_and_under_cap():
 
 def test_private_tasks_review_authors_and_missing_text():
     quotas = q(claude=10, muse=10, chatgpt=10)
-    assert reroute_after_refusal("private", "x", ["local"], quotas, {}, ALL_ON).provider is None
+    # private data may go to another subscription model (cloud, the owner's choice)...
     d = reroute_after_refusal("chat", "x", ["chatgpt"], quotas, {}, ALL_ON, private=True)
+    assert d.provider in ("claude", "muse")
+    # ...but never to the paid lane, and nowhere when configured to stay on the machine
+    lane = Lane(provider="hosted", enabled=True, monthly_cap_usd=5)
+    everyone = ["chatgpt", "claude", "muse"]
+    d = reroute_after_refusal("chat", "x", everyone, quotas, {}, ALL_ON, lane, private=True)
+    assert d.provider is None and "私密" in d.skipped["hosted"]
+    local_only = replace(ALL_ON, private_local_only=True)
+    d = reroute_after_refusal("chat", "x", ["chatgpt"], quotas, {}, local_only, private=True)
     assert d.provider is None and "私密" in d.reason
     d = reroute_after_refusal(
         "review",
@@ -183,7 +192,7 @@ def test_router_cli_reroute(tmp_path, capsys):
     )
     cfg = tmp_path / "router.toml"
     cfg.write_text(
-        "[providers.claude]\nauto_dispatch = true\n"
+        "[providers.claude]\nauto_dispatch = true\npace = false\n"
         '[lanes.low_restriction]\nprovider = "hosted"\nenabled = true\nmonthly_cap_usd = 5\n',
         encoding="utf-8",
     )

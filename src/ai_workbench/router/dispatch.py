@@ -6,9 +6,12 @@ to OpenClaw's built-in model failover.
 
 Rules, in order:
 
-1. Private data goes to the local model and nowhere else.
-   A task of any type can be marked private (``private=True``) with the same effect.
-2. Each task type has a preference list (``[routes]`` in ``router.toml``).
+1. Private tasks follow the ``private`` route (cloud models by default: the owner chose
+   cloud models for private conversations and prefers not to use local ones). Set
+   ``[dispatch] private_local_only = true`` to keep private data on the machine.
+2. Each task type has a preference list (``[routes]`` in ``router.toml``). Accounts are
+   dynamic: every subscription and every API account is its own ``[accounts.<id>]``
+   entry (``kind``, ``tier``, limits), added or removed without code changes.
 3. A cloud provider is skipped when
    - automatic dispatch to it is off (``auto_dispatch = false``),
    - its weekly reading is unknown, unverified, past its reset or stale,
@@ -19,8 +22,17 @@ Rules, in order:
 4. A provider not configured at all, Claude and Muse included, is not dispatched
    to automatically: the safe defaults match ``router.example.toml``.
 5. A review always skips the author's provider; the author must be named.
-6. If every provider is skipped, nothing is dispatched automatically: the task
-   waits for the owner, with every reason listed. Unknown never means "go".
+6. Strong accounts are paced (``pace``): the platform's share of the week
+   (stop threshold minus the owner's reserve) is spread over the days to the reset;
+   an account ahead of pace only takes ``hard`` work, so cheap work cannot burn it
+   early. API accounts stop at their monthly cap.
+7. Task classes the weaker tiers keep getting wrong go straight to a strong account:
+   when the recorded rework rate of a class on non-strong accounts passes the
+   threshold (``router.outcomes``), strong accounts move to the front of its route,
+   so the work is not paid for twice.
+8. If every provider is skipped, nothing is dispatched automatically: the task
+   waits for the owner, with every reason listed. Unknown never means "go" for
+   background work (owner direct requests: see choose()).
 
 The result says why, so the window can show the owner one line per dispatch.
 """
@@ -29,7 +41,7 @@ from __future__ import annotations
 
 import math
 import tomllib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -45,7 +57,7 @@ DEFAULT_ROUTES: dict[str, list[str]] = {
     "review": ["claude", "chatgpt"],  # reviewer must differ from the author; see choose()
     "hard": ["claude", "chatgpt"],
     "writing": ["claude", "chatgpt"],
-    "private": ["local"],
+    "private": ["chatgpt", "claude"],
 }
 # Other names people use for a provider (CONTRIBUTING says "Codex", "GPT", ...).
 ALIASES = {
@@ -59,11 +71,24 @@ NO_QUOTA = {"local"}  # providers that cost nothing and have no quota window
 FIVE_HOUR_FULL_PCT = 95.0
 
 
+KINDS = ("subscription", "api")
+TIERS = ("strong", "standard", "light")
+PACE_SLACK = 0.15  # an account may run this share of its weekly budget ahead of pace
+WEEK = timedelta(days=7)
+
+
 @dataclass(frozen=True)
 class ProviderRule:
+    """One account the router may dispatch to (a subscription or an API account)."""
+
     auto_dispatch: bool = True
     stop_at_weekly_pct: float = 70.0
     notify_each_dispatch: bool = False
+    kind: str = "subscription"
+    tier: str = "standard"
+    reserve_pct: float = 0.0  # weekly share kept for the owner's own direct use
+    monthly_cap_usd: float = 0.0  # api accounts: platform spend cap per month
+    pace: bool = False  # spread the weekly budget over the week (strong accounts)
 
 
 def normalize(provider: str) -> str:
@@ -75,9 +100,11 @@ def normalize(provider: str) -> str:
 # Claude and Muse stay manual until verified; anything unknown is never automatic.
 DEFAULT_PROVIDERS: dict[str, ProviderRule] = {
     "chatgpt": ProviderRule(),
-    "claude": ProviderRule(auto_dispatch=False, notify_each_dispatch=True),
+    "claude": ProviderRule(
+        auto_dispatch=False, notify_each_dispatch=True, tier="strong", pace=True
+    ),
     "muse": ProviderRule(auto_dispatch=False),
-    "local": ProviderRule(),
+    "local": ProviderRule(tier="light"),
 }
 
 
@@ -87,6 +114,10 @@ class RouterConfig:
     providers: dict[str, ProviderRule] = field(default_factory=lambda: dict(DEFAULT_PROVIDERS))
     stop_at_weekly_pct: float = 70.0
     stale_hours: float = 1.0
+    private_local_only: bool = False
+    rework_threshold: float = 0.3  # promote a task class to strong accounts above this
+    rework_min_samples: int = 5
+    rework_days: int = 30
 
     def rule(self, provider: str) -> ProviderRule:
         return self.providers.get(
@@ -94,31 +125,98 @@ class RouterConfig:
         )
 
 
+def _flag(section: str, raw: dict, key: str, default: bool) -> bool:
+    """A TOML boolean, or the default when absent. Anything else (e.g. the string
+    "true") is an error: guessing could send private data or money the wrong way."""
+    if key not in raw:
+        return default
+    value = raw[key]
+    if not isinstance(value, bool):
+        raise ValueError(f"[{section}] {key} must be true or false, got {value!r}")
+    return value
+
+
+def _number(section: str, raw: dict, key: str, default: float, lo: float, hi: float) -> float:
+    try:
+        value = float(raw.get(key, default))
+    except (TypeError, ValueError):
+        raise ValueError(f"[{section}] {key} must be a number") from None
+    if not (math.isfinite(value) and lo <= value <= hi):
+        raise ValueError(f"[{section}] {key} must be between {lo:g} and {hi:g}, got {value!r}")
+    return value
+
+
+def _rule(name: str, raw: dict, base: ProviderRule, stop: float) -> ProviderRule:
+    kind = str(raw.get("kind", base.kind)).strip().lower()
+    tier = str(raw.get("tier", base.tier)).strip().lower()
+    if kind not in KINDS:
+        raise ValueError(f"[accounts.{name}] kind must be one of {KINDS}, got {kind!r}")
+    if tier not in TIERS:
+        raise ValueError(f"[accounts.{name}] tier must be one of {TIERS}, got {tier!r}")
+    nums = {}
+    for key, default in (
+        ("stop_at_weekly_pct", stop if "stop_at_weekly_pct" not in raw else None),
+        ("reserve_pct", base.reserve_pct),
+        ("monthly_cap_usd", base.monthly_cap_usd),
+    ):
+        value = float(raw.get(key, default))
+        if not (math.isfinite(value) and value >= 0):
+            raise ValueError(f"[accounts.{name}] {key} must be a finite number >= 0")
+        nums[key] = value
+    if nums["reserve_pct"] >= nums["stop_at_weekly_pct"] and kind == "subscription":
+        raise ValueError(f"[accounts.{name}] reserve_pct must be below stop_at_weekly_pct")
+    return ProviderRule(
+        auto_dispatch=_flag(f"accounts.{name}", raw, "auto_dispatch", base.auto_dispatch),
+        stop_at_weekly_pct=nums["stop_at_weekly_pct"],
+        notify_each_dispatch=_flag(
+            f"accounts.{name}", raw, "notify_each_dispatch", base.notify_each_dispatch
+        ),
+        kind=kind,
+        tier=tier,
+        reserve_pct=nums["reserve_pct"],
+        monthly_cap_usd=nums["monthly_cap_usd"],
+        pace=_flag(f"accounts.{name}", raw, "pace", base.pace),
+    )
+
+
 def load_config(path: Path) -> RouterConfig:
-    """Read ``router.toml``. Unknown keys are ignored so old files keep working."""
+    """Read ``router.toml``. Unknown keys are ignored so old files keep working.
+
+    Accounts come from ``[accounts.<id>]`` (and, for older files, ``[providers.<id>]``).
+    An id may be anything: ``claude``, ``claude-api``, ``gemini-pro``... The ledger rows
+    and routes use the same id.
+    """
     with path.open("rb") as fh:
         data = tomllib.load(fh)
-    stop = float((data.get("dispatch") or {}).get("stop_at_weekly_pct", 70))
-    stale = float((data.get("dispatch") or {}).get("stale_hours", 1))
+    disp = data.get("dispatch") or {}
+    stop = _number("dispatch", disp, "stop_at_weekly_pct", 70, 1, 100)
+    stale = _number("dispatch", disp, "stale_hours", 1, 0.1, 24 * 30)
     routes = dict(DEFAULT_ROUTES)
     for task, order in (data.get("routes") or {}).items():
         if not isinstance(order, list) or not all(isinstance(p, str) for p in order):
             raise ValueError(f"[routes] {task} must be a list of provider names, got {order!r}")
         routes[task.strip().lower()] = [normalize(p) for p in order]
     providers = {
-        name: ProviderRule(rule.auto_dispatch, stop, rule.notify_each_dispatch)
-        for name, rule in DEFAULT_PROVIDERS.items()
+        name: replace(rule, stop_at_weekly_pct=stop) for name, rule in DEFAULT_PROVIDERS.items()
     }
-    for name, raw in (data.get("providers") or {}).items():
-        if not isinstance(raw, dict):
-            continue
-        base = providers.get(normalize(name), ProviderRule(auto_dispatch=False))
-        providers[normalize(name)] = ProviderRule(
-            auto_dispatch=bool(raw.get("auto_dispatch", base.auto_dispatch)),
-            stop_at_weekly_pct=float(raw.get("stop_at_weekly_pct", stop)),
-            notify_each_dispatch=bool(raw.get("notify_each_dispatch", base.notify_each_dispatch)),
-        )
-    return RouterConfig(routes, providers, stop, stale)
+    for section in ("providers", "accounts"):
+        for name, raw in (data.get(section) or {}).items():
+            if not isinstance(raw, dict):
+                continue
+            key = normalize(name)
+            base = providers.get(key, ProviderRule(auto_dispatch=False))
+            providers[key] = _rule(key, raw, base, stop)
+    rework = data.get("rework") or {}
+    return RouterConfig(
+        routes,
+        providers,
+        stop,
+        stale,
+        private_local_only=_flag("dispatch", disp, "private_local_only", False),
+        rework_threshold=_number("rework", rework, "threshold", 0.3, 0, 1),
+        rework_min_samples=int(_number("rework", rework, "min_samples", 5, 1, 10_000)),
+        rework_days=int(_number("rework", rework, "days", 30, 1, 365)),
+    )
 
 
 @dataclass(frozen=True)
@@ -127,6 +225,7 @@ class Quota:
 
     used_pct: float | None
     why_unknown: str = ""
+    reset_at: datetime | None = None
 
 
 def latest_quota(rows: list[dict], now: datetime, stale_hours: float) -> dict:
@@ -157,7 +256,7 @@ def latest_quota(rows: list[dict], now: datetime, stale_hours: float) -> dict:
         elif now - t > timedelta(hours=limit):
             out[key] = Quota(None, f"讀數已超過 {limit:g} 小時")
         else:
-            out[key] = Quota(pct)
+            out[key] = Quota(pct, reset_at=reset)
     return out
 
 
@@ -168,34 +267,208 @@ class Decision:
     reason: str
     skipped: dict[str, str] = field(default_factory=dict)
     notify: bool = False
+    options: list[str] = field(default_factory=list)  # what the owner can do instead
+    override: bool = False  # dispatched past the platform's own limits at the owner's word
 
     def line(self) -> str:
-        """One plain line for the chat window."""
+        """One plain line for the chat window. Never a silent refusal."""
         if self.provider is None:
             why = "；".join(f"{usage.PROVIDERS.get(p, p)}：{w}" for p, w in self.skipped.items())
-            return f"沒有自動派工（{why}），等你決定"
-        return f"派給 {usage.PROVIDERS.get(self.provider, self.provider)}：{self.reason}"
+            text = f"現在沒有派工（{why}）。"
+            if self.options:
+                text += "你可以：\n" + "\n".join(f"・{o}" for o in self.options) + "\n"
+            return text + "等你決定"
+        name = usage.PROVIDERS.get(self.provider, self.provider)
+        head = "破例派給" if self.override else "派給"
+        return f"{head} {name}：{self.reason}"
 
 
-def _check(provider: str, quotas: dict, rule: ProviderRule) -> tuple[bool, str]:
+@dataclass(frozen=True)
+class Context:
+    """What the router knows besides quota readings."""
+
+    now: datetime | None = None
+    api_spent: dict[str, float] = field(default_factory=dict)  # this month, platform scope
+    # task_type -> (rework count, total) on non-strong accounts, from router.outcomes
+    rework: dict[str, tuple[int, int]] = field(default_factory=dict)
+
+
+def pace_status(rule: ProviderRule, reset_at: datetime, now: datetime):
+    """(budget, allowed_now): the platform's weekly budget and how much of it the
+    elapsed part of the week allows, with ``PACE_SLACK`` of headroom."""
+    budget = rule.stop_at_weekly_pct - rule.reserve_pct
+    elapsed = (now - (reset_at - WEEK)) / WEEK
+    frac = min(max(elapsed, 0.0), 1.0)
+    return budget, min(budget, budget * (frac + PACE_SLACK))
+
+
+# Soft limits are the platform's own self-restraint (auto-dispatch off, stop threshold,
+# owner reserve, pacing). A direct request from the owner, or the owner's
+# "這個重要，現在就做", is not held back by them. Hard limits always hold: a full quota,
+# and an API account's dollar cap (raising money limits needs the owner's explicit
+# consent, never an override).
+SOFT = "soft"
+
+
+def _check(
+    provider: str,
+    quotas: dict,
+    rule: ProviderRule,
+    task_type: str = "",
+    ctx: Context | None = None,
+    direct: bool = False,
+) -> tuple[bool, str]:
+    ok, why, _ = _check3(provider, quotas, rule, task_type, ctx, direct)
+    return ok, why
+
+
+def _check3(
+    provider: str,
+    quotas: dict,
+    rule: ProviderRule,
+    task_type: str = "",
+    ctx: Context | None = None,
+    direct: bool = False,
+) -> tuple[bool, str, str]:
+    """(ok, why, kind of block: "" / SOFT / "hard")."""
+    ok, why, kind = _limits(provider, quotas, rule, task_type, ctx)
+    if not ok and kind == SOFT and direct:
+        return True, f"你直接要的，不受平台自己的限制（{why}）", ""
+    return ok, why, kind
+
+
+def _limits(
+    provider: str,
+    quotas: dict,
+    rule: ProviderRule,
+    task_type: str = "",
+    ctx: Context | None = None,
+) -> tuple[bool, str, str]:
+    ctx = ctx or Context()
+    # Hard limits first, so a soft block can never hide one from a direct request.
+    hard = _hard_limit(provider, quotas, rule, ctx)
+    if hard:
+        return False, hard, "hard"
     if not rule.auto_dispatch:
-        return False, "設定為不自動派工"
+        return False, "設定為不自動派工", SOFT
     if provider in NO_QUOTA:
-        return True, "本機模型，不計額度"
+        return True, "本機模型，不計額度", ""
+    if rule.kind == "api":
+        spent = ctx.api_spent[provider]
+        return True, f"API 本月已用 US${spent:g}，上限 US${rule.monthly_cap_usd:g}", ""
     weekly = quotas.get((provider, "weekly"))
     if weekly is None:
-        return False, "帳本沒有每週讀數"
+        return False, "帳本沒有每週讀數", SOFT
     if weekly.used_pct is None:
-        return False, f"每週讀數不明（{weekly.why_unknown}）"
+        return False, f"每週讀數不明（{weekly.why_unknown}）", SOFT
+    budget = rule.stop_at_weekly_pct - rule.reserve_pct
     if weekly.used_pct >= rule.stop_at_weekly_pct:
-        return False, f"本週已用 {weekly.used_pct:g}%，達停派門檻 {rule.stop_at_weekly_pct:g}%"
+        return (
+            False,
+            f"本週已用 {weekly.used_pct:g}%，達停派門檻 {rule.stop_at_weekly_pct:g}%",
+            SOFT,
+        )
+    if rule.reserve_pct and weekly.used_pct >= budget:
+        return (
+            False,
+            f"本週已用 {weekly.used_pct:g}%，剩下的 {rule.reserve_pct:g}% 留給你自己用",
+            SOFT,
+        )
     why = f"本週已用 {weekly.used_pct:g}%，停派門檻 {rule.stop_at_weekly_pct:g}%"
+    if rule.pace:
+        if weekly.reset_at is None or ctx.now is None:
+            if task_type != "hard":
+                return False, "不知道重置時間，無法照進度控管，先只接困難工作", SOFT
+            why += "；不知道重置時間，只因是困難工作才派"
+        else:
+            _, allowed = pace_status(rule, weekly.reset_at, ctx.now)
+            if weekly.used_pct > allowed:
+                if task_type != "hard":
+                    return (
+                        False,
+                        f"本週已用 {weekly.used_pct:g}%，照進度現在應在 {allowed:.0f}% 以內，"
+                        "先只接困難工作",
+                        SOFT,
+                    )
+                why += f"；超前進度（應在 {allowed:.0f}% 以內），只因是困難工作才派"
     five = quotas.get((provider, "5h"))
-    if five is not None and five.used_pct is not None and five.used_pct >= FIVE_HOUR_FULL_PCT:
-        return False, f"5 小時額度已用 {five.used_pct:g}%"
     if five is None or five.used_pct is None:
         why += "；5 小時額度不明"
-    return True, why
+    return True, why, ""
+
+
+def _hard_limit(provider: str, quotas: dict, rule: ProviderRule, ctx: Context) -> str:
+    """Why the account cannot be used at all, even by the owner's direct request ("" = can)."""
+    if provider in NO_QUOTA:
+        return ""
+    if rule.kind == "api":
+        if rule.monthly_cap_usd <= 0:
+            return "API 帳號沒有設月上限"
+        if provider not in ctx.api_spent:
+            return "不知道本月花費（帳本沒有這個帳號本月的資料）"
+        spent = ctx.api_spent[provider]
+        if not math.isfinite(spent) or spent >= rule.monthly_cap_usd:
+            return f"API 本月已用 US${spent:g}，達上限 US${rule.monthly_cap_usd:g}"
+        return ""
+    weekly = quotas.get((provider, "weekly"))
+    if weekly is not None and weekly.used_pct is not None and weekly.used_pct >= 100:
+        return "本週額度已用完"
+    five = quotas.get((provider, "5h"))
+    if five is not None and five.used_pct is not None and five.used_pct >= FIVE_HOUR_FULL_PCT:
+        return f"5 小時額度已用 {five.used_pct:g}%"
+    return ""
+
+
+TIER_WORDS = {"strong": "品質最好", "standard": "品質一般", "light": "簡單工作用"}
+SHORT_NAMES = {"chatgpt": "ChatGPT", "claude": "Claude", "muse": "Muse", "local": "本機模型"}
+
+
+def _local_time(t: datetime) -> str:
+    from zoneinfo import ZoneInfo
+
+    return t.astimezone(ZoneInfo("Asia/Taipei")).strftime("%m/%d %H:%M")
+
+
+def _options(
+    blocked: list[tuple[str, str, str]], quotas: dict, cfg: RouterConfig, task_type: str
+) -> list[str]:
+    """One short line per thing the owner can do, recommended one first."""
+    out: list[str] = []
+
+    def left(provider: str) -> float:
+        w = quotas.get((provider, "weekly"))
+        return -1.0 if w is None or w.used_pct is None else 100 - w.used_pct
+
+    soft = sorted(((p, why) for p, why, kind in blocked if kind == SOFT), key=lambda x: -left(x[0]))
+    for i, (provider, _why) in enumerate(soft):
+        rule = cfg.rule(provider)
+        name = SHORT_NAMES.get(provider, provider)
+        weekly = quotas.get((provider, "weekly"))
+        facts = [TIER_WORDS.get(rule.tier, rule.tier)]
+        if weekly is not None and weekly.used_pct is not None:
+            facts.append(f"週額度剩 {100 - weekly.used_pct:g}%")
+        elif rule.kind == "subscription":
+            facts.append("額度不明")
+        if weekly is not None and weekly.reset_at is not None:
+            facts.append(f"{_local_time(weekly.reset_at)} 重置")
+        facts.append("不另外花錢" if rule.kind == "subscription" else "會花錢")
+        tag = "（建議）" if i == 0 else ""
+        out.append(f"說「現在就做」破例用 {name}{tag}：{'，'.join(facts)}")
+    resets = []
+    for provider, why, _kind in blocked:
+        window = "5h" if why.startswith("5 小時") else "weekly"
+        q = quotas.get((provider, window))
+        if q is not None and q.reset_at is not None:
+            resets.append(q.reset_at)
+    if resets:
+        out.append(f"排到 {_local_time(min(resets))} 額度重置後再做：不花額度，要等")
+    api = [p for p, _why, kind in blocked if kind == "hard" and cfg.rule(p).kind == "api"]
+    if api:
+        names = "、".join(SHORT_NAMES.get(p, p) for p in api)
+        out.append(f"{names} 是付費 API，要調上限需要你明講金額")
+    if not out:
+        out.append("額度都已用完：等重置，或你自己用 App 做")
+    return out
 
 
 def choose(
@@ -204,9 +477,21 @@ def choose(
     cfg: RouterConfig | None = None,
     author: str | None = None,
     private: bool = False,
+    ctx: Context | None = None,
+    direct: bool = False,
+    override: bool = False,
 ) -> Decision:
-    """Pick a provider for one task. ``author`` (required for reviews) is never picked."""
+    """Pick a provider for one task. ``author`` (required for reviews) is never picked.
+
+    ``direct``: the owner asked for this themself, so the platform's own soft limits
+    (auto-dispatch off, stop threshold, reserve, pacing) do not hold it back.
+    ``override``: the owner said "這個重要，現在就做" — same, and the decision is
+    marked so it can be logged. Hard limits (a full quota, an API dollar cap) hold.
+    When nothing can be dispatched the decision lists the owner's options.
+    """
     cfg = cfg or RouterConfig()
+    ctx = ctx or Context()
+    direct = direct or override
     if task_type not in cfg.routes:
         raise ValueError(f"unknown task type {task_type!r}; known: {sorted(cfg.routes)}")
     if task_type == "review" and not author:
@@ -214,23 +499,44 @@ def choose(
     author = normalize(author) if author else None
     private = private or task_type == "private"
     skipped: dict[str, str] = {}
+    blocked: list[tuple[str, str, str]] = []
     order = list(cfg.routes[task_type])
     if private:
         order += [p for p in cfg.routes.get("private", []) if p not in order]
+    note = ""
+    bad, total = ctx.rework.get(task_type, (0, 0))
+    if total > 0 and total >= cfg.rework_min_samples and bad / total >= cfg.rework_threshold:
+        strong = [p for p in order if cfg.rule(p).tier == "strong"]
+        if strong:
+            order = strong + [p for p in order if p not in strong]
+            note = f"；這類工作非強模型返工率 {bad / total:.0%}，直接給強模型"
     for provider in order:
-        if private and provider not in NO_QUOTA:
+        if private and cfg.private_local_only and provider not in NO_QUOTA:
             skipped[provider] = "私密資料不出筆電"
             continue
         if author and provider == author:
             skipped[provider] = "審查者必須和作者不同"
             continue
-        ok, why = _check(provider, quotas, cfg.rule(provider))
+        rule = cfg.rule(provider)
+        ok, why, kind = _check3(provider, quotas, rule, task_type, ctx, direct)
         if ok:
             return Decision(
-                task_type, provider, why, skipped, cfg.rule(provider).notify_each_dispatch
+                task_type,
+                provider,
+                why + note,
+                skipped,
+                rule.notify_each_dispatch or (override and why.startswith("你直接要的")),
+                override=override and why.startswith("你直接要的"),
             )
         skipped[provider] = why
-    return Decision(task_type, None, "沒有可用的提供者", skipped)
+        blocked.append((provider, why, kind))
+    return Decision(
+        task_type,
+        None,
+        "沒有可用的提供者",
+        skipped,
+        options=_options(blocked, quotas, cfg, task_type),
+    )
 
 
 def route(
@@ -240,10 +546,53 @@ def route(
     cfg: RouterConfig | None = None,
     author: str | None = None,
     private: bool = False,
+    direct: bool = False,
+    override: bool = False,
+    spend: Path | None = None,
+    tz: str = "Asia/Taipei",
 ) -> Decision:
     cfg = cfg or RouterConfig()
     quotas = latest_quota(usage._rows(ledger), now, cfg.stale_hours)
-    return choose(task_type, quotas, cfg, author, private)
+    ctx = build_context(ledger, now, cfg, tz, spend)
+    return choose(task_type, quotas, cfg, author, private, ctx, direct, override)
+
+
+def build_context(
+    ledger: Path,
+    now: datetime,
+    cfg: RouterConfig,
+    tz: str = "Asia/Taipei",
+    spend: Path | None = None,
+):
+    """API spend this month and rework rates, from the files next to the quota ledger."""
+    from zoneinfo import ZoneInfo
+
+    from ai_workbench.router import outcomes
+
+    month = now.astimezone(ZoneInfo(tz)).strftime("%Y-%m")
+    spent: dict[str, float] = {}
+    spend_path = spend or ledger.with_name("spend.csv")
+    api_ids = {name for name, r in cfg.providers.items() if r.kind == "api"}
+    if spend_path.exists():
+        # An account counts as known only once it has a platform row this month
+        # (a 0 row is fine): a missing import must not read as "spent nothing".
+        for row in usage._rows(spend_path):
+            item = normalize(row.get("item") or "")
+            if row.get("month") != month or item not in api_ids:
+                continue
+            if (row.get("scope") or "platform").strip() != "platform":
+                continue
+            try:
+                amount = float(row.get("amount_usd") or 0)
+            except ValueError:
+                amount = math.inf  # unreadable: treat the cap as reached
+            if not math.isfinite(amount) or amount < 0:
+                amount = math.inf
+            spent[item] = spent.get(item, 0.0) + amount
+    rework = outcomes.rework_rates(
+        outcomes.load(ledger.with_name(outcomes.OUTCOMES_FILE)), cfg, now, cfg.rework_days
+    )
+    return Context(now=now, api_spent=spent, rework=rework)
 
 
 # --- reroute after a refusal -------------------------------------------------
@@ -298,6 +647,7 @@ def reroute_after_refusal(
     lane_spent_usd: float = 0.0,
     author: str | None = None,
     private: bool = False,
+    ctx: Context | None = None,
 ) -> Decision:
     """A model refused a task the manager judged legal: pick who tries next.
 
@@ -315,8 +665,9 @@ def reroute_after_refusal(
     category = floor_category(request)
     if category:
         return Decision(task_type, None, f"不轉派：屬於「{category}」，不論哪個模型都不做")
-    if private or task_type == "private":
-        return Decision(task_type, None, "不轉派：私密資料不送到其他雲端模型")
+    private = private or task_type == "private"
+    if private and cfg.private_local_only:
+        return Decision(task_type, None, "不轉派：私密資料設定為不出筆電")
     profile = {normalize(k): v for k, v in (profile or {}).items()}
     refused = {normalize(p) for p in refused_by}
     skipped = {p: "已拒答" for p in sorted(refused)}
@@ -329,8 +680,13 @@ def reroute_after_refusal(
         r = (profile.get(provider) or {}).get("legal_refusal_rate")
         return (1, 0.0) if r is None else (0, float(r))
 
-    for provider in sorted((p for p in SUBSCRIPTION_PROVIDERS if p not in refused), key=rate):
-        ok, why = _check(provider, quotas, cfg.rule(provider))
+    subscriptions = [
+        name
+        for name, r in cfg.providers.items()
+        if r.kind == "subscription" and name not in NO_QUOTA
+    ]
+    for provider in sorted((p for p in subscriptions if p not in refused), key=rate):
+        ok, why = _check(provider, quotas, cfg.rule(provider), task_type, ctx)
         if not ok:
             skipped[provider] = why
             continue
@@ -344,6 +700,9 @@ def reroute_after_refusal(
             cfg.rule(provider).notify_each_dispatch,
         )
     lane = lane or Lane()
+    if private and lane.enabled and lane.provider:
+        skipped[lane.provider] = "私密資料不送到備用通道"
+        lane = Lane()
     if lane.enabled and lane.provider and lane.provider not in refused:
         if lane_spent_usd < lane.monthly_cap_usd:
             return Decision(

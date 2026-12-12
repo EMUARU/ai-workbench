@@ -6,6 +6,16 @@
 stop_at_weekly_pct = 70
 # A weekly reading older than this counts as unknown (unknown never dispatches).
 stale_hours = 1
+# true = private tasks may only go to the local model (off: private uses cloud subscriptions).
+private_local_only = false
+
+# If a kind of task sent to non-strong accounts needs rework this often (over the last
+# `days`, with at least `min_samples` results), send that kind straight to a strong account.
+# Results are recorded with: python -m ai_workbench.router.outcomes record <type> <account> ok|rework|escalated
+[rework]
+threshold = 0.3
+min_samples = 5
+days = 30
 
 # Preference order per task type. The first provider that passes the checks wins.
 # Task types: chat, research, engineering, review, hard, writing, private.
@@ -16,18 +26,44 @@ engineering = ["chatgpt", "muse", "claude"]
 review = ["claude", "chatgpt"]     # the author's provider is always skipped
 hard = ["claude", "chatgpt"]       # architecture, stuck bugs, major reviews
 writing = ["claude", "chatgpt"]
-private = ["local"]                # private data never leaves the machine
+private = ["chatgpt", "claude"]    # cloud subscriptions; see private_local_only
 
-[providers.chatgpt]
+# One section per account. Vendors are not hard-coded: add, remove or rename freely and use
+# the same id in [routes] and in the ledger. A subscription and an API key of the same
+# vendor are two separate accounts.
+#   kind  = "subscription" (weekly quota from the ledger) or "api" (pay per use, needs a cap)
+#   tier  = "strong" | "standard" | "light"
+#   pace  = spread a strong quota over the week instead of burning it early
+#   reserve_pct = share of the weekly quota the platform never touches (kept for the owner)
+# These limits only hold back the platform's own dispatching. A request the owner makes
+# directly (--direct) is never held back by them; only hard limits stop it (quota shown
+# as used up, or an API account with no cap, unknown spend or the cap reached).
+[accounts.chatgpt]
+kind = "subscription"
+tier = "standard"
 auto_dispatch = true
 
-[providers.claude]
+[accounts.claude]
+kind = "subscription"
+tier = "strong"
 auto_dispatch = false   # enable only after Gate 0 item F passes
 notify_each_dispatch = true
 stop_at_weekly_pct = 70
+pace = true
+reserve_pct = 30        # keep at least this much for the owner's own work
 
-[providers.muse]
+[accounts.muse]
+kind = "subscription"
+tier = "standard"
 auto_dispatch = false   # manual only until its usage can be read
+
+# Example API account (off). Never dispatched without a monthly cap; spend comes from
+# ledger/spend.csv rows whose item is this id and scope is "platform".
+# [accounts.claude-api]
+# kind = "api"
+# tier = "strong"
+# auto_dispatch = false
+# monthly_cap_usd = 5
 
 # Optional extra provider for LEGAL tasks that every subscription model refused.
 # Off by default; only the owner flips it: python -m ai_workbench.router.lane on|off|status
