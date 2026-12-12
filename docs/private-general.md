@@ -41,7 +41,7 @@ python -m ai_workbench.scopes audit --openclaw D:\AI_Workbench\runtime\node\open
 
 1. **主人自己選入口。** OpenClaw 網頁左上的代理切換器有「一般」和「私密」兩個，名字不同、頭像不同。預設是一般。
 2. **一般對話存記憶前會先問。** `config/templates/general-agent-rules.md` 加進一般代理的 `AGENTS.md`：遇到健康、感情、金錢、身分、登入、法律的內容，先問「要存成私密嗎？」，拿不準就問，不猜。
-3. **事後可以搬。** `python -m ai_workbench.scopes scan <一般工作區>` 列出一般記憶裡看起來私密的句子；`scopes move <檔案> <行號> <私密工作區>` 把那一行搬到私密記憶（先寫私密再刪一般，中斷只會重複不會遺失）。
+3. **事後可以搬。** `python -m ai_workbench.scopes scan <一般工作區>` 列出一般記憶裡看起來私密的句子；`scopes move <檔案> <行號…> --to <私密工作區>` 一次把那幾行搬到私密記憶（先寫私密，再整檔替換一般記憶，中斷只會重複不會遺失；看起來不私密的行要加 `--force` 才搬）。
 4. 原則：寧可多問一次，也不要存錯地方。
 
 偵測用的是中英文關鍵字清單（`scopes/sensitive.py`），只負責「該不該問」，不負責判斷；最後由主人決定。
@@ -53,7 +53,8 @@ python -m ai_workbench.scopes audit --openclaw D:\AI_Workbench\runtime\node\open
 | 一般代理搜不到私密記憶；私密代理搜得到兩邊 | **已實跑** | 雲端乾淨安裝 OpenClaw 2026.12.8，套用 `render` 產生的設定，`openclaw memory index` 後 `memory search`：一般搜私密關鍵字 → `[]`；私密搜一般關鍵字 → `../ws-general/MEMORY.md`；私密搜自己的 → `MEMORY.md` |
 | `render` 的設定 OpenClaw 接受 | 已實跑 | 同上，設定通過 OpenClaw 載入檢查 |
 | `audit --openclaw` 讀得到真實設定 | 已實跑 | 對同一個安裝跑，只回報 `commands` 警告 |
-| 每條洩漏路徑都會被抓到 | 已測 | `tests/test_scopes.py` |
+| 每條洩漏路徑都會被抓到（含上層資料夾、相對路徑、`agents.defaults`） | 已測 | `tests/test_scopes.py` |
+| 獨立審查 | 已做 | 不帶脈絡的 code-review 代理找到 10 項，全部修正並加測試（見 PR） |
 | 向量搜尋（embeddings）也隔離 | 未實跑 | 雲端沒有向量服務，只驗證了關鍵字搜尋；索引是每個代理各一份，私密選擇關鍵字搜尋所以不受影響 |
 | 一般對話真的無法用 session 工具讀私密對話 | 未實跑 | 依官方文件設定 `visibility: "agent"`；要在筆電開兩個對話實測 |
 | 一般代理存記憶前會先問 | 未實跑 | 是給模型的規則，要在筆電上對話測幾次 |

@@ -8,8 +8,9 @@ knowingly.
 
 from __future__ import annotations
 
+import ntpath
+import posixpath
 from dataclasses import dataclass
-from pathlib import PurePosixPath, PureWindowsPath
 
 LOCAL_PROVIDERS = ("ollama", "local", "lmstudio", "llamacpp")
 LOCAL_EMBEDDINGS = ("ollama", "none", "local")
@@ -25,25 +26,61 @@ class Finding:
         return f"[{self.level}] {self.rule}: {self.detail}"
 
 
-def _norm(path: str) -> tuple[str, ...]:
-    """Comparable path parts; handles Windows and POSIX spellings, case-insensitive."""
-    text = str(path).strip().replace("\\", "/")
-    pure = PureWindowsPath(text) if (len(text) > 1 and text[1] == ":") else PurePosixPath(text)
-    return tuple(p.lower() for p in pure.parts if p not in ("/", ""))
+def _is_windows(path: str) -> bool:
+    return len(path) > 1 and path[1] == ":" or path.startswith("\\\\")
 
 
-def _inside(child: str, parent: str) -> bool:
-    c, p = _norm(child), _norm(parent)
-    return len(c) >= len(p) and c[: len(p)] == p
+def resolve(path: str, base: str) -> tuple[str, ...] | None:
+    """Absolute, normalized, case-folded path parts; relative paths resolve against ``base``.
+
+    Returns None for paths that cannot be resolved here (``~`` or ``$VAR``), so the
+    caller can say so instead of guessing.
+    """
+    text = str(path).strip()
+    if not text or text.startswith("~") or "$" in text or "%" in text:
+        return None
+    win = _is_windows(text) or _is_windows(base)
+    mod = ntpath if win else posixpath
+    if not mod.isabs(text):
+        if not base:
+            return None
+        text = mod.join(base, text)
+    text = mod.normpath(text)
+    if win:
+        text = text.replace("\\", "/")
+    return tuple(p.lower() for p in text.split("/") if p)
+
+
+def _inside(child: tuple[str, ...], parent: tuple[str, ...]) -> bool:
+    return len(child) >= len(parent) and child[: len(parent)] == parent
+
+
+def _overlap(a: tuple[str, ...], b: tuple[str, ...]) -> bool:
+    return _inside(a, b) or _inside(b, a)
+
+
+def _get(d: dict | None, *keys, default=None):
+    for k in keys:
+        if not isinstance(d, dict) or k not in d:
+            return default
+        d = d[k]
+    return d
 
 
 def _extra_paths(section: dict | None) -> list[str]:
-    raw = (((section or {}).get("memory") or {}).get("search") or {}).get("extraPaths") or []
+    raw = _get(section, "memory", "search", "extraPaths", default=[]) or []
     return [e["path"] if isinstance(e, dict) else str(e) for e in raw]
 
 
 def _provider(model: str) -> str:
     return str(model).split("/", 1)[0].lower()
+
+
+def _merge(base: dict, over: dict) -> dict:
+    out = dict(base)
+    for k, v in over.items():
+        out[k] = _merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
+    return out
 
 
 def audit(
@@ -54,36 +91,46 @@ def audit(
 ) -> list[Finding]:
     """Return findings for an OpenClaw config dict (``openclaw config get`` output)."""
     out: list[Finding] = []
-    agents = (cfg.get("agents") or {}).get("entries") or {}
-    defaults = (cfg.get("agents") or {}).get("defaults") or {}
-    g, p = agents.get(general), agents.get(private)
-    if g is None or p is None:
-        missing = [a for a, v in ((general, g), (private, p)) if v is None]
+    agents = _get(cfg, "agents", "entries", default={}) or {}
+    defaults = _get(cfg, "agents", "defaults", default={}) or {}
+    if general not in agents or private not in agents:
+        missing = [a for a in (general, private) if a not in agents]
         return [Finding("error", "agents", f"agent not configured: {', '.join(missing)}")]
+    # Agent entries inherit agents.defaults (workspace, memory, tools, model, sandbox).
+    g = _merge(defaults, agents[general])
+    p = _merge(defaults, agents[private])
 
-    g_ws = g.get("workspace") or defaults.get("workspace") or ""
-    p_ws = p.get("workspace") or ""
-    if not p_ws or not g_ws or _norm(p_ws) == _norm(g_ws):
-        out.append(Finding("error", "workspace", "private needs its own workspace"))
-    elif _inside(p_ws, g_ws) or _inside(g_ws, p_ws):
+    g_ws, p_ws = g.get("workspace") or "", p.get("workspace") or ""
+    g_root, p_root = resolve(g_ws, ""), resolve(p_ws, "")
+    if not g_root or not p_root or g_root == p_root:
+        out.append(Finding("error", "workspace", "private needs its own absolute workspace"))
+        return out
+    if _overlap(g_root, p_root):
         out.append(Finding("error", "workspace", "one workspace is inside the other"))
 
-    # Global extraPaths are added to every agent, the general one included.
-    for path in _extra_paths(cfg):
-        if p_ws and _inside(path, p_ws):
-            out.append(Finding("error", "extraPaths", f"global memory path {path} is private"))
-    for path in _extra_paths(g):
-        if p_ws and _inside(path, p_ws):
-            out.append(Finding("error", "extraPaths", f"general agent indexes {path}"))
-    if g_ws and not any(_inside(path, g_ws) for path in _extra_paths(p)):
+    # Global extraPaths are added to every agent; the general agent's own too.
+    for origin, paths in (("global", _extra_paths(cfg)), ("general agent", _extra_paths(g))):
+        for path in paths:
+            parts = resolve(path, g_ws)
+            if parts is None:
+                out.append(Finding("warn", "extraPaths", f"{origin} path {path} not checkable"))
+            elif _overlap(parts, p_root):
+                out.append(
+                    Finding("error", "extraPaths", f"{origin} memory path {path} covers private")
+                )
+    if not any(
+        (r := resolve(path, p_ws)) is not None and _inside(r, g_root) for path in _extra_paths(p)
+    ):
         out.append(
             Finding("warn", "extraPaths", "private agent does not see general memory (optional)")
         )
 
     # Session tools: cross-agent reads are on by default (visibility "all").
     tools = cfg.get("tools") or {}
-    visibility = (tools.get("sessions") or {}).get("visibility", "all")
-    if visibility == "all" and (tools.get("agentToAgent") or {}).get("enabled", True):
+    g_tools = _merge(tools, g.get("tools") or {})
+    visibility = _get(g_tools, "sessions", "visibility", default="all")
+    a2a = _get(g_tools, "agentToAgent", "enabled", default=True)
+    if visibility == "all" and a2a is not False:
         out.append(
             Finding(
                 "error",
@@ -94,11 +141,7 @@ def audit(
         )
 
     # File and command tools of the general agent can open any file on disk.
-    g_tools = g.get("tools") or {}
-    fs_only = (g_tools.get("fs") or {}).get(
-        "workspaceOnly", (tools.get("fs") or {}).get("workspaceOnly", False)
-    )
-    if not fs_only:
+    if _get(g_tools, "fs", "workspaceOnly", default=False) is not True:
         out.append(
             Finding(
                 "error",
@@ -107,10 +150,7 @@ def audit(
                 "set agents.entries.<general>.tools.fs.workspaceOnly = true",
             )
         )
-    exec_security = (g_tools.get("exec") or {}).get(
-        "security", (tools.get("exec") or {}).get("security", "")
-    )
-    if exec_security != "deny" and not (g.get("sandbox") or {}).get("mode"):
+    if _get(g_tools, "exec", "security", default="") != "deny" and not _get(g, "sandbox", "mode"):
         out.append(
             Finding(
                 "warn",
@@ -130,21 +170,20 @@ def audit(
                     Finding(
                         "error",
                         "model",
-                        f"private agent model {m or '(default)'} "
-                        "is not local: private memory would be sent to a provider",
+                        f"private agent model {m or '(default)'} is not local: "
+                        "private memory would be sent to a provider",
                     )
                 )
-        search = (p.get("memory") or {}).get("search") or {}
-        emb = search.get("provider") or ((cfg.get("memory") or {}).get("search") or {}).get(
-            "provider", "auto"
+        emb = _get(p, "memory", "search", "provider") or _get(
+            cfg, "memory", "search", "provider", default="auto"
         )
         if str(emb).lower() not in LOCAL_EMBEDDINGS:
             out.append(
                 Finding(
                     "error",
                     "embeddings",
-                    f"private memory embeddings use {emb!r} "
-                    "(auto = OpenAI): set memory.search.provider to ollama",
+                    f"private memory embeddings use {emb!r} (auto = OpenAI): "
+                    "set memory.search.provider to ollama",
                 )
             )
     return out

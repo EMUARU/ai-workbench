@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import tempfile
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -23,7 +25,7 @@ def memory_files(workspace: Path) -> list[Path]:
     files = [workspace / name for name in MEMORY_FILES if (workspace / name).is_file()]
     mem = workspace / "memory"
     if mem.is_dir():
-        files += sorted(mem.glob("*.md"))
+        files += sorted(mem.rglob("*.md"))  # OpenClaw scans extraPaths folders recursively
     return files
 
 
@@ -38,21 +40,46 @@ def scan(workspace: Path) -> list[Note]:
     return notes
 
 
-def move(note_file: Path, line_no: int, private_workspace: Path, today: date) -> Path:
-    """Move one line from a general memory file to private memory.
+def _replace(path: Path, text: str) -> None:
+    """Write via a temp file in the same folder, so a crash never leaves half a file."""
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
+            fh.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
-    The line is appended to ``memory/moved-from-general-<date>.md`` in the private
-    workspace first, then removed from the general file, so a crash in between leaves
-    a duplicate, never a loss.
+
+def move(
+    note_file: Path,
+    line_nos: list[int],
+    private_workspace: Path,
+    today: date,
+    expected: dict[int, str] | None = None,
+) -> Path:
+    """Move lines from a general memory file to private memory, all at once.
+
+    Line numbers are the ones ``scan`` printed for the file as it is now. With
+    ``expected`` ({line: text}), every line must still hold that text, or nothing moves.
+    The lines are appended to ``memory/moved-from-general-<date>.md`` in the private
+    workspace first; the general file is then replaced atomically. A crash in between
+    leaves a duplicate, never a loss.
     """
     lines = note_file.read_text(encoding="utf-8").splitlines(keepends=True)
-    if not 1 <= line_no <= len(lines):
-        raise ValueError(f"{note_file} has no line {line_no}")
-    text = lines[line_no - 1]
+    wanted = sorted(set(line_nos))
+    for n in wanted:
+        if not 1 <= n <= len(lines):
+            raise ValueError(f"{note_file} has no line {n}")
+        if expected and n in expected and lines[n - 1].rstrip("\r\n") != expected[n].rstrip():
+            raise ValueError(f"{note_file} line {n} changed since the scan; scan again")
     target = private_workspace / "memory" / f"moved-from-general-{today.isoformat()}.md"
     target.parent.mkdir(parents=True, exist_ok=True)
     with target.open("a", encoding="utf-8") as fh:
-        fh.write(text if text.endswith("\n") else text + "\n")
-    del lines[line_no - 1]
-    note_file.write_text("".join(lines), encoding="utf-8")
+        for n in wanted:
+            text = lines[n - 1]
+            fh.write(text if text.endswith("\n") else text + "\n")
+    keep = [line for i, line in enumerate(lines, 1) if i not in set(wanted)]
+    _replace(note_file, "".join(keep))
     return target
