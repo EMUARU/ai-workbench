@@ -264,16 +264,27 @@ class Lane:
 
 
 def load_lane(path: Path) -> Lane:
-    return lane_from_text(path.read_text(encoding="utf-8"))
+    return lane_from_text(path.read_text(encoding="utf-8-sig"))
 
 
 def lane_from_text(text: str) -> Lane:
+    """Parse ``[lanes.low_restriction]``; anything doubtful reads as off (fail closed).
+
+    ``enabled`` must be the TOML boolean ``true`` (the string ``"false"`` is not on);
+    a subscription provider is never a lane; a cap that is not a finite number ≥ 0
+    reads as 0, which means the cap is already reached.
+    """
     raw = ((tomllib.loads(text).get("lanes") or {}).get("low_restriction")) or {}
-    return Lane(
-        provider=normalize(raw.get("provider", "")),
-        enabled=bool(raw.get("enabled", False)),
-        monthly_cap_usd=float(raw.get("monthly_cap_usd", 0)),
-    )
+    provider = normalize(str(raw.get("provider", "")))
+    if provider in SUBSCRIPTION_PROVIDERS:
+        provider = ""
+    try:
+        cap = float(raw.get("monthly_cap_usd", 0))
+    except (TypeError, ValueError):
+        cap = 0.0
+    if not (math.isfinite(cap) and cap >= 0):
+        cap = 0.0
+    return Lane(provider=provider, enabled=raw.get("enabled") is True, monthly_cap_usd=cap)
 
 
 def reroute_after_refusal(

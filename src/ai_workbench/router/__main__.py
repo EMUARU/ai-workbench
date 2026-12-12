@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -35,13 +36,19 @@ LANE_KIND = "lane"  # spend.csv rows of this kind count toward the lane's monthl
 def lane_spent(spend_path: Path, month: str, provider: str) -> float:
     total = 0.0
     for row in usage._rows(spend_path):
-        if row.get("month") == month and row.get("kind") == LANE_KIND:
-            if provider and (row.get("item") or "").strip().lower() != provider:
-                continue
-            try:
-                total += float(row.get("amount_usd") or 0)
-            except ValueError:
-                return float("inf")  # unreadable amount: treat the cap as reached
+        if row.get("month") != month or row.get("kind") != LANE_KIND:
+            continue
+        if (row.get("scope") or "platform").strip() != "platform":
+            continue  # the owner's own spend never counts toward the platform's lane cap
+        if provider and (row.get("item") or "").strip().lower() != provider:
+            continue
+        try:
+            amount = float(row.get("amount_usd") or 0)
+        except ValueError:
+            return float("inf")  # unreadable amount: treat the cap as reached
+        if not math.isfinite(amount):
+            return float("inf")
+        total += amount
     return total
 
 
