@@ -190,3 +190,24 @@ def test_unresolvable_paths_are_named():
     cfg = render(GW, PW)
     cfg["memory"] = {"search": {"extraPaths": ["~/notes"]}}
     assert any("not checkable" in f.detail for f in audit(cfg))
+
+
+@pytest.mark.parametrize("where", ["global", "main", "private"])
+def test_transcripts_indexed_into_memory_is_an_error(where):
+    # the owner's rule: memory is memory, conversations are not memory
+    cfg = render(GW, PW)
+    on = {"search": {"sources": ["memory", "sessions"], "experimental": {"sessionMemory": True}}}
+    if where == "global":
+        cfg["memory"] = on
+    else:
+        cfg["agents"]["entries"][where].setdefault("memory", {}).setdefault("search", {}).update(
+            on["search"]
+        )
+    assert "transcripts" in rules(audit(cfg))
+
+
+def test_sessions_source_alone_does_not_index_transcripts():
+    # OpenClaw needs experimental.sessionMemory too (reference/memory-config.md)
+    cfg = render(GW, PW)
+    cfg["memory"] = {"search": {"sources": ["memory", "sessions"]}}
+    assert "transcripts" not in rules(audit(cfg))

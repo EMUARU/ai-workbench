@@ -4,6 +4,10 @@
 
 General conversations see only general memory. Private conversations see private and general memory, and what they learn is written to private memory only.
 
+**記憶是記憶，對話不是記憶**（草，2026-12-13）。記憶＝工作區裡的記憶檔（`MEMORY.md`、`USER.md`、`memory/`），只有明確要記下來的東西才寫進去。對話紀錄只是對話紀錄：私密對話本身不會變成私密記憶，也不會被記憶搜尋讀到。OpenClaw 預設就不把對話紀錄放進記憶搜尋（要同時開 `memory.search.experimental.sessionMemory` 並在 `sources` 加 `"sessions"` 才會），`audit` 的 `transcripts` 規則會擋住有人把它打開。對話紀錄存在各代理自己的對話庫，一般代理讀不到私密代理的（見下面 `sessions` 規則）。
+
+Memory is memory; conversations are not memory. Only what is deliberately saved goes into memory files. Transcripts are never indexed into memory search (OpenClaw's default; the `transcripts` audit rule keeps it that way), and the general agent cannot read the private agent's transcripts.
+
 ## 怎麼做到（不自己寫記憶）
 
 用 OpenClaw 內建的多代理：兩個代理各有自己的工作區和記憶索引。
@@ -32,6 +36,7 @@ python -m ai_workbench.scopes audit --openclaw D:\AI_Workbench\runtime\node\open
 | --- | --- | --- |
 | `workspace` | 兩個代理共用工作區，或一個在另一個裡面 | 記憶索引以工作區為單位 |
 | `extraPaths` | 一般代理或**全域**的 `memory.search.extraPaths` 指到私密工作區（全域的會加到每個代理） | OpenClaw `reference/memory-config.md`：全域與代理的 extraPaths 會合併 |
+| `transcripts` | 任一代理（或全域）把對話紀錄放進記憶搜尋（`experimental.sessionMemory` 加 `sources` 含 `"sessions"`）：違反「對話不是記憶」 | `reference/memory-config.md`：兩個都設才會索引對話 |
 | `sessions` | 預設 `tools.sessions.visibility = "all"` 且代理互通開著：一般對話能用 `sessions_history`／`sessions_search` 讀私密對話紀錄 | `gateway/config-tools/sessions-and-subagents.md`：「Cross-agent access is on by default」 |
 | `files` | 一般代理的檔案工具能開工作區外的檔案 | `tools.fs.workspaceOnly` |
 | `commands`（警告） | 一般代理能跑指令，指令能讀任何檔案 | 同一個 Windows 使用者下沒有作業系統層級的隔離 |

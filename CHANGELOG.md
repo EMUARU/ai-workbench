@@ -6,6 +6,7 @@
 
 ### Added
 
+- 「記憶是記憶，對話不是記憶」寫進一般／私密設計：對話紀錄不進記憶搜尋，`scopes audit` 新增 `transcripts` 規則，任一代理把對話紀錄索引進記憶就報錯。
 - 工作方式 `docs/process.md`：草是產品負責人（決定做什麼、先後、花費並驗收），模型團隊決定怎麼做；新增「使用者故事」issue 範本與 `story`／`po-decision`／`po-accept`／`needs-laptop`／P1–P3 標籤。
 - 分清「你自己用」和「平台用」：`python -m ai_workbench.router.attribution`。付費 API 依平台專用 workspace／project 匯入官方帳單（精確）；ChatGPT 用 OpenAI 自己的分 App 數字（精確）；Claude、Muse 用平台活動紀錄估上下界。祕書背景程式自動記錄 OpenClaw 對話的活動，團隊模式的外部工作用 `attribution run` 包裝。用量總表多一段「誰用的」。說明見 `docs/attribution.md`。
 - 付費備用通道開關 `python -m ai_workbench.router.lane on|off|status`：預設關，只有主人能開；第一次打開預設月上限 US$5、可用 `--cap` 改，到上限本月就停（只算平台的花費，主人自己的 `--personal` 不算）。只改設定檔那一節、保留註解；改完先驗證再原子替換，看不懂的寫法一律不動檔案。設定值可疑時（字串 "false"、訂閱模型當通道、無限大上限）一律視為關或已達上限。主人在對話裡說「打開／關掉付費通道」即可。
