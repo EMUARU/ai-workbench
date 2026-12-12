@@ -112,12 +112,24 @@ def refresh_usage(system: System, cfg: SecretaryConfig) -> str:
     watcher has no console, so a failure would otherwise go unseen.
     """
     res = system.run([cfg.openclaw, "status", "--usage", "--json"], REFRESH_TIMEOUT_S)
-    if res.rc != 0 or "{" not in res.out:
-        why = "逾時" if res.timed_out else f"結束碼 {res.rc}"
+    data = None
+    if res.rc == 0:
+        try:
+            data = usage.parse_openclaw(res.out)
+        except ValueError:
+            data = None
+    if data is None:
+        why = "逾時" if res.timed_out else f"結束碼 {res.rc}" if res.rc != 0 else "輸出看不懂"
         note = f"OpenClaw 額度讀取失敗（{why}），以下用帳本舊讀數"
     else:
-        n = usage.refresh_from_openclaw(_ledgers(cfg)[0], res.out, system.now())
-        note = f"已從 OpenClaw 讀到 {n} 筆即時額度"
+        rows = usage.openclaw_readings(data, system.now())
+        usage.record_readings(_ledgers(cfg)[0], rows)
+        note = f"已從 OpenClaw 讀到 {len(rows)} 筆即時額度"
+        gaps = usage.openclaw_gaps(data, tuple(cfg.usage_live_providers))
+        if gaps:
+            note += "；" + "；".join(
+                f"{usage.PROVIDERS.get(p, p)} 讀不到：{why}" for p, why in gaps.items()
+            )
     stamp = system.now().astimezone(ZoneInfo(cfg.timezone)).strftime("%m/%d %H:%M")
     path = Path(cfg.state_dir) / "usage-refresh.txt"
     path.parent.mkdir(parents=True, exist_ok=True)
