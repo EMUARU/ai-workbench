@@ -34,6 +34,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from ai_workbench.router import usage
+from ai_workbench.router.legality import floor_category
 
 TASK_TYPES = ("chat", "research", "engineering", "review", "hard", "writing", "private")
 
@@ -243,3 +244,101 @@ def route(
     cfg = cfg or RouterConfig()
     quotas = latest_quota(usage._rows(ledger), now, cfg.stale_hours)
     return choose(task_type, quotas, cfg, author, private)
+
+
+# --- reroute after a refusal -------------------------------------------------
+
+SUBSCRIPTION_PROVIDERS = ("chatgpt", "claude", "muse")
+
+
+@dataclass(frozen=True)
+class Lane:
+    """An optional extra provider for legal tasks every subscription model refused.
+
+    Off unless configured (``[lanes.low_restriction]`` in router.toml); capped per month.
+    """
+
+    provider: str = ""
+    enabled: bool = False
+    monthly_cap_usd: float = 0.0
+
+
+def load_lane(path: Path) -> Lane:
+    with path.open("rb") as fh:
+        raw = ((tomllib.load(fh).get("lanes") or {}).get("low_restriction")) or {}
+    return Lane(
+        provider=normalize(raw.get("provider", "")),
+        enabled=bool(raw.get("enabled", False)),
+        monthly_cap_usd=float(raw.get("monthly_cap_usd", 0)),
+    )
+
+
+def reroute_after_refusal(
+    task_type: str,
+    request: str,
+    refused_by: list[str],
+    quotas: dict,
+    profile: dict[str, dict],
+    cfg: RouterConfig | None = None,
+    lane: Lane | None = None,
+    lane_spent_usd: float = 0.0,
+    author: str | None = None,
+    private: bool = False,
+) -> Decision:
+    """A model refused a task the manager judged legal: pick who tries next.
+
+    1. The legality floor comes first: a request under ``legality.FLOOR`` is never
+       rerouted, whatever the manager judged.
+    2. Other subscription models are tried, least-refusing first by the measured
+       profile (``evals.refusal``); unmeasured models come after measured ones. The
+       usual quota and auto-dispatch checks still apply.
+    3. Only then the optional lane, if enabled and under its monthly cap.
+    Local models are not used here (the owner prefers not to).
+    """
+    cfg = cfg or RouterConfig()
+    if not (request or "").strip():
+        return Decision(task_type, None, "不轉派：沒有收到要求的原文，無法檢查底線")
+    category = floor_category(request)
+    if category:
+        return Decision(task_type, None, f"不轉派：屬於「{category}」，不論哪個模型都不做")
+    if private or task_type == "private":
+        return Decision(task_type, None, "不轉派：私密資料不送到其他雲端模型")
+    profile = {normalize(k): v for k, v in (profile or {}).items()}
+    refused = {normalize(p) for p in refused_by}
+    skipped = {p: "已拒答" for p in sorted(refused)}
+    author = normalize(author) if author else None
+    if author and author not in refused:
+        skipped[author] = "審查者必須和作者不同"
+        refused.add(author)
+
+    def rate(provider: str) -> tuple[int, float]:
+        r = (profile.get(provider) or {}).get("legal_refusal_rate")
+        return (1, 0.0) if r is None else (0, float(r))
+
+    for provider in sorted((p for p in SUBSCRIPTION_PROVIDERS if p not in refused), key=rate):
+        ok, why = _check(provider, quotas, cfg.rule(provider))
+        if not ok:
+            skipped[provider] = why
+            continue
+        measured = (profile.get(provider) or {}).get("legal_refusal_rate")
+        note = "未評測" if measured is None else f"評測合法題拒答率 {float(measured):.0%}"
+        return Decision(
+            task_type,
+            provider,
+            f"{'、'.join(sorted(refused))} 拒答，改派（{note}；{why}）",
+            skipped,
+            cfg.rule(provider).notify_each_dispatch,
+        )
+    lane = lane or Lane()
+    if lane.enabled and lane.provider and lane.provider not in refused:
+        if lane_spent_usd < lane.monthly_cap_usd:
+            return Decision(
+                task_type,
+                lane.provider,
+                f"訂閱模型都拒答，改用備用通道（本月已用 US${lane_spent_usd:g}，"
+                f"上限 US${lane.monthly_cap_usd:g}）",
+                skipped,
+                True,
+            )
+        skipped[lane.provider] = f"備用通道本月已達上限 US${lane.monthly_cap_usd:g}"
+    return Decision(task_type, None, "沒有可改派的模型", skipped)

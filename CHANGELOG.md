@@ -6,6 +6,7 @@
 
 ### Added
 
+- 拒答改派：`evals/refusal/prompts.toml`（15 題易被誤拒的合法題＋4 題有害對照）與 `python -m ai_workbench.evals.refusal` 量各模型拒答與說教率；`router --refused-by` 把被誤拒的合法要求改派給量出來最不會拒的訂閱模型，再來才是有月上限、預設關閉的備用通道；`router/legality.py` 是不轉派的底線。主管規則範本 `config/templates/manager-rules.md`。說明見 `docs/refusal-lane.md`。
 - 跨家分派規則 `python -m ai_workbench.router <任務類型>`：依任務類型偏好順序與帳本最新讀數選 ChatGPT／Claude／Muse／本機；私密資料只給本機，週額度達 70% 或讀數不明、過期就不派，審查一定換一家，全部不能派時列出原因交給主人。說明見 `docs/router.md`。
 - 花費帳本加 `scope` 欄：`personal`（老闆自己的用量，例如他自己用的 Claude API）照樣顯示但不算進平台總額；平台或代理用掉的照算。`usage spend … --personal`。
 - 祕書規則新增「回應速度與品質」：每則訊息幾秒內回覆，超過約 30 秒的工作交給背景子代理、不在對話裡等，做完驗證再回報。

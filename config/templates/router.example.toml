@@ -28,3 +28,11 @@ stop_at_weekly_pct = 70
 
 [providers.muse]
 auto_dispatch = false   # manual only until its usage can be read
+
+# Optional extra provider for LEGAL tasks that every subscription model refused.
+# Off until the owner approves a provider and budget. Spend rows with kind = "lane"
+# in spend.csv count toward the cap; at the cap the lane stops for the month.
+[lanes.low_restriction]
+provider = ""          # e.g. a hosted open-weight model reachable through OpenClaw
+enabled = false
+monthly_cap_usd = 5
