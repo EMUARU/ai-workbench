@@ -118,6 +118,11 @@ def refresh_usage(system: System, cfg: SecretaryConfig) -> str:
     else:
         n = usage.refresh_from_openclaw(_ledgers(cfg)[0], res.out, system.now())
         note = f"已從 OpenClaw 讀到 {n} 筆即時額度"
+        gaps = usage.openclaw_gaps(usage.parse_openclaw(res.out))
+        if gaps:
+            note += "；" + "；".join(
+                f"{usage.PROVIDERS.get(p, p)} 讀不到：{why}" for p, why in gaps.items()
+            )
     stamp = system.now().astimezone(ZoneInfo(cfg.timezone)).strftime("%m/%d %H:%M")
     path = Path(cfg.state_dir) / "usage-refresh.txt"
     path.parent.mkdir(parents=True, exist_ok=True)

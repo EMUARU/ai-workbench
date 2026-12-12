@@ -213,3 +213,52 @@ def test_cli_spend_personal_flag(tmp_path):
     run(["usage", "spend", "Claude API", "other", "10", "--personal"], FakeSystem(), cfg)
     out = run(["usage"], FakeSystem(), cfg)[1]
     assert "本月平台花費：已知 US$0.00" in out and "US$10.00" in out
+
+
+def test_gaps_name_a_provider_openclaw_skipped():
+    # OpenClaw 2026.12.8 leaves Anthropic out when Claude signs in with a setup-token.
+    gaps = usage.openclaw_gaps(OPENCLAW)
+    assert list(gaps) == ["claude"]
+    assert "setup-token" in gaps["claude"]
+
+
+def test_gaps_report_openclaw_errors_and_clear_when_read():
+    data = json.loads(json.dumps(OPENCLAW))
+    data["usage"]["providers"].append(
+        {"provider": "anthropic", "windows": [], "error": "HTTP 401: token expired"}
+    )
+    assert usage.openclaw_gaps(data) == {"claude": "OpenClaw 讀取出錯：HTTP 401: token expired"}
+    data["usage"]["providers"][-1] = {
+        "provider": "anthropic",
+        "windows": [{"label": "Week", "usedPercent": 48}],
+    }
+    assert usage.openclaw_gaps(data) == {}
+    assert ("claude", "weekly", "48") in [
+        (r["provider"], r["window"], r["used_pct"]) for r in usage.openclaw_readings(data, NOW)
+    ]
+
+
+def test_refresh_note_names_the_claude_gap(tmp_path):
+    cfg = SecretaryConfig(
+        quota_ledger=str(tmp_path / "quota-daily.csv"),
+        state_dir=str(tmp_path / "state"),
+        github_enabled=False,
+    )
+    run(["usage", "--refresh"], FakeSystem(json.dumps(OPENCLAW)), cfg)
+    kept = (tmp_path / "state" / "usage-refresh.txt").read_text(encoding="utf-8")
+    assert "已從 OpenClaw 讀到 2 筆即時額度；Claude Pro 讀不到：" in kept
+
+
+def test_stale_claude_reading_says_how_to_update(tmp_path):
+    q, s = tmp_path / "quota-daily.csv", tmp_path / "spend.csv"
+    usage.record_quota(
+        q,
+        datetime(2026, 12, 10, 12, 0, tzinfo=UTC),
+        "claude",
+        "weekly",
+        48,
+        "2026-12-17T07:00+00:00",
+        "Claude 用量卡",
+    )
+    text = usage.report(q, s, NOW, TPE)
+    assert "讀數已舊，僅供參考（到 claude.ai 設定 → 用量看數字" in text

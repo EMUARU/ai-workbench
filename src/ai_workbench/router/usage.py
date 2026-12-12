@@ -55,6 +55,22 @@ OPENCLAW_PROVIDER = {"openai": "chatgpt", "anthropic": "claude", "meta": "muse"}
 OPENCLAW_WINDOW = {"5h": "5h", "week": "weekly", "weekly": "weekly"}
 STALE_HOURS = {"5h": 5.0, "weekly": 24.0, "app": 24.0}
 
+# Providers that OpenClaw is expected to report live. A provider listed here but
+# missing from ``openclaw status --usage --json`` is named, never skipped silently.
+LIVE_PROVIDERS = ("chatgpt", "claude")
+# Why a provider can be missing. OpenClaw 2026.12.8 skips Anthropic entirely when its
+# only Claude credential is a setup-token (inference-only, no ``user:profile`` scope),
+# no claude.ai web session key is set, and the ``claude-cli`` backend is not configured.
+MISSING_REASON = {
+    "claude": (
+        "OpenClaw 沒回報 Claude 額度（Claude 用 setup-token 登入時讀不到用量，見 docs/usage.md）"
+    ),
+}
+# How to fill the gap by hand, shown next to a stale reading.
+MANUAL_HINT = {
+    "claude": "到 claude.ai 設定 → 用量看數字，再用 `usage quota claude weekly <百分比>` 記",
+}
+
 
 @dataclass(frozen=True)
 class Budget:
@@ -183,8 +199,36 @@ def openclaw_readings(data: dict, now: datetime) -> list[dict]:
     return rows
 
 
+def parse_openclaw(text: str) -> dict:
+    """Parse ``openclaw status --usage --json`` output, skipping log lines before the JSON."""
+    return json.loads(text[text.find("{") :])
+
+
+def openclaw_gaps(data: dict, expected: tuple[str, ...] = LIVE_PROVIDERS) -> dict[str, str]:
+    """Providers OpenClaw did not give a reading for, with the reason in plain words."""
+    seen: dict[str, str] = {}
+    for prov in (data.get("usage") or {}).get("providers") or []:
+        provider = OPENCLAW_PROVIDER.get(str(prov.get("provider", "")).lower())
+        if not provider:
+            continue
+        has_window = any(
+            isinstance(w.get("usedPercent"), int | float) for w in prov.get("windows") or []
+        )
+        if has_window:
+            seen[provider] = ""
+        elif provider not in seen:
+            seen[provider] = str(prov.get("error") or "沒有任何額度視窗").strip()
+    gaps = {}
+    for provider in expected:
+        if provider not in seen:
+            gaps[provider] = MISSING_REASON.get(provider, "OpenClaw 沒回報這家的額度")
+        elif seen[provider]:
+            gaps[provider] = f"OpenClaw 讀取出錯：{seen[provider]}"
+    return gaps
+
+
 def refresh_from_openclaw(path: Path, openclaw_json: str, now: datetime) -> int:
-    rows = openclaw_readings(json.loads(openclaw_json[openclaw_json.find("{") :]), now)
+    rows = openclaw_readings(parse_openclaw(openclaw_json), now)
     _append(path, QUOTA_FIELDS, rows)
     return len(rows)
 
@@ -237,6 +281,8 @@ def quota_lines(rows: list[dict], now: datetime, tz: ZoneInfo) -> tuple[dict, li
         line += f"（{src}，{_ago(t, now)}）"
         if now - t > timedelta(hours=STALE_HOURS.get(window, 24)):
             line += "；讀數已舊，僅供參考"
+            if provider in MANUAL_HINT:
+                line += f"（{MANUAL_HINT[provider]}）"
         out.setdefault(provider, []).append(line)
     return out, unknown
 
@@ -283,8 +329,9 @@ def spend_summary(
 
 
 def report(
-    quota_path: Path, spend_path: Path, now: datetime, tz: ZoneInfo, budget: Budget = Budget()
+    quota_path: Path, spend_path: Path, now: datetime, tz: ZoneInfo, budget: Budget | None = None
 ) -> str:
+    budget = budget or Budget()
     local_now = now.astimezone(tz)
     month = local_now.strftime("%Y-%m")
     quota_rows = _rows(quota_path)
