@@ -1,0 +1,65 @@
+# 私密與一般對話（Private and general conversations）
+
+一般對話只看得到一般記憶；私密對話看得到私密記憶，也看得到一般記憶；私密對話學到的東西只存進私密記憶。
+
+General conversations see only general memory. Private conversations see private and general memory, and what they learn is written to private memory only.
+
+## 怎麼做到（不自己寫記憶）
+
+用 OpenClaw 內建的多代理：兩個代理各有自己的工作區和記憶索引。
+
+| | 一般（`main`） | 私密（`private`） |
+| --- | --- | --- |
+| 工作區 | `openclaw-workspace` | `openclaw-private`（不能放在一般工作區裡面） |
+| 記憶檔 | 自己的 `MEMORY.md`、`USER.md`、`memory/*.md` | 自己的那幾個檔 |
+| 讀得到一般記憶 | 是 | 是，用 `memory.search.extraPaths` 指向一般的記憶檔（只讀，不會寫回去） |
+| 讀得到私密記憶 | **否** | 是 |
+| 模型 | 照常 | 照常用雲端（草 2026-12-12 選擇）；可選 `--local-model` 讓內容不出筆電 |
+| 記憶搜尋 | 照常 | 關鍵字搜尋（`provider: "none"`），不需要另外的向量服務 |
+
+設定產生與檢查：
+
+```bash
+python -m ai_workbench.scopes render D:\AI_Workbench\openclaw-workspace D:\AI_Workbench\openclaw-private
+python -m ai_workbench.scopes audit --openclaw D:\AI_Workbench\runtime\node\openclaw.cmd
+```
+
+`render` 印出要併進 `openclaw.json` 的設定；`audit` 用 `openclaw config get` 讀目前設定，列出每條可能讓一般對話看到私密內容的路徑（error 會讓結束碼變 1）。
+
+## audit 檢查的洩漏路徑
+
+| 規則 | 問題 | 依據 |
+| --- | --- | --- |
+| `workspace` | 兩個代理共用工作區，或一個在另一個裡面 | 記憶索引以工作區為單位 |
+| `extraPaths` | 一般代理或**全域**的 `memory.search.extraPaths` 指到私密工作區（全域的會加到每個代理） | OpenClaw `reference/memory-config.md`：全域與代理的 extraPaths 會合併 |
+| `sessions` | 預設 `tools.sessions.visibility = "all"` 且代理互通開著：一般對話能用 `sessions_history`／`sessions_search` 讀私密對話紀錄 | `gateway/config-tools/sessions-and-subagents.md`：「Cross-agent access is on by default」 |
+| `files` | 一般代理的檔案工具能開工作區外的檔案 | `tools.fs.workspaceOnly` |
+| `commands`（警告） | 一般代理能跑指令，指令能讀任何檔案 | 同一個 Windows 使用者下沒有作業系統層級的隔離 |
+| `model`、`embeddings`（只在 `--local-only`） | 私密代理用雲端模型，或向量用預設的 OpenAI | `concepts/memory-search.md`：未設定時向量送 OpenAI |
+
+## 怎麼分辨一般和私密（草的問題）
+
+1. **主人自己選入口。** OpenClaw 網頁左上的代理切換器有「一般」和「私密」兩個，名字不同、頭像不同。預設是一般。
+2. **一般對話存記憶前會先問。** `config/templates/general-agent-rules.md` 加進一般代理的 `AGENTS.md`：遇到健康、感情、金錢、身分、登入、法律的內容，先問「要存成私密嗎？」，拿不準就問，不猜。
+3. **事後可以搬。** `python -m ai_workbench.scopes scan <一般工作區>` 列出一般記憶裡看起來私密的句子；`scopes move <檔案> <行號> <私密工作區>` 把那一行搬到私密記憶（先寫私密再刪一般，中斷只會重複不會遺失）。
+4. 原則：寧可多問一次，也不要存錯地方。
+
+偵測用的是中英文關鍵字清單（`scopes/sensitive.py`），只負責「該不該問」，不負責判斷；最後由主人決定。
+
+## 已驗證與未驗證
+
+| 項目 | 狀態 | 證據 |
+| --- | --- | --- |
+| 一般代理搜不到私密記憶；私密代理搜得到兩邊 | **已實跑** | 雲端乾淨安裝 OpenClaw 2026.12.8，套用 `render` 產生的設定，`openclaw memory index` 後 `memory search`：一般搜私密關鍵字 → `[]`；私密搜一般關鍵字 → `../ws-general/MEMORY.md`；私密搜自己的 → `MEMORY.md` |
+| `render` 的設定 OpenClaw 接受 | 已實跑 | 同上，設定通過 OpenClaw 載入檢查 |
+| `audit --openclaw` 讀得到真實設定 | 已實跑 | 對同一個安裝跑，只回報 `commands` 警告 |
+| 每條洩漏路徑都會被抓到 | 已測 | `tests/test_scopes.py` |
+| 向量搜尋（embeddings）也隔離 | 未實跑 | 雲端沒有向量服務，只驗證了關鍵字搜尋；索引是每個代理各一份，私密選擇關鍵字搜尋所以不受影響 |
+| 一般對話真的無法用 session 工具讀私密對話 | 未實跑 | 依官方文件設定 `visibility: "agent"`；要在筆電開兩個對話實測 |
+| 一般代理存記憶前會先問 | 未實跑 | 是給模型的規則，要在筆電上對話測幾次 |
+
+## 剩下的風險（要知道）
+
+- 私密對話用雲端模型，內容會送到 OpenAI 或 Anthropic（草的選擇）。
+- 一般代理如果能跑指令、或叫 Claude Code／Codex 做工程，它們在作業系統上讀得到私密工作區。真正的隔離要另一個 Windows 使用者或加密，目前不做，audit 會一直提醒。
+- 私密記憶備份到私有 repo 時要加密（git-crypt，#6）。
