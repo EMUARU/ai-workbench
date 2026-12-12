@@ -1,5 +1,6 @@
 import json
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -279,7 +280,7 @@ def test_load_config_rejects_typos(tmp_path):
 
 
 def test_template_config_loads():
-    cfg = load_config("config/templates/secretary.example.toml")
+    cfg = load_config(Path(__file__).parent.parent / "config/templates/secretary.example.toml")
     assert cfg.timezone == "Asia/Taipei"
 
 

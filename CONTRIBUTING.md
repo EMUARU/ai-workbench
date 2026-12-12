@@ -1,5 +1,7 @@
 # 開發流程
 
+> **English summary.** Open an issue with goal, checkable acceptance criteria and out-of-scope. Branch from `main`, one issue per branch. Open a PR from the template, listing what was verified (test name or command) and what was not. CI must pass (lint, test, secrets, skills/privacy). A model other than the author reviews it. The owner squash-merges; versions follow SemVer and every PR adds a CHANGELOG line. Never commit secrets or personal data ([data boundary](docs/data-boundary.md)). Be kind: see the [Code of Conduct](CODE_OF_CONDUCT.md).
+
 本 repo 照正式團隊流程開發。寫程式的通常是 AI（Claude、Codex、Muse），但流程和人類團隊一樣。
 
 ## 1. 先開 issue
@@ -32,7 +34,7 @@
 | `lint` | `ruff check` 與 `ruff format --check` |
 | `test` | `pytest`（只跑單元測試，不呼叫任何真實模型） |
 | `secrets` | gitleaks 掃描整個 PR 的歷史，防止密鑰洩漏 |
-| `skills` | `scripts/scan_skills.py`：skill 安全掃描，並核對 `skills/registry.md` |
+| `skills` | `scripts/scan_skills.py`：skill 安全掃描，並核對 `skills/registry.md`；`check_ps1_encoding.py`；`check_private_files.py`：個人資料（記憶檔、帳本、機器網址、推播頻道）不得進公開 repo |
 
 CI 裡**不放任何登入憑證**。需要真實模型的測試只在本機跑。
 

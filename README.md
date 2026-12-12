@@ -1,27 +1,46 @@
 # ai-workbench
 
-一個「單一窗口」的個人 AI 工作台：在一個聊天網頁裡交辦工作，由平台自動分派給合適的 AI 模型，並記帳、評測。
+[繁體中文](README.zh-TW.md)
 
-聊天窗口使用現成的開源工具 [OpenClaw](https://docs.openclaw.ai/)。原則是**現成的做得好就直接用，只自建三件**：跨家額度帳本與分派規則、我們自己的評測題目、團隊模式的流程設定。記憶、同一家內換模型、子代理、自動更新、提示注入隔離都用 OpenClaw 內建，評測執行用 [promptfoo](https://www.promptfoo.dev/docs/providers/openclaw/)。每個內建功能都要先實測過才依賴，測不過就換掉（例如 OpenClaw 網頁推播收不到，已換成 ntfy）。詳見 [架構概要](docs/architecture.md)。
+A personal, single-window AI workbench: one chat page (phone or laptop) where work is handed off, routed to a suitable model across the subscriptions already paid for, tracked against quota and budget, and checked by tests and by a second model.
 
-本 repo 放的部分：
+The chat window itself is [OpenClaw](https://docs.openclaw.ai/), self-hosted and reached over Tailscale. The guiding rule is **reuse what already works, build only what does not exist** ([ADR 0002](docs/adr/0002-self-build-only-three-things.md)). This repository holds the self-built parts.
 
-| 元件 | 資料夾 | 做什麼 |
+```
+ phone ─┐ (Tailscale, no public endpoint)
+ laptop ┴─► OpenClaw web UI ──► ChatGPT / Codex   chat, research, routine engineering
+                    │      ├──► Claude            hard problems, writing, reviews (quota-guarded)
+                    │      ├──► Muse              manual, until its usage can be read
+                    │      └──► local Ollama      private data never leaves the laptop
+                    │
+                    └─ this repo: router (who gets the task) · usage ledger · eval tasks
+                                  team-mode skill · self-healing doctor · proactive secretary
+```
+
+## What is in here
+
+| Component | Path | What it does |
 | --- | --- | --- |
-| 跨家額度帳本與分派規則 | `src/ai_workbench/router/` | 依任務類型與剩餘額度決定派給哪一家（GPT／Claude／Muse），記錄用量，Claude 週額度 70% 停派 |
-| 評測題目格式 | `src/ai_workbench/evals/` | 題目的格式與檢查；題目本身在私有 repo，執行交給 promptfoo |
-| 團隊模式流程 | `skills/` | 角色、模型與審查時機的流程 skill（第 2 週） |
-| 自我修復 | `src/ai_workbench/doctor/` | 定時健康檢查，壞了自己重啟或修好，修不好才通知主人唯一一步（[說明](docs/self-healing.md)） |
-| 主動祕書 | `src/ai_workbench/secretary/` | 晨報、白天檢查（沒新事不花額度）、追承諾、預先授權規則（[說明](docs/secretary.md)） |
-| Skills | `skills/` | 給 AI 的工作說明（`SKILL.md`），清單在 [`skills/registry.md`](skills/registry.md) |
-| OpenClaw plugins | `plugins/` | 只透過 OpenClaw 公開介面擴充，不修改本體 |
-| 設定範本 | `config/templates/` | 設定檔範本；真正的設定不放這裡 |
+| Cross-provider router | [`src/ai_workbench/router/`](src/ai_workbench/router/) | Picks a provider per task type from fresh quota readings; stops at 70% weekly use; unknown quota never dispatches ([docs](docs/router.md), [ADR 0003](docs/adr/0003-unknown-quota-never-dispatches.md)) |
+| Usage ledger | [`src/ai_workbench/router/usage.py`](src/ai_workbench/router/usage.py) | Whole-service quota and spend in plain words; names every provider it cannot read and why ([docs](docs/usage.md)) |
+| Eval task format | [`src/ai_workbench/evals/`](src/ai_workbench/evals/) | Validates our own eval tasks; [promptfoo](https://www.promptfoo.dev/docs/providers/openclaw/) runs them |
+| Team-mode workflow | [`skills/team-mode/`](skills/team-mode/SKILL.md) | Lead, builder in its own git worktree, reviewer from a different provider, tests as the judge |
+| Self-healing doctor | [`src/ai_workbench/doctor/`](src/ai_workbench/doctor/) | Health checks every 5 minutes, tiered repair, asks the owner only for the one step it cannot do ([docs](docs/self-healing.md)) |
+| Proactive secretary | [`src/ai_workbench/secretary/`](src/ai_workbench/secretary/) | Morning brief, zero-cost check-ins, commitments, pre-approved rules, phone push via ntfy ([docs](docs/secretary.md)) |
+| Config templates | [`config/templates/`](config/templates/) | Example settings; real values live in a private repo |
 
-## 這個 repo 不放什麼
+## Engineering practice
 
-這是**公開** repo。個人資料、記憶、帳本、評測題目、真正的設定、任何登入憑證，都放在另一個私有 repo 或本機，**絕不**進這裡。CI 會自動掃描洩漏的密鑰。
+- **Issue → branch → PR → CI → review by a different model → squash merge → SemVer release** ([CONTRIBUTING](CONTRIBUTING.md), [ADR 0005](docs/adr/0005-cross-model-review.md)). Each PR states what was verified, with the test or command, and what still is not.
+- **CI**: ruff lint and format, pytest (no real model calls), gitleaks, a skill security scan, a PowerShell encoding check, and a personal-data check.
+- **Decisions are recorded** in [`docs/adr/`](docs/adr/).
+- **Built-ins are tested before they are trusted.** Two have been replaced so far after failing on real hardware (web push → ntfy, `openclaw doctor --fix` → our doctor), and one gap was traced to source (OpenClaw cannot read Claude usage from a setup-token sign-in).
 
-## 開發
+## Data boundary
+
+This repository is public and holds no personal data: no memory, ledgers, real settings, eval tasks or sign-ins. Those live on the laptop or in a private repository, and CI fails if any of them appear here. See [docs/data-boundary.md](docs/data-boundary.md).
+
+## Development
 
 ```bash
 python -m venv .venv && . .venv/bin/activate
@@ -29,10 +48,15 @@ pip install -e ".[dev]"
 ruff check . && ruff format --check .
 pytest
 python scripts/scan_skills.py
+python scripts/check_private_files.py
 ```
 
-開發流程（issue → 分支 → PR → CI → 跨模型審查 → squash merge → 版本號）見 [CONTRIBUTING.md](CONTRIBUTING.md)。
+Requires Python 3.12+. The Windows install scripts are in [`scripts/windows/`](scripts/windows/).
 
-## 授權
+## Status
+
+Pre-1.0 and built for one person's setup (Windows laptop, ChatGPT Plus, Claude Pro). The build plan and its progress are tracked in the [issues](https://github.com/EMUARU/ai-workbench/issues) and [CHANGELOG](CHANGELOG.md).
+
+## License
 
 [MIT](LICENSE)

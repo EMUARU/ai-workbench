@@ -1,5 +1,6 @@
 import json
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -406,7 +407,7 @@ def test_state_roundtrip(tmp_path):
 
 
 def test_config_template_loads_and_rejects_typos(tmp_path):
-    cfg = load_config("config/templates/doctor.example.toml")
+    cfg = load_config(Path(__file__).parent.parent / "config/templates/doctor.example.toml")
     assert cfg.max_restarts_per_hour == 3 and cfg.incident_git_push is False
     bad = tmp_path / "bad.toml"
     bad.write_text("[gateway]\nslow_seconds = 5\n", encoding="utf-8")

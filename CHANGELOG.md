@@ -6,12 +6,15 @@
 
 ### Added
 
+- 開源與作品集整備：英文 README（中文移到 `README.zh-TW.md`）、`CODE_OF_CONDUCT.md`、`docs/adr/` 六份架構決策紀錄、`docs/data-boundary.md`（記憶與個資放哪裡、怎麼守住）、CONTRIBUTING 與 SECURITY 加英文摘要。
+- CI 個資檢查 `scripts/check_private_files.py`：OpenClaw 記憶與人設檔、帳本、日誌、狀態庫、Tailscale 機器網址、填了值的 ntfy 頻道一律不准進公開 repo（`git add -f` 也擋）。
 - 花費帳本加 `scope` 欄：`personal`（老闆自己的用量，例如他自己用的 Claude API）照樣顯示但不算進平台總額；平台或代理用掉的照算。`usage spend … --personal`。
 - 祕書規則新增「回應速度與品質」：每則訊息幾秒內回覆，超過約 30 秒的工作交給背景子代理、不在對話裡等，做完驗證再回報。
 - `secretary usage`：整個服務的用量與花費總表（白話）。各家額度取帳本最新讀數（ChatGPT 由 `openclaw status --usage` 自動讀，`--refresh` 立刻讀，背景每小時讀一次；Claude、Muse 用截圖或用量卡手動記），本月花費對照常態預算 US$60 與上限 US$100，查不到的部分列出原因。`usage quota …`、`usage spend …` 記讀數與花費。OpenClaw 視窗被問「用了多少」時會照這張表回答。
 
 ### Fixed
 
+- 移除誤提交的執行狀態檔 `secretary-state/usage-refresh.txt`（#32 時測試寫進 repo），測試改在暫存資料夾執行，`.gitignore` 擋 `secretary-state/`、`doctor-state/` 與 OpenClaw 記憶檔。
 - 窗口被問用量時不再跑 `usage --refresh` 等 3～4 分鐘（會卡住整個對話），直接用背景每小時讀到的總表回答。
 - 背景自動讀 OpenClaw 額度的逾時從 5 分鐘放寬到 10 分鐘（筆電上要 3～4 分鐘，第一次就逾時）；結果記在 `usage-refresh.txt`，總表最後一行會顯示上次讀取是否成功。
 - 晨報／晚間收尾的平台狀態只報每項檢查的最新狀態，不再把已恢復的故障和恢復通知並列（12/11 晚間收尾說「不能斷言全部修好」）。
