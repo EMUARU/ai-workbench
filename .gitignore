@@ -17,7 +17,21 @@ token*.json
 *.backup
 *.tar.gz
 *.zip
-# Private data belongs in ai-workbench-data, not here
+# Private data belongs in ai-workbench-data, not here (docs/data-boundary.md)
+# OpenClaw memory and persona files: personal, never public
+USER.md
+MEMORY.md
+SOUL.md
+IDENTITY.md
+DREAMS.md
+memory/
+openclaw-workspace/
+.openclaw/
+*.sqlite
+*.sqlite3
+# Runtime state of the doctor and the secretary
+secretary-state/
+doctor-state/
 /data/
 /memory/
 /ledger/

@@ -6,6 +6,8 @@
 
 ### Added
 
+- 開源與作品集整備：英文 README（中文移到 `README.zh-TW.md`）、`CODE_OF_CONDUCT.md`、`docs/adr/` 六份架構決策紀錄、`docs/data-boundary.md`（記憶與個資放哪裡、怎麼守住）、CONTRIBUTING 與 SECURITY 加英文摘要。
+- CI 個資檢查 `scripts/check_private_files.py`：OpenClaw 記憶與人設檔、帳本、日誌、狀態庫、Tailscale 機器網址、填了值的 ntfy 頻道一律不准進公開 repo（`git add -f` 也擋）。
 - 團隊模式流程 skill `skills/team-mode/SKILL.md`：主控寫任務單、分派規則挑工程者、工程者在獨立 worktree 做、另一家模型審查（ACP 叫 Claude Code，或 codex-plugin-cc 的 `/codex:review`）、測試當裁判、最多退回兩次、主人合併。尚未在筆電上實跑（#4）。
 - 拒答改派：`evals/refusal/prompts.toml`（15 題易被誤拒的合法題＋4 題有害對照）與 `python -m ai_workbench.evals.refusal` 量各模型拒答與說教率；`router --refused-by` 把被誤拒的合法要求改派給量出來最不會拒的訂閱模型，再來才是有月上限、預設關閉的備用通道；`router/legality.py` 是不轉派的底線。主管規則範本 `config/templates/manager-rules.md`。說明見 `docs/refusal-lane.md`。
 - 跨家分派規則 `python -m ai_workbench.router <任務類型>`：依任務類型偏好順序與帳本最新讀數選 ChatGPT／Claude／Muse／本機；私密資料只給本機，週額度達 70% 或讀數不明、過期就不派，審查一定換一家，全部不能派時列出原因交給主人。說明見 `docs/router.md`。
@@ -15,6 +17,7 @@
 
 ### Fixed
 
+- 移除誤提交的執行狀態檔 `secretary-state/usage-refresh.txt`（#32 時測試寫進 repo），測試改在暫存資料夾執行，`.gitignore` 擋 `secretary-state/`、`doctor-state/` 與 OpenClaw 記憶檔。
 - 用量總表會說出 OpenClaw 為什麼讀不到 Claude：Claude 只用 setup-token 登入時，OpenClaw 會把 Claude 整家略過、不報錯，祕書因此一天多沒拿到 Claude 讀數也沒察覺。現在每次自動讀取都列出沒回報的家與原因，Claude 讀數過期時附上手動補記的做法；原因與三種補法見 `docs/usage.md`。
 - 窗口被問用量時不再跑 `usage --refresh` 等 3～4 分鐘（會卡住整個對話），直接用背景每小時讀到的總表回答。
 - 背景自動讀 OpenClaw 額度的逾時從 5 分鐘放寬到 10 分鐘（筆電上要 3～4 分鐘，第一次就逾時）；結果記在 `usage-refresh.txt`，總表最後一行會顯示上次讀取是否成功。
