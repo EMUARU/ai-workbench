@@ -5,7 +5,7 @@
 # Stop automatic dispatch to a provider at this share of its weekly quota.
 stop_at_weekly_pct = 70
 # A weekly reading older than this counts as unknown (unknown never dispatches).
-stale_hours = 24
+stale_hours = 1
 
 # Preference order per task type. The first provider that passes the checks wins.
 # Task types: chat, research, engineering, review, hard, writing, private.

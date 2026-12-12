@@ -192,6 +192,22 @@ def brief_markdown(
         kind, "簡報素材"
     )
     out = [f"# {title} {local.strftime('%Y-%m-%d %a %H:%M')}", ""]
+    if kind == "evening":
+        events = Path(cfg.quota_ledger or "ledger/quota-daily.csv").with_name("task-events.jsonl")
+        out.append("## 當天任務事件")
+        count = 0
+        if events.exists():
+            for line in events.read_text(encoding="utf-8").splitlines():
+                try:
+                    event = json.loads(line)
+                    when = datetime.fromisoformat(event["time"]).astimezone(ZoneInfo(cfg.timezone))
+                    if when.date() == local.date():
+                        out.append(json.dumps(event, ensure_ascii=False))
+                        count += 1
+                except (ValueError, KeyError):
+                    out.append("事件格式錯誤，需核對")
+        if not count:
+            out.append("今天沒有可驗證任務事件，不能宣稱完成")
     groups: dict[str, list[Item]] = {}
     for i in items:
         groups.setdefault(i.source, []).append(i)

@@ -379,7 +379,27 @@ def calendar(system: System, cfg: SecretaryConfig, now: datetime) -> list[Item]:
     return items
 
 
+def budget_notice(system: System, cfg: SecretaryConfig, now: datetime) -> list[Item]:
+    from ai_workbench.router import usage  # noqa: PLC0415
+
+    limit = cfg.budget_notice_usd
+    if not limit or not (cfg.spend_ledger or cfg.quota_ledger):
+        return []
+    path = Path(cfg.spend_ledger or Path(cfg.quota_ledger).with_name("spend.csv"))
+    month = now.astimezone(ZoneInfo(cfg.timezone)).strftime("%Y-%m")
+    usage.ensure_monthly_fixed(path, month, cfg.monthly_fixed)
+    total, _, _ = usage.spend_summary(usage._rows(path), month)
+    if total <= limit:
+        return []
+    text = (
+        f"本月已記帳合計 US${total:.2f}，超過 US${limit:g}；"
+        f"剩餘 US${cfg.budget_normal_usd - total:.2f}，另有待核對費用"
+    )
+    return [Item("quota", f"budget-over{limit:g}:{month}", text, Urgency.URGENT)]
+
+
 COLLECTORS: dict[str, Collector] = {
+    "budget": budget_notice,
     "github": github,
     "commitment": commitments,
     "quota": quota,

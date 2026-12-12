@@ -264,7 +264,7 @@ def test_stale_claude_reading_says_how_to_update(tmp_path):
     )
     text = usage.report(q, s, NOW, TPE)
     assert (
-        "讀數已舊，僅供參考（到 claude.ai 設定 → 用量 看，再用 "
+        "現在用量不明；來源 Claude 用量卡（到 claude.ai 設定 → 用量 看，再用 "
         "`secretary usage quota claude weekly <百分比> --reset <重置時間>` 記）"
     ) in text
 

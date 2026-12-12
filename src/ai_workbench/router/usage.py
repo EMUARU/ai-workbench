@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import csv
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -53,7 +53,7 @@ PROVIDERS = {
 WINDOW_NAMES = {"5h": "5 小時", "weekly": "每週", "app": "OpenClaw 分配上限"}
 OPENCLAW_PROVIDER = {"openai": "chatgpt", "anthropic": "claude", "meta": "muse"}
 OPENCLAW_WINDOW = {"5h": "5h", "week": "weekly", "weekly": "weekly"}
-STALE_HOURS = {"5h": 5.0, "weekly": 24.0, "app": 24.0}
+STALE_HOURS = 1.0  # owner rule (2026-12-13): an older reading is expired, not "current"
 
 # Providers that OpenClaw is expected to report live. A provider listed here but
 # missing from ``openclaw status --usage --json`` is named, never skipped silently.
@@ -77,6 +77,9 @@ ERROR_MAX_CHARS = 160
 class Budget:
     normal_usd: float = 60.0
     max_usd: float = 100.0
+    notice_usd: float = 0.0  # tell the owner once the month passes this (0 = off)
+    # Fixed monthly fees assumed until the real charge is recorded, {"Plan": usd}
+    monthly_fixed: dict[str, float] = field(default_factory=dict)
 
 
 # --- reading and writing ----------------------------------------------------
@@ -261,6 +264,45 @@ def refresh_from_openclaw(path: Path, openclaw_json: str, now: datetime) -> int:
     return len(rows)
 
 
+def ensure_monthly_fixed(path: Path, month: str, fixed: dict[str, float]) -> None:
+    """Idempotent defaults; actual statement reconciliation replaces these rows."""
+    rows = _rows(path)
+    for product, usd in fixed.items():
+        if not any(
+            x.get("month") == month
+            and x.get("kind") == "subscription"
+            and x.get("item", "").startswith(product)
+            for x in rows
+        ):
+            record_spend(
+                path,
+                month,
+                product + " 月費（待核對）",
+                "subscription",
+                usd,
+                note="待核對：無信用卡含稅實扣",
+                scope="platform",
+            )
+
+
+def failed_reading(path: Path, provider: str, now: datetime, reason: str) -> None:
+    _append(
+        path,
+        QUOTA_FIELDS,
+        [
+            dict(
+                date=now.isoformat(),
+                provider=provider,
+                window=w,
+                purpose="daily",
+                used_pct="unverified",
+                source=reason,
+            )
+            for w in ("5h", "weekly")
+        ],
+    )
+
+
 # --- report -----------------------------------------------------------------
 
 
@@ -302,18 +344,20 @@ def quota_lines(rows: list[dict], now: datetime, tz: ZoneInfo) -> tuple[dict, li
         if not cell or cell == "unverified":
             unknown.append(f"{PROVIDERS.get(provider, provider)} {name}：查不到讀數（{src}）")
             continue
-        used = float(cell)
-        line = f"{name}：已用 {used:g}%，剩 {100 - used:g}%"
-        if reset is not None:
-            line += f"，{_local(reset, tz)} 重置"
-        line += f"（{src}，{_ago(t, now)}）"
-        if now - t > timedelta(hours=STALE_HOURS.get(window, 24)):
-            line += "；讀數已舊，僅供參考"
+        if now - t > timedelta(hours=STALE_HOURS):
+            line = f"{name}：過期（讀取 {_local(t, tz)}）；不得分派，現在用量不明；來源 {src}"
             if provider in MANUAL_SOURCE:
                 line += (
                     f"（到 {MANUAL_SOURCE[provider]} 看，再用 `secretary usage quota {provider} "
                     f"{window} <百分比> --reset <重置時間>` 記）"
                 )
+            out.setdefault(provider, []).append(line)
+            continue
+        used = float(cell)
+        line = f"{name}：已用 {used:g}%，剩 {100 - used:g}%"
+        if reset is not None:
+            line += f"，{_local(reset, tz)} 重置"
+        line += f"（{src}，讀取 {_local(t, tz)}，{_ago(t, now)}）"
         out.setdefault(provider, []).append(line)
     return out, unknown
 
@@ -368,6 +412,7 @@ def report(
     quota_rows = _rows(quota_path)
     seen = {r.get("provider", "").lower() for r in quota_rows}
     per_provider, unknown = quota_lines(quota_rows, now, tz)
+    ensure_monthly_fixed(spend_path, month, budget.monthly_fixed)
     spend_rows = _rows(spend_path)
     total, spend_lines, spend_unknown = spend_summary(spend_rows, month)
     own_total, own_lines, own_unknown = spend_summary(spend_rows, month, "personal")
@@ -378,6 +423,17 @@ def report(
         f"本月平台花費：已知 US${total:,.2f}；常態預算 US${budget.normal_usd:g}"
         f"（還有 {_usd(budget.normal_usd - total)}），上限 US${budget.max_usd:g}"
     )
+    fixed, _, _ = spend_summary(
+        [r for r in spend_rows if r.get("kind") in ("subscription", "refund")], month
+    )
+    out.append(
+        f"固定支出 US${fixed:.2f}＋變動支出 US${total - fixed:.2f}"
+        f"＝本月已記帳合計 US${total:.2f}；剩餘 US${budget.normal_usd - total:.2f}"
+    )
+    out.append("Claude API 平台：未知，待 openclaw Workspace 成本紀錄；未驗證不得呼叫")
+    out.append("Claude API 個人：未知，待其他 Workspace 紀錄；分不清的歷史費用待拆分，不是零費用")
+    if budget.notice_usd and total > budget.notice_usd:
+        out.append(f"警告：合計超過 US${budget.notice_usd:g}，主動通知使用者")
     if total >= budget.max_usd:
         out.append("⚠ 已到上限：不要再開額外用量或買點數")
     elif total >= budget.normal_usd:

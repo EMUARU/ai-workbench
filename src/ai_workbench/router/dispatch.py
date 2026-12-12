@@ -86,7 +86,7 @@ class RouterConfig:
     routes: dict[str, list[str]] = field(default_factory=lambda: dict(DEFAULT_ROUTES))
     providers: dict[str, ProviderRule] = field(default_factory=lambda: dict(DEFAULT_PROVIDERS))
     stop_at_weekly_pct: float = 70.0
-    stale_hours: float = 24.0
+    stale_hours: float = 1.0
 
     def rule(self, provider: str) -> ProviderRule:
         return self.providers.get(
@@ -99,7 +99,7 @@ def load_config(path: Path) -> RouterConfig:
     with path.open("rb") as fh:
         data = tomllib.load(fh)
     stop = float((data.get("dispatch") or {}).get("stop_at_weekly_pct", 70))
-    stale = float((data.get("dispatch") or {}).get("stale_hours", 24))
+    stale = float((data.get("dispatch") or {}).get("stale_hours", 1))
     routes = dict(DEFAULT_ROUTES)
     for task, order in (data.get("routes") or {}).items():
         if not isinstance(order, list) or not all(isinstance(p, str) for p in order):
@@ -143,7 +143,7 @@ def latest_quota(rows: list[dict], now: datetime, stale_hours: float) -> dict:
     for key, (t, row) in latest.items():
         cell = (row.get("used_pct") or "").strip()
         reset = usage._parse_time(row.get("reset_at", ""))
-        limit = 5.0 if key[1] == "5h" else stale_hours
+        limit = min(5.0, stale_hours) if key[1] == "5h" else stale_hours
         try:
             pct = float(cell)
         except ValueError:

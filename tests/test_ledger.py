@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import UTC, date, datetime
 
 import pytest
 
@@ -26,4 +26,6 @@ def test_rejects_out_of_range():
     [(0, True), (69.9, True), (70, False), (95, False), (None, False), (UNVERIFIED, False)],
 )
 def test_auto_dispatch_stops_at_threshold(pct, expected):
-    assert can_auto_dispatch(pct) is expected
+    assert (
+        can_auto_dispatch(pct, read_at=datetime.now(UTC), refreshed_for_dispatch=True) is expected
+    )
