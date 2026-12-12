@@ -125,6 +125,23 @@ def audit(
             Finding("warn", "extraPaths", "private agent does not see general memory (optional)")
         )
 
+    # Conversations are not memory (the owner's rule): transcripts must not be indexed
+    # into memory search. OpenClaw only does it when both switches are set (default off).
+    global_search = _get(cfg, "memory", "search", default={}) or {}
+    for name, entry in ((general, g), (private, p)):
+        search = _merge(global_search, _get(entry, "memory", "search", default={}) or {})
+        sessions_on = _get(search, "experimental", "sessionMemory", default=False) is True
+        if sessions_on and "sessions" in (search.get("sources") or ["memory"]):
+            out.append(
+                Finding(
+                    "error",
+                    "transcripts",
+                    f"{name} indexes conversation transcripts into memory search; "
+                    'conversations are not memory: remove "sessions" from '
+                    "memory.search.sources or turn off experimental.sessionMemory",
+                )
+            )
+
     # Session tools: cross-agent reads are on by default (visibility "all").
     tools = cfg.get("tools") or {}
     g_tools = _merge(tools, g.get("tools") or {})
