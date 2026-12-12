@@ -264,8 +264,11 @@ class Lane:
 
 
 def load_lane(path: Path) -> Lane:
-    with path.open("rb") as fh:
-        raw = ((tomllib.load(fh).get("lanes") or {}).get("low_restriction")) or {}
+    return lane_from_text(path.read_text(encoding="utf-8"))
+
+
+def lane_from_text(text: str) -> Lane:
+    raw = ((tomllib.loads(text).get("lanes") or {}).get("low_restriction")) or {}
     return Lane(
         provider=normalize(raw.get("provider", "")),
         enabled=bool(raw.get("enabled", False)),
