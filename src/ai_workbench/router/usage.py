@@ -400,6 +400,12 @@ def report(
     for provider, lines in per_provider.items():
         out.append(provider)
         out += [f"・{line}" for line in lines]
+    from ai_workbench.router.attribution import split_lines  # noqa: PLC0415 - avoids a cycle
+
+    who = split_lines(quota_path)
+    if who:
+        out += ["", "誰用的（你自己直接用 vs 平台）："]
+        out += [f"・{line}" for line in who]
     gaps = unknown + spend_unknown
     if gaps:
         out += ["", "不知道的部分："]

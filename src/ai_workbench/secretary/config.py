@@ -39,6 +39,9 @@ class SecretaryConfig:
     # Providers OpenClaw must report; a missing one is named after each refresh.
     # Drop "claude" if you chose to record Claude by hand (docs/usage.md, option C).
     usage_live_providers: list[str] = field(default_factory=lambda: ["chatgpt", "claude"])
+    # watch: log which OpenClaw sessions used tokens since the last check-in, so the
+    # usage report can tell the owner's own use from the platform's
+    platform_activity_poll: bool = True
 
     # [commitments]
     due_soon_hours: float = 24.0
@@ -97,6 +100,7 @@ _SECTIONS = {
         "budget_max_usd",
         "usage_refresh_min",
         "usage_live_providers",
+        "platform_activity_poll",
     },
     "commitments": {"due_soon_hours", "due_now_hours"},
     "mail": {"mail_enabled", "mail_command", "vip_senders", "urgent_keywords", "mute_senders"},

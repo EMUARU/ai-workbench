@@ -137,6 +137,43 @@ def refresh_usage(system: System, cfg: SecretaryConfig) -> str:
     return note
 
 
+SESSIONS_TIMEOUT_S = 60
+
+
+def poll_platform_activity(system: System, cfg: SecretaryConfig) -> int:
+    """Log OpenClaw sessions that used tokens since the last poll as platform activity."""
+    from ai_workbench.router import attribution
+
+    res = system.run([cfg.openclaw, "sessions", "--all-agents", "--json"], SESSIONS_TIMEOUT_S)
+    if res.rc != 0:
+        return 0
+    try:
+        data = usage.parse_openclaw(res.out)
+    except ValueError:
+        return 0
+    state = Path(cfg.state_dir) / "sessions-tokens.json"
+    now = system.now()
+    prev: dict = {}
+    since = now
+    if state.exists():
+        try:
+            saved = json.loads(state.read_text(encoding="utf-8"))
+            prev = saved.get("tokens") or {}
+            since = usage._parse_time(saved.get("at", "")) or now
+        except (ValueError, AttributeError):
+            prev = {}
+    acts, snap = attribution.sessions_activity(data, prev, since, now)
+    act_path = _ledgers(cfg)[0].with_name(attribution.ACTIVITY_FILE)
+    act_path.parent.mkdir(parents=True, exist_ok=True)
+    for a in acts:
+        attribution.log_activity(act_path, a.provider, a.start, a.end, a.task)
+    state.parent.mkdir(parents=True, exist_ok=True)
+    state.write_text(
+        json.dumps({"at": now.isoformat(timespec="seconds"), "tokens": snap}), encoding="utf-8"
+    )
+    return len(acts)
+
+
 def _last_refresh(cfg: SecretaryConfig) -> str:
     path = Path(cfg.state_dir) / "usage-refresh.txt"
     if not path.exists():
@@ -213,6 +250,11 @@ def run(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[int, str
                     print(out, flush=True)
             except Exception as exc:  # noqa: BLE001 - the watcher itself must never die
                 print(f"secretary checkin failed: {exc!r}", file=sys.stderr, flush=True)
+            if cfg.platform_activity_poll:
+                try:
+                    poll_platform_activity(system, cfg)
+                except Exception as exc:  # noqa: BLE001
+                    print(f"activity poll failed: {exc!r}", file=sys.stderr, flush=True)
             if (
                 cfg.usage_refresh_min
                 and time.monotonic() - last_refresh >= cfg.usage_refresh_min * 60
