@@ -402,7 +402,7 @@ def report(
         out += [f"・{line}" for line in lines]
     from ai_workbench.router.attribution import split_lines  # noqa: PLC0415 - avoids a cycle
 
-    who = split_lines(quota_path)
+    who = split_lines(quota_path, now)
     if who:
         out += ["", "誰用的（你自己直接用 vs 平台）："]
         out += [f"・{line}" for line in who]

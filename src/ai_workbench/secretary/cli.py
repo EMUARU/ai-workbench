@@ -151,27 +151,9 @@ def poll_platform_activity(system: System, cfg: SecretaryConfig) -> int:
         data = usage.parse_openclaw(res.out)
     except ValueError:
         return 0
-    state = Path(cfg.state_dir) / "sessions-tokens.json"
-    now = system.now()
-    prev: dict = {}
-    since = now
-    if state.exists():
-        try:
-            saved = json.loads(state.read_text(encoding="utf-8"))
-            prev = saved.get("tokens") or {}
-            since = usage._parse_time(saved.get("at", "")) or now
-        except (ValueError, AttributeError):
-            prev = {}
-    acts, snap = attribution.sessions_activity(data, prev, since, now)
     act_path = _ledgers(cfg)[0].with_name(attribution.ACTIVITY_FILE)
-    act_path.parent.mkdir(parents=True, exist_ok=True)
-    for a in acts:
-        attribution.log_activity(act_path, a.provider, a.start, a.end, a.task)
-    state.parent.mkdir(parents=True, exist_ok=True)
-    state.write_text(
-        json.dumps({"at": now.isoformat(timespec="seconds"), "tokens": snap}), encoding="utf-8"
-    )
-    return len(acts)
+    state = Path(cfg.state_dir) / "sessions-tokens.json"
+    return attribution.poll(data, state, act_path, system.now())
 
 
 def _last_refresh(cfg: SecretaryConfig) -> str:
