@@ -6,6 +6,7 @@
 
 ### Added
 
+- 跨家分派規則 `python -m ai_workbench.router <任務類型>`：依任務類型偏好順序與帳本最新讀數選 ChatGPT／Claude／Muse／本機；私密資料只給本機，週額度達 70% 或讀數不明、過期就不派，審查一定換一家，全部不能派時列出原因交給主人。說明見 `docs/router.md`。
 - 花費帳本加 `scope` 欄：`personal`（老闆自己的用量，例如他自己用的 Claude API）照樣顯示但不算進平台總額；平台或代理用掉的照算。`usage spend … --personal`。
 - 祕書規則新增「回應速度與品質」：每則訊息幾秒內回覆，超過約 30 秒的工作交給背景子代理、不在對話裡等，做完驗證再回報。
 - `secretary usage`：整個服務的用量與花費總表（白話）。各家額度取帳本最新讀數（ChatGPT 由 `openclaw status --usage` 自動讀，`--refresh` 立刻讀，背景每小時讀一次；Claude、Muse 用截圖或用量卡手動記），本月花費對照常態預算 US$60 與上限 US$100，查不到的部分列出原因。`usage quota …`、`usage spend …` 記讀數與花費。OpenClaw 視窗被問「用了多少」時會照這張表回答。
