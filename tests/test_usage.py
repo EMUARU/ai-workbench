@@ -262,3 +262,36 @@ def test_stale_claude_reading_says_how_to_update(tmp_path):
     )
     text = usage.report(q, s, NOW, TPE)
     assert "讀數已舊，僅供參考（到 claude.ai 設定 → 用量看數字" in text
+
+
+# Real output of OpenClaw 2026.12.8 (`openclaw status --usage --json`, `usage` part),
+# captured 2026-12-12 in a clean install whose only Claude login is a setup-token.
+REAL_SETUP_TOKEN_ONLY = '{"usage": {"updatedAt": 1797102140606, "providers": []}}'
+# Same install with a claude.ai session key set that does not work.
+REAL_WEB_SESSION_FAILED = json.dumps(
+    {
+        "usage": {
+            "providers": [
+                {
+                    "provider": "anthropic",
+                    "displayName": "Claude",
+                    "windows": [],
+                    "error": "Claude web usage unavailable. Renew the claude.ai session in "
+                    "CLAUDE_AI_SESSION_KEY, CLAUDE_WEB_SESSION_KEY or CLAUDE_WEB_COOKIE, "
+                    "then retry.",
+                    "authProfileId": "anthropic:manual",
+                }
+            ]
+        }
+    }
+)
+
+
+def test_real_openclaw_output_with_setup_token_names_the_gap():
+    gaps = usage.openclaw_gaps(usage.parse_openclaw(REAL_SETUP_TOKEN_ONLY))
+    assert "setup-token" in gaps["claude"]
+
+
+def test_real_openclaw_error_is_passed_through():
+    gaps = usage.openclaw_gaps(usage.parse_openclaw(REAL_WEB_SESSION_FAILED))
+    assert gaps["claude"].startswith("OpenClaw 讀取出錯：Claude web usage unavailable")
