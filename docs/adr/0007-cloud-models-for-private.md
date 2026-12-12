@@ -1,0 +1,16 @@
+# 0007. Private chats use cloud subscription models, not local models
+
+- Status: Accepted (2026-12-12). Supersedes the "private data only to the local model" rule in the router.
+
+## Context
+
+The first plan sent private content only to a local model on the laptop. The owner prefers not to use local models at all: quality is lower and the laptop is not always on.
+
+## Decision
+
+Private and general chats are two OpenClaw agents with separate memory. Private chats run on the cloud subscriptions (ChatGPT, Claude). Private content never goes to the optional paid lane. `[dispatch] private_local_only = true` restores the old rule for anyone who wants it.
+
+## Consequences
+
+- Separation is enforced by agent workspaces and `scopes audit`, not by where the model runs.
+- Private content is now covered by the cloud providers' own data policies.

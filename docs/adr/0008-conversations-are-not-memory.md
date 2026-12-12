@@ -1,0 +1,25 @@
+# 0008. Conversations are not memory; memory has scopes
+
+- Status: Accepted (2026-12-12)
+
+## Context
+
+OpenClaw can index chat transcripts into memory search. That would turn every conversation into memory and blur what each chat may read.
+
+## Decision
+
+Memory is only what is deliberately saved. Transcripts are never indexed (`scopes audit` rule `transcripts`). Memory scopes:
+
+| Scope | Who can read it |
+| --- | --- |
+| General | every project and chat |
+| Project | that project only |
+| Linked project | read-only, when the owner links it |
+| Private | private mode only |
+
+Personal facts are confirmed with the owner before they go to general memory. Private transcripts stay in the private scope, are deleted after 30 days by default, and can be deleted at once.
+
+## Consequences
+
+- A chat cannot "remember" something just because it was said; it has to be saved.
+- Project and link scopes are planned for the custom UI (ADR 0012); general/private are live.
