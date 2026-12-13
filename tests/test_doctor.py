@@ -24,6 +24,9 @@ class FakeSystem:
         self.boot_left = 0.0  # seconds a restart takes before /readyz turns 200
         self.gateway_after_restart = "ok"
         self.restart_rc = 0
+        self.stop_rc = 0
+        self.supervisors = 0
+        self.launched: list[list[str]] = []
         self.tailscale = {"BackendState": "Running"}
         self.serve = '{"TCP": {"443": {}}}'
         self.models = {"auth": {"oauth": {"profiles": [{"provider": "openai", "status": "ok"}]}}}
@@ -66,6 +69,13 @@ class FakeSystem:
     def run(self, cmd, timeout_s):
         self.calls.append(cmd)
         joined = " ".join(cmd)
+        if "--task-supervisor" in joined:
+            return CmdResult(0, f"{self.supervisors}\n")
+        if "gateway stop" in joined:
+            if self.stop_rc == 0:
+                self.supervisors = 0
+                self.gateway = "down"
+            return CmdResult(self.stop_rc)
         if "gateway restart" in joined or "gateway start" in joined:
             if self.restart_rc == 0:
                 self.gateway = "booting"
@@ -95,6 +105,13 @@ class FakeSystem:
             if self.winget_rc == 0:
                 self.gh_installed = True
             return CmdResult(self.winget_rc)
+        return CmdResult(0)
+
+    def launch(self, cmd):
+        self.launched.append(cmd)
+        self.supervisors += 1
+        self.gateway = "booting"
+        self.boot_left = 60
         return CmdResult(0)
 
     def disk_free_gb(self, path):
@@ -478,3 +495,59 @@ def test_doctor_fix_is_off_by_default():
     from ai_workbench.doctor.config import DoctorConfig
 
     assert DoctorConfig().allow_doctor_fix is False
+
+
+# ---------------------------------------------------------------- one hidden Gateway
+
+VBS = r"C:\Startup\OpenClaw Gateway.vbs"
+
+
+def test_down_gateway_starts_through_the_hidden_launcher(cfg):
+    cfg.gateway_launcher = VBS
+    sys, state, doc = make(cfg)
+    sys.gateway = "down"
+    report = doc.run_once()
+    assert report.incidents[0].outcome == "recovered"
+    assert sys.launched == [["wscript.exe", "//B", "//Nologo", VBS]]
+    assert not sys.called("gateway start")
+    assert len(state.restarts) == 1
+
+
+def test_second_supervisor_is_never_started(cfg):
+    sys, state, doc = make(cfg)
+    sys.gateway = "down"
+    sys.supervisors = 1  # the Startup item is already booting it
+    report = doc.run_once()
+    assert not sys.launched and not sys.called("gateway start")
+    assert state.restarts == []
+    assert "不再多開" in report.incidents[0].steps[0].note
+
+
+def test_restart_stops_then_relaunches_hidden(cfg):
+    cfg.gateway_launcher = VBS
+    sys, _, doc = make(cfg)
+    sys.gateway, sys.supervisors = "wedged", 1
+    assert doc.run_once().incidents[0].outcome == "recovered"
+    assert len(sys.launched) == 1 and not sys.called("gateway restart")
+
+
+def test_restart_falls_back_to_cli_when_stop_fails(cfg):
+    cfg.gateway_launcher = VBS
+    sys, _, doc = make(cfg)
+    sys.gateway, sys.supervisors, sys.stop_rc = "wedged", 1, 1
+    doc.run_once()
+    assert not sys.launched and len(sys.called("gateway restart")) == 1
+
+
+def test_watch_waits_for_the_gateway_to_boot(cfg):
+    from ai_workbench.doctor.cli import wait_for_boot
+
+    sys, _, _ = make(cfg)
+    sys.gateway, sys.boot_left = "down", 400
+    wait_for_boot(sys, cfg)
+    assert sys.gateway == "ok" and 400 <= sys.t < cfg.boot_grace_s
+    assert sys.calls == []
+
+    sys.gateway, sys.t = "down", 0.0  # really dead: give up after the grace
+    wait_for_boot(sys, cfg)
+    assert sys.t >= cfg.boot_grace_s

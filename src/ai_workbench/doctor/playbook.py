@@ -62,7 +62,37 @@ def wait_until_ready(ctx: Ctx) -> tuple[bool, str]:
     return False, f"{ctx.cfg.startup_grace_s:g} 秒內沒有就緒"
 
 
+# Counts Gateway supervisors. Two at once fight over the port: the loser retries every
+# 33 s and opens a terminal window each time (laptop, 2026-12-14).
+SUPERVISOR_COUNT = [
+    "powershell",
+    "-NoProfile",
+    "-NonInteractive",
+    "-Command",
+    "@(Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Where-Object "
+    "{ $_.CommandLine -like '*gateway*--task-supervisor*' }).Count",
+]
+
+
+def _supervisor_running(ctx: Ctx) -> bool:
+    res = ctx.sys.run(SUPERVISOR_COUNT, 60)
+    return res.rc == 0 and res.out.strip().isdigit() and int(res.out) > 0
+
+
+def _launch_hidden(ctx: Ctx) -> tuple[bool, str]:
+    res = ctx.sys.launch(["wscript.exe", "//B", "//Nologo", ctx.cfg.gateway_launcher])
+    if res.rc != 0:
+        return False, f"啟動失敗：{_tail(res.err)}"
+    return wait_until_ready(ctx)
+
+
 def _restart_gateway(ctx: Ctx) -> tuple[bool, str]:
+    if ctx.cfg.gateway_launcher:
+        stop = ctx.sys.run([ctx.cfg.openclaw, "gateway", "stop"], 900)
+        if stop.rc == 0 and not _supervisor_running(ctx):
+            ctx.state.record_restart(ctx.sys.now())
+            return _launch_hidden(ctx)
+        # Could not stop it cleanly: let the CLI replace it rather than add a second one.
     res = ctx.sys.run([ctx.cfg.openclaw, "gateway", "restart"], 900)
     ctx.state.record_restart(ctx.sys.now())
     if res.rc != 0:
@@ -73,6 +103,12 @@ def _restart_gateway(ctx: Ctx) -> tuple[bool, str]:
 
 
 def _start_gateway(ctx: Ctx) -> tuple[bool, str]:
+    if _supervisor_running(ctx):
+        ok, note = wait_until_ready(ctx)
+        return ok, f"已有一份正在啟動，不再多開；{note}"
+    if ctx.cfg.gateway_launcher:
+        ctx.state.record_restart(ctx.sys.now())
+        return _launch_hidden(ctx)
     res = ctx.sys.run([ctx.cfg.openclaw, "gateway", "start"], 900)
     ctx.state.record_restart(ctx.sys.now())
     if res.rc != 0:
