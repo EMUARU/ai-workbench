@@ -1,6 +1,6 @@
 # 0012. Build our own UI over the OpenClaw gateway; one north-star metric
 
-- Status: Accepted (2026-12-13)
+- Status: Accepted (2026-12-13); metric and first-slice order amended by [0013](0013-reliability-first-and-delivery-metric.md)
 
 ## Context
 
