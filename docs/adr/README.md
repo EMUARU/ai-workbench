@@ -15,4 +15,5 @@ Short records of decisions that shaped this project: the context, what was decid
 | [0009](0009-owner-controlled-paid-lane.md) | Paid fallback lane is an owner-only switch with a monthly cap | Accepted |
 | [0010](0010-pace-strong-quota.md) | Pace the strong model's quota, keep a reserve for the owner | Accepted |
 | [0011](0011-vendors-as-config.md) | Vendors are configuration; subscriptions and APIs are separate | Accepted |
-| [0012](0012-own-ui-and-north-star.md) | Own UI over the gateway; one north-star metric | Accepted |
+| [0012](0012-own-ui-and-north-star.md) | Own UI over the gateway; one north-star metric | Accepted (metric and order amended by 0013) |
+| [0013](0013-reliability-first-and-delivery-metric.md) | Reliability before UI breadth; on-time delivery with evidence is the primary metric | Accepted |
