@@ -12,7 +12,7 @@ Build only what no existing tool does:
 
 1. a **cross-provider** quota ledger and dispatch rules (`src/ai_workbench/router/`);
 2. **our own eval tasks**, run by promptfoo's OpenClaw provider;
-3. a **team-mode workflow** skill wiring OpenClaw subagents, ACP and codex-plugin-cc.
+3. a **team-mode workflow** skill wiring OpenClaw subagents, ACP and codex-plugin-cc. Refined by [0014](0014-vendor-native-first.md): the skill stays thin and calls each vendor's own agent.
 
 Every built-in feature we rely on must first pass a real test on the laptop. If it fails, replace it with another existing tool, and only write our own as a last resort. Results are tracked in the reference doc's test table.
 
