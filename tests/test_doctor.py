@@ -626,3 +626,48 @@ def test_launch_is_detached_and_windowless(monkeypatch):
     assert seen["creationflags"] == system_mod.NO_WINDOW
     null = system_mod.subprocess.DEVNULL
     assert seen["stdin"] == seen["stdout"] == seen["stderr"] == null
+
+
+def test_slow_failed_restart_is_given_time_before_another_start(cfg, vbs):
+    sys, _, doc = make(cfg)
+    sys.gateway, sys.supervisors, sys.stop_rc, sys.restart_rc = "down", 0, 1, 1
+    # The restart reported failure but did launch one, which needs a while to come up.
+    sys.boot_left = 120
+    from ai_workbench.doctor.playbook import RESTART, Ctx
+
+    ok, _ = RESTART.run(Ctx(sys, cfg, doc.state))
+    assert ok and not sys.launched and not sys.called("gateway start")
+
+
+def test_other_checks_do_not_restart_an_unresolved_gateway(cfg, vbs):
+    sys, _, doc = make(cfg)
+    sys.gateway, sys.supervisors, sys.serve = "down", 1, "{}"  # booting for ever
+    report = doc.run_once()
+    assert "tailscale_serve_missing" in [i.symptom for i in report.incidents]
+    assert not sys.called("gateway stop") and not sys.called("gateway restart")
+
+
+def test_supervisor_query_on_fake_processes(cfg):
+    import shutil
+    import subprocess
+
+    if not shutil.which("powershell"):
+        pytest.skip("Windows PowerShell only")
+    from ai_workbench.doctor.playbook import supervisor_count_command
+
+    ours = "node index.js gateway --port 18789 --task-supervisor"
+    other = "node index.js gateway --port 19001 --task-supervisor"
+    for lines, expected in [
+        ([ours], (0, "1")),
+        ([other], (0, "0")),
+        ([], (0, "0")),
+        ([None], (2, "")),
+        ([ours, None], (0, "1")),
+    ]:
+        rows = ",".join(
+            "[pscustomobject]@{CommandLine=" + (f"'{x}'" if x else "$null") + "}" for x in lines
+        )
+        cmd = supervisor_count_command(cfg)
+        cmd[-1] = f"function Get-CimInstance {{ @({rows}) }}; " + cmd[-1]
+        res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        assert (res.returncode, res.stdout.strip()) == expected, lines

@@ -74,9 +74,12 @@ def supervisor_count_command(cfg: DoctorConfig) -> list[str]:
     """Count supervisors of *our* Gateway (matched by port); exit 1 if that cannot be told."""
     port = urlsplit(cfg.gateway_url).port or 18789
     script = (
-        "try { @(Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" -ErrorAction Stop | "
-        f"Where-Object {{ $_.CommandLine -like '*gateway*--port {port} *--task-supervisor*' }})"
-        ".Count } catch { exit 1 }"
+        "try { $n = @(Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" "
+        "-ErrorAction Stop) } catch { exit 1 }; "
+        f"$c = @($n | Where-Object {{ $_.CommandLine -like "
+        f"'*gateway*--port {port} *--task-supervisor*' }}).Count; "
+        # An unreadable command line (another user, elevated) could be the supervisor.
+        "if ($c -eq 0 -and @($n | Where-Object { -not $_.CommandLine }).Count) { exit 2 }; $c"
     )
     return ["powershell", "-NoProfile", "-NonInteractive", "-Command", script]
 
@@ -126,11 +129,13 @@ def _restart_gateway(ctx: Ctx) -> tuple[bool, str]:
             return _start_if_absent(ctx)
         # Could not stop it cleanly: let the CLI replace it rather than add a second one.
     res = ctx.sys.run([ctx.cfg.openclaw, "gateway", "restart"], 900)
-    if res.rc != 0:
-        ok, note = _start_if_absent(ctx)
-        return ok, f"重啟失敗：{_tail(res.err or res.out)}；{note}"
     ctx.state.record_restart(ctx.sys.now())
-    return wait_until_ready(ctx)
+    ok, note = wait_until_ready(ctx)
+    if ok or res.rc == 0:
+        return ok, note
+    # A failed restart may still have launched one; it had the wait above to show up.
+    ok, note = _start_if_absent(ctx)
+    return ok, f"重啟失敗：{_tail(res.err or res.out)}；{note}"
 
 
 def _doctor_fix_then_restart(ctx: Ctx) -> tuple[bool, str]:

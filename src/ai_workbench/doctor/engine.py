@@ -43,6 +43,7 @@ class Doctor:
         self.notifier = notifier or Notifier(sys, cfg)
         self.checks = checks if checks is not None else enabled_checks(cfg)
         self._seq = 0
+        self._gateway_unresolved = False
 
     # ------------------------------------------------------------------ helpers
     def _new_incident(self, r: CheckResult) -> Incident:
@@ -78,6 +79,11 @@ class Doctor:
             if r.check == "gateway":
                 self.notifier.gateway_up = r.status in (Status.OK, Status.DEGRADED)
             inc = self._handle(r)
+            if r.check == "gateway":
+                self._gateway_unresolved = inc is not None and inc.outcome in (
+                    "escalated",
+                    "suppressed",
+                )
             report.results.append(r)
             if inc is not None:
                 report.incidents.append(inc)
@@ -104,6 +110,12 @@ class Doctor:
         inc = self._new_incident(r)
         recovered = False
         for step in plan.steps if plan else []:
+            if step.restarts_gateway and r.check != "gateway" and self._gateway_unresolved:
+                # It may still be booting: another check must not stop it.
+                inc.steps.append(
+                    StepRecord(step.name, step.tier, False, "Gateway 還沒恢復，先不重啟")
+                )
+                continue
             if step.restarts_gateway and not self._restart_budget_left():
                 inc.steps.append(
                     StepRecord(step.name, step.tier, False, "一小時內已重啟到上限，不再重啟")
