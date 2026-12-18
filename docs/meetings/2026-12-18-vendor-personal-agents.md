@@ -18,9 +18,15 @@
 | 8 | Several rows rest on secondary sources | Relabelled "secondary" |
 | — | Gemini country list and Duet usage counting | Confirmed by the reviewer |
 
+## Addendum: open-source agents on GitHub (owner asked, same day)
+
+The lead extended the survey to open-source agents. Key new fact, read on OpenAI's own help page: OpenClaw and Hermes Agent are both official "use your ChatGPT plan" apps, with a per-app weekly cap and an off-by-default credits option. Decision 7 added to ADR 0016. Not separately reviewed; it rests on one official page plus secondary surveys, which the ADR labels.
+
 ## Action items
 
 - [ ] `data-boundary.md`: vendor memories and connectors are outside the private scope (this PR).
 - [ ] Laptop check (`needs-laptop`): do OpenClaw's ChatGPT-login calls show up in ChatGPT memory?
 - [ ] Weekly review template: vendor-agent drain question and the value-test count.
+- [ ] Research issue: zeroapi's `before_model_resolve` hook as a per-turn router integration.
+- [ ] Laptop check: ChatGPT "let apps use credits" is off.
 - [ ] Cross-vendor review of ADR 0016 by GPT/Codex at the next laptop session (ADR 0005).

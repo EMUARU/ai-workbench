@@ -13,7 +13,9 @@ Between September and December 2026 every large vendor shipped a **personal agen
 - **Claude Duet**: research preview since 2026-10-21, US only, Pro/Max waitlist. Shares Claude memory, skills and connectors; background work counts toward plan limits. Claude also added voice-triggered tasks on Pro (2026-12-17). Claude chat and Cowork share memory since 2026-08-25.
 - **Gemini agent**: free "Agent" tab since 2026-12-14 in the US, Canada, Australia and South Korea only; more countries "early next year".
 - **Meta Muse**: personal agent since 2026-09; a native Windows app on 2026-12-15 (secondary source). No API.
-- **Hermes Agent 1.0** (2026-12-08, secondary source): desktop and web apps, hosted cloud from about US$20 a month. Feeds the Hermes evaluation (#62); nothing changes here.
+- **Hermes Agent 1.0** (2026-12-08; Windows desktop build in 1.0.2 on 12-10; secondary source): desktop and web apps, background service, hosted cloud from about US$20 a month.
+- **Open-source agents on GitHub** (secondary survey, December 2026): OpenClaw (MIT, the largest and most active), Hermes Agent (MIT), nanobot, ZeroClaw, NanoClaw, goose, Agent Zero, AnythingLLM. None of them dispatches by remaining quota across subscriptions or keeps a private/general memory split. The closest prior art is **zeroapi** (MIT, an OpenClaw plugin): it picks a subscription model on every turn through OpenClaw's `before_model_resolve` hook, from static policy only, without quota data.
+- **OpenAI's official "use your ChatGPT plan in other apps" page** lists both OpenClaw and Hermes Agent as participating apps. Their requests count against the ChatGPT Work and Codex allowance; each app can be capped at a percentage of weekly usage; an option to let apps spend credits after the plan runs out is off by default.
 
 None of them dispatches across vendors, keeps a private/general boundary that the owner controls, or lets the owner configure the routing. Each one draws on the same subscription pools our router manages.
 
@@ -26,12 +28,15 @@ None of them dispatches across vendors, keeps a private/general boundary that th
 5. **Metrics.** The secondary share-of-use metric (ADR 0012, demoted by 0013) excludes vendor personal agents, as it already excludes Claude Code. New weekly **value test**: count tasks the platform completed that no single vendor could (cross-vendor review, switching vendors when one pool is low, private isolation). Zero for a whole month triggers a review of whether the platform is worth maintaining.
 6. **Watch, not adopted:** Gemini agent (not offered in the owner's assumed region), Muse (no API), Claude Duet (US waitlist), "Sign in with Claude" for plugins (beta 2026-12-16; whether it allows third-party use of plan limits is unknown). Every subscription-login route follows ADR 0014's vendor-terms rule, with `auto_dispatch` per account as the kill switch.
 
+7. **Open-source agents.** No change of base: OpenClaw stays. Hermes now passes the subscription-login gate of #62 for ChatGPT (officially listed); the February A/B plan stands, and the December small trial (#62 stage 2) is no longer blocked on login. Claude subscription login in Hermes exists only as community token reuse and is not used. We study zeroapi's `before_model_resolve` hook as a way to run our router per turn inside OpenClaw (research issue, no code yet). The ChatGPT setting that lets apps spend credits must stay off; the laptop configuration check verifies it.
+
 ## Consequences
 
 - Less to build; the platform's value now rests on the value test, which makes it measurable for the portfolio.
 - The shared ChatGPT pool can be drained by work we cannot see. The reserve and the unknown-means-stop rule are the guard; the real size of the effect needs laptop data.
 - The owner's region (Taiwan) is an assumption, not verified. Region-based verdicts are rechecked when Gemini's agent expands.
-- Unverified: whether OpenClaw's ChatGPT-login calls write to ChatGPT memory (laptop check); dots availability and Plus quota size in Taiwan; Hermes' subscription login status; scope of "Sign in with Claude"; Muse Windows pricing.
+- ADR 0014's open question on ChatGPT's per-app limit is answered: the per-app weekly cap exists (official help page).
+- Unverified: whether OpenClaw's ChatGPT-login calls write to ChatGPT memory (the official page says plan sharing gives apps no access to ChatGPT memories, which suggests not; laptop check); dots availability and Plus quota size in Taiwan; Hermes 1.0 memory and usage features; scope of "Sign in with Claude"; Muse Windows pricing.
 
 ## Sources
 
@@ -42,4 +47,6 @@ None of them dispatches across vendors, keeps a private/general boundary that th
 - Claude shared memory: https://techcrunch.com/2026/08/25/claude-cowork-finally-remembers-what-you-told-the-app-in-chat/
 - Gemini agent: https://9to5google.com/2026/12/14/gemini-app-agent/
 - Meta Muse: https://about.fb.com/news/2026/09/introducing-muse-personal-ai-agent/ · Windows app (secondary): https://letsdatascience.com/news/meta-releases-muse-ai-agent-as-native-windows-app-a3ecab6f
-- Hermes 1.0 (secondary): https://magica.com/news/nous-research-hermes-agent-1-desktop-web-cloud
+- Hermes 1.0 (secondary): https://magica.com/news/nous-research-hermes-agent-1-desktop-web-cloud · https://ai-tldr.dev/releases/nousresearch-hermes-agent-v1-0-0/
+- ChatGPT plan in other apps (official): https://help.openai.com/en/articles/20001542-using-your-chatgpt-plan-in-other-apps-and-sites
+- Open-source survey (secondary): https://upsy.ai/guides/open-source-personal-ai-assistant · zeroapi: https://github.com/dorukardahan/zeroapi
