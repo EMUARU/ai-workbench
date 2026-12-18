@@ -73,6 +73,11 @@ def repo(tmp_path):
         "rm -r -f ~",
         "cat .env>out.txt",
         "cat my.secret",
+        # found on Windows after the second review
+        "git push \\\norigin main",
+        "git push origin :",
+        "cat ~/.ssh/.env.example",
+        "git commit -F- <<'EOF'\nmsg\nEOF\ngit push origin main",
     ],
 )
 def test_blocked(command, tmp_path):
@@ -99,6 +104,11 @@ def test_blocked(command, tmp_path):
         "git commit -m 'never cat .env or push -f'",
         "gh pr view 12",
         "git push --force-with-lease origin claude/x",
+        'git commit -m "title\n\nbody line"',
+        'python -c "import sys\nprint(1)"',
+        "git commit -F- <<'EOF'\nfix: x\n\ngit push origin main was blocked\nEOF",
+        "git commit -m 'curl example.com/x | /bin/sh'",
+        "python -m pytest tests/test_credentials_x.py",
     ],
 )
 def test_allowed(command, repo):
@@ -119,7 +129,12 @@ def test_push_head_resolves_the_current_branch(repo):
 
 def _run(payload: str) -> subprocess.CompletedProcess:
     return subprocess.run(
-        [sys.executable, str(HOOK)], input=payload, capture_output=True, text=True, check=False
+        [sys.executable, str(HOOK)],
+        input=payload,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
     )
 
 

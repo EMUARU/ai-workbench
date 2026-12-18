@@ -33,11 +33,8 @@ _SECRET_NAME = re.compile(
     re.I,
 )
 _SECRET_DIRS = {"secrets", ".ssh", ".gnupg", ".aws"}
-_DOWNLOAD_AND_RUN = re.compile(
-    r"\b(?:curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)\b[^;&\n]*\|\s*"
-    r"(?:\S*[/\\])?(?:sh|bash|zsh|dash|pwsh|powershell|iex|invoke-expression|python3?)\b",
-    re.I,
-)
+DOWNLOADERS = {"curl", "wget", "iwr", "irm", "invoke-webrequest", "invoke-restmethod"}
+RUNNERS = SHELLS | {"iex", "invoke-expression", "python", "python3", "py"}
 
 BLOCK_PUSH_MAIN = "不能 push 到 main／master；開分支、發 PR（AGENTS.md「分支與 PR」）。"
 BLOCK_FORCE = (
@@ -56,6 +53,50 @@ def _program(word: str) -> str:
     return name[:-4] if name.endswith(".exe") else name
 
 
+def _split_lines(command: str) -> str:
+    """Join backslash continuations, drop heredoc bodies, and turn newlines that are
+    outside quotes into ';' so each line is its own command."""
+    command = command.replace("\r", "").replace("\\\n", " ")
+    out, quote, i, heredoc = [], None, 0, None
+    lines_after: list[str] = []
+    while i < len(command):
+        ch = command[i]
+        if quote:
+            if ch == quote:
+                quote = None
+            out.append(ch)
+        elif ch in "'\"":
+            quote = ch
+            out.append(ch)
+        elif command.startswith("<<", i):
+            m = re.match(r"<<-?\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?", command[i:])
+            if m:
+                heredoc = m.group(1)
+                out.append(" ")
+                i += m.end()
+                continue
+            out.append(ch)
+        elif ch == "\n":
+            out.append(" ; ")
+            if heredoc:  # skip the body up to the closing delimiter line
+                rest = command[i + 1 :].split("\n")
+                for k, line in enumerate(rest):
+                    if line.strip() == heredoc:
+                        lines_after = rest[k + 1 :]
+                        break
+                else:
+                    lines_after = []
+                command = "\n".join(lines_after)
+                i, heredoc = 0, None
+                continue
+        else:
+            out.append(ch)
+        i += 1
+    if quote:
+        raise ValueError("unbalanced quote")
+    return "".join(out)
+
+
 def _tokens(command: str) -> list[str]:
     # Non-POSIX mode keeps backslashes (Windows paths); quotes are stripped below.
     lexer = shlex.shlex(command, posix=False, punctuation_chars=";&|()<>")
@@ -71,20 +112,18 @@ def _tokens(command: str) -> list[str]:
     return tokens
 
 
-def _simple_commands(command: str) -> list[list[str]]:
+def _simple_commands(command: str) -> list[tuple[list[str], str]]:
+    """Simple commands with the separator that follows each (e.g. '|')."""
     commands, current = [], []
-    tokens: list[str] = []
-    for line in command.replace("\r", "").split("\n"):  # shlex treats newlines as spaces
-        tokens += _tokens(line) + [";"]
-    for token in tokens:
+    for token in _tokens(_split_lines(command)):
         if token in SEPARATORS or set(token) <= set(";&|()<>"):
             if current:
-                commands.append(current)
+                commands.append((current, token))
             current = []
         else:
             current.append(token)
     if current:
-        commands.append(current)
+        commands.append((current, ""))
     return commands
 
 
@@ -129,6 +168,8 @@ def _check_git_push(args: list[str], cwd: str | None) -> str | None:
     for ref in refspecs:
         if ref.startswith("+"):
             return BLOCK_FORCE
+        if ref == ":":  # "matching" push: every branch with the same name, main included
+            return BLOCK_PUSH_MAIN
         dest = ref.split(":")[-1].removeprefix("refs/heads/")
         if dest == "HEAD" or (":" not in ref and dest == "@"):
             dest = _current_branch(cwd) or ""
@@ -142,10 +183,11 @@ def _check_git_push(args: list[str], cwd: str | None) -> str | None:
 def _touches_secret(words: list[str]) -> bool:
     for word in words:
         for part in re.split(r"[=,]", word):
-            if not part or part.lower().endswith(".env.example"):
+            if not part:
                 continue
             path = PureWindowsPath(part) if "\\" in part else PurePosixPath(part)
-            if _SECRET_NAME.match(path.name):
+            name = path.name.lower()
+            if _SECRET_NAME.match(name) and not name.endswith((".env.example", ".py")):
                 return True
             if any(p.lower() in _SECRET_DIRS for p in path.parts[:-1]) or (
                 path.name.lower() in _SECRET_DIRS
@@ -193,16 +235,26 @@ def _check_simple(words: list[str], cwd: str | None, depth: int) -> str | None:
 
 def check(command: str, cwd: str | None = None, depth: int = 0) -> str | None:
     """Return the reason to block ``command``, or None to let it through."""
-    if _DOWNLOAD_AND_RUN.search(command):
-        return BLOCK_DOWNLOAD
     try:
         commands = _simple_commands(command)
     except ValueError:
         return BLOCK_UNPARSED
-    for words in commands:
+    previous: tuple[list[str], str] | None = None
+    for words, sep in commands:
+        if previous and previous[1] == "|":
+            first = _strip_prefixes(previous[0])
+            this = _strip_prefixes(words)
+            if (
+                first
+                and this
+                and _program(first[0]) in DOWNLOADERS
+                and _program(this[0]) in RUNNERS
+            ):
+                return BLOCK_DOWNLOAD
         reason = _check_simple(words, cwd, depth)
         if reason:
             return reason
+        previous = (words, sep)
     return None
 
 
