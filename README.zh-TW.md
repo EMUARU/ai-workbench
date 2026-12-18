@@ -34,7 +34,7 @@ python scripts/scan_skills.py
 python scripts/check_private_files.py
 ```
 
-開發流程（issue → 分支 → PR → CI → 跨模型審查 → squash merge → 版本號）見 [CONTRIBUTING.md](CONTRIBUTING.md)。
+開發流程（issue → 分支 → PR → CI → 跨模型審查 → squash merge → 版本號）見 [CONTRIBUTING.md](CONTRIBUTING.md)。流程以日本數位廳《AI 駆動開発実践ガイドブック》v1.0 為外部依據，逐章對照見 [docs/dg-guidebook-mapping.md](docs/dg-guidebook-mapping.md)。
 
 ## 授權
 

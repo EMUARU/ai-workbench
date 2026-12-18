@@ -47,7 +47,7 @@ The lead never writes the code itself and never reviews its own plan's output.
    - Builder was Claude, reviewer Codex: in that Claude Code session run `/codex:review --base main`. For `hard` tasks also run `/codex:adversarial-review --base main <the riskiest design decision>`.
    The reviewer posts its findings as one PR comment that starts with the reviewer's model name.
 6. **Fix loop.** At most two rounds back to the builder. If the reviewer still objects after two rounds, write both positions into the PR and let the owner decide.
-7. **Hand over.** The PR body lists: what was verified (with the command or test name), what is still unverified (for example "needs a run on the laptop"), author model, reviewer model. The owner merges; no model merges.
+7. **Hand over.** The PR body lists: what was verified (with the command or test name), what is still unverified (for example "needs a run on the laptop"), author model, reviewer model. Merge only after the other-provider review is addressed, CI is green and the owner has approved (per PR or standing); without that approval no model merges.
 
 ## Quota
 
