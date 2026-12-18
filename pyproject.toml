@@ -15,7 +15,7 @@ dependencies = ["tzdata>=2025.2; sys_platform == 'win32'"]
 secretary = "ai_workbench.secretary.cli:main"
 
 [project.optional-dependencies]
-dev = ["pytest>=9.2.0", "ruff>=0.8"]
+dev = ["pytest>=9.2.0", "pytest-cov>=7.1.0", "ruff>=0.8"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/ai_workbench"]
@@ -23,6 +23,14 @@ packages = ["src/ai_workbench"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+
+[tool.coverage.run]
+source = ["ai_workbench"]
+
+[tool.coverage.report]
+# Measured 88% on 2026-12-18 (issue #71). Raise it as tests are added; never lower it
+# to make a PR pass.
+fail_under = 85
 
 [tool.ruff]
 line-length = 100

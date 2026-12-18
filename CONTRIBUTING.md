@@ -32,9 +32,11 @@
 | 檢查 | 內容 |
 | --- | --- |
 | `lint` | `ruff check` 與 `ruff format --check` |
-| `test` | `pytest`（只跑單元測試，不呼叫任何真實模型） |
+| `test` | `pytest`（只跑單元測試，不呼叫任何真實模型）＋覆蓋率，低於 `pyproject.toml` 的 `fail_under` 就失敗 |
 | `secrets` | gitleaks 掃描整個 PR 的歷史，防止密鑰洩漏 |
 | `skills` | `scripts/scan_skills.py`：skill 安全掃描，並核對 `skills/registry.md`；`check_ps1_encoding.py`；`check_private_files.py`：個人資料（記憶檔、帳本、機器網址、推播頻道）不得進公開 repo |
+
+另有 `Supply chain` 工作流程（每個 PR 與每週一次）：`pip-audit` 查已知弱點，並產生 CycloneDX 格式的 SBOM（在 Actions 的 artifact 下載）。第三方 Actions 一律用 commit SHA 固定版本（`tests/test_workflows.py` 會檢查）。
 
 CI 裡**不放任何登入憑證**。需要真實模型的測試只在本機跑。
 
