@@ -24,10 +24,12 @@ PROTECTED_BRANCHES = ("main", "master")
 SEPARATORS = {";", "&&", "||", "|", "&", "\n", "(", ")"}
 SHELLS = {"sh", "bash", "zsh", "dash", "pwsh", "powershell", "cmd"}
 PREFIXES = {"sudo", "env", "command", "exec", "nohup", "time", "&"}
+KEYWORDS = {"if", "then", "else", "elif", "do", "while", "until", "!", "{", "}", "fi", "done"}
+GIT_OPTIONS_WITH_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path"}
 _ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 _SECRET_NAME = re.compile(
     r"^(?:\.env(?:\..+)?|auth[\w.-]*\.json|token[\w.-]*\.json|.*credentials.*"
-    r"|id_(?:rsa|ed25519|ecdsa)\w*|.*\.(?:pem|key|p12|pfx))$",
+    r"|id_(?:rsa|ed25519|ecdsa)\w*|.*\.(?:pem|key|p12|pfx|secrets?))$",
     re.I,
 )
 _SECRET_DIRS = {"secrets", ".ssh", ".gnupg", ".aws"}
@@ -56,7 +58,7 @@ def _program(word: str) -> str:
 
 def _tokens(command: str) -> list[str]:
     # Non-POSIX mode keeps backslashes (Windows paths); quotes are stripped below.
-    lexer = shlex.shlex(command, posix=False, punctuation_chars=";&|()")
+    lexer = shlex.shlex(command, posix=False, punctuation_chars=";&|()<>")
     lexer.whitespace_split = True
     lexer.commenters = ""
     tokens = []
@@ -65,14 +67,17 @@ def _tokens(command: str) -> list[str]:
             token = token[1:-1]
         elif token[:1] in "'\"" or token[-1:] in "'\"" and len(token) == 1:
             raise ValueError("unbalanced quote")
-        tokens.append(token)
+        tokens.append(token.replace('"', "").replace("'", ""))  # HEAD:"main" -> HEAD:main
     return tokens
 
 
 def _simple_commands(command: str) -> list[list[str]]:
     commands, current = [], []
-    for token in _tokens(command.replace("\r", "")):
-        if token in SEPARATORS or set(token) <= set(";&|()"):
+    tokens: list[str] = []
+    for line in command.replace("\r", "").split("\n"):  # shlex treats newlines as spaces
+        tokens += _tokens(line) + [";"]
+    for token in tokens:
+        if token in SEPARATORS or set(token) <= set(";&|()<>"):
             if current:
                 commands.append(current)
             current = []
@@ -84,7 +89,9 @@ def _simple_commands(command: str) -> list[list[str]]:
 
 
 def _strip_prefixes(words: list[str]) -> list[str]:
-    while words and (_ASSIGNMENT.match(words[0]) or _program(words[0]) in PREFIXES):
+    while words and (
+        _ASSIGNMENT.match(words[0]) or _program(words[0]) in PREFIXES or words[0] in KEYWORDS
+    ):
         words = words[1:]
     return words
 
@@ -108,7 +115,7 @@ def _check_git_push(args: list[str], cwd: str | None) -> str | None:
     # skip git's global options (-C dir, -c key=val, --git-dir=...)
     i = 0
     while i < len(args) and args[i].startswith("-"):
-        i += 2 if args[i] in ("-C", "-c") else 1
+        i += 2 if args[i] in GIT_OPTIONS_WITH_VALUE else 1
     if i >= len(args) or args[i] != "push":
         return None
     rest = args[i + 1 :]
@@ -153,19 +160,30 @@ def _check_simple(words: list[str], cwd: str | None, depth: int) -> str | None:
         return None
     prog, args = _program(words[0]), words[1:]
     if prog in SHELLS and depth < 3:
-        for flag in ("-c", "-Command", "/c"):
-            if flag in args and args.index(flag) + 1 < len(args):
-                return check(args[args.index(flag) + 1], cwd, depth + 1)
-    if prog == "git":
-        reason = _check_git_push(args, cwd)
-        if reason:
-            return reason
-    recursive_force = any(re.fullmatch(r"-\w*(?:rf|fr)\w*", a) for a in args)
+        for k, arg in enumerate(args):
+            # -c, -lc, -ec ...; PowerShell -Command; cmd /c
+            if re.fullmatch(r"-[a-z]*c[a-z]*", arg) or arg.lower() in ("-command", "/c", "/k"):
+                inner = " ".join(args[k + 1 :]) if prog == "cmd" else " ".join(args[k + 1 : k + 2])
+                reason = check(inner, cwd, depth + 1)
+                if reason:
+                    return reason
+                break
+    # git anywhere in the command line, also behind wrappers like `attribution run ... --`
+    for k, word in enumerate(words):
+        if _program(word) == "git":
+            reason = _check_git_push(words[k + 1 :], cwd)
+            if reason:
+                return reason
+    flags = [a for a in args if a.startswith("-")]
+    recursive = any(
+        re.fullmatch(r"-[a-zA-Z]*[rR][a-zA-Z]*", a) or a == "--recursive" for a in flags
+    )
+    force = any(re.fullmatch(r"-[a-zA-Z]*f[a-zA-Z]*", a) or a == "--force" for a in flags)
     broad = any(a in ("/", "/*", "~", "~/", "$HOME", "*", "C:\\", "C:/") for a in args)
-    if prog == "rm" and recursive_force and broad:
+    if prog == "rm" and recursive and force and broad:
         return BLOCK_RM
-    if prog in ("python", "python3", "py") and "ai_workbench.router.lane" in args:
-        after = args[args.index("ai_workbench.router.lane") + 1 :]
+    if "ai_workbench.router.lane" in words:
+        after = words[words.index("ai_workbench.router.lane") + 1 :]
         if after[:1] == ["on"]:
             return BLOCK_LANE
     if _touches_secret(args):

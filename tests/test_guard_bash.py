@@ -59,6 +59,20 @@ def repo(tmp_path):
         "FOO=1 git push origin main",
         "git -C repo push origin main",
         "cat 'unbalanced",
+        # found by the second Codex review of #74
+        "echo ok\ngit push origin main",
+        "if true; then git push origin main; fi",
+        "cmd /c git push origin main",
+        'git push origin HEAD:"main"',
+        "git --git-dir .git push origin main",
+        "python -m ai_workbench.router.attribution run claude -- git push origin main",
+        "python3.12 -m ai_workbench.router.lane on",
+        "bash -c 'cat \"$1\"' _ .env",
+        "rm -Rf ~",
+        "bash -lc 'git push origin main'",
+        "rm -r -f ~",
+        "cat .env>out.txt",
+        "cat my.secret",
     ],
 )
 def test_blocked(command, tmp_path):
