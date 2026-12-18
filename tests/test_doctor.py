@@ -671,3 +671,24 @@ def test_supervisor_query_on_fake_processes(cfg):
         cmd[-1] = f"function Get-CimInstance {{ @({rows}) }}; " + cmd[-1]
         res = subprocess.run(cmd, capture_output=True, text=True, check=False)
         assert (res.returncode, res.stdout.strip()) == expected, lines
+
+
+@pytest.mark.parametrize("gateway", ["booting", "down"])
+@pytest.mark.parametrize("just_restarted", [True, False])
+def test_tailscale_does_not_restart_a_booting_gateway(cfg, vbs, gateway, just_restarted):
+    sys, state, doc = make(cfg)
+    if just_restarted:
+        state.record_restart(sys.now())
+    sys.gateway, sys.supervisors, sys.serve = gateway, 1, "{}"
+    doc.run_once()
+    assert not sys.called("gateway stop") and not sys.called("gateway restart")
+
+
+def test_failed_restart_cannot_exceed_the_hourly_budget(cfg, vbs):
+    sys, state, doc = make(cfg)
+    for i in range(2):
+        state.record_restart(sys.now() - timedelta(minutes=10 + i))
+    sys.gateway, sys.stop_rc, sys.restart_rc = "wedged", 1, 1
+    doc.run_once()
+    assert len(state.restarts) == 3
+    assert not sys.launched and not sys.called("gateway start")

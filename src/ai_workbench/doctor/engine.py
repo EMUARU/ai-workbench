@@ -80,10 +80,9 @@ class Doctor:
                 self.notifier.gateway_up = r.status in (Status.OK, Status.DEGRADED)
             inc = self._handle(r)
             if r.check == "gateway":
-                self._gateway_unresolved = inc is not None and inc.outcome in (
-                    "escalated",
-                    "suppressed",
-                )
+                recovered = inc is not None and inc.outcome == "recovered"
+                fine = r.status is Status.OK or r.symptom == "gateway_slow"
+                self._gateway_unresolved = not (fine or recovered)
             report.results.append(r)
             if inc is not None:
                 report.incidents.append(inc)
@@ -121,9 +120,7 @@ class Doctor:
                     StepRecord(step.name, step.tier, False, "一小時內已重啟到上限，不再重啟")
                 )
                 continue
-            ok, note = step.run(
-                Ctx(self.sys, self.cfg, self.state, budget_left=self._restart_budget_left())
-            )
+            ok, note = step.run(Ctx(self.sys, self.cfg, self.state))
             inc.steps.append(StepRecord(step.name, step.tier, ok, note))
             if not ok:
                 continue

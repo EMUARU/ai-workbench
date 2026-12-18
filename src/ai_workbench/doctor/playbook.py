@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -23,7 +24,6 @@ class Ctx:
     sys: System
     cfg: DoctorConfig
     state: DoctorState
-    budget_left: bool = True  # restarts left this hour
 
 
 StepFn = Callable[[Ctx], tuple[bool, str]]
@@ -109,7 +109,10 @@ def _start_if_absent(ctx: Ctx) -> tuple[bool, str]:
     if count > 0:
         ok, note = wait_until_ready(ctx, ctx.cfg.boot_grace_s)
         return ok, f"已有一份正在啟動，不再多開；{note}"
-    if not ctx.budget_left:
+    if (
+        ctx.state.restarts_within(ctx.sys.now(), timedelta(hours=1))
+        >= ctx.cfg.max_restarts_per_hour
+    ):
         return False, "一小時內已重啟到上限，不再重啟"
     ctx.state.record_restart(ctx.sys.now())
     launcher = _launcher(ctx)
