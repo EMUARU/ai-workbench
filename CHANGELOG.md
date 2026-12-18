@@ -15,6 +15,7 @@
 - 付費備用通道開關 `python -m ai_workbench.router.lane on|off|status`：預設關，只有主人能開；第一次打開預設月上限 US$5、可用 `--cap` 改，到上限本月就停（只算平台的花費，主人自己的 `--personal` 不算）。只改設定檔那一節、保留註解；改完先驗證再原子替換，看不懂的寫法一律不動檔案。設定值可疑時（字串 "false"、訂閱模型當通道、無限大上限）一律視為關或已達上限。主人在對話裡說「打開／關掉付費通道」即可。
 - 私密與一般對話：`python -m ai_workbench.scopes`。用 OpenClaw 兩個代理分開記憶（一般看不到私密，私密看得到兩邊）；`render` 產生設定、`audit` 檢查六種洩漏路徑（含 OpenClaw 預設開著的跨代理讀對話紀錄）、`scan`／`move` 找出並搬走一般記憶裡看起來私密的句子；一般代理存記憶前先問。已在 OpenClaw 2026.12.8 實跑驗證關鍵字搜尋的隔離。說明見 `docs/private-general.md`。
 - 開源與作品集整備：英文 README（中文移到 `README.zh-TW.md`）、`CODE_OF_CONDUCT.md`、`docs/adr/` 六份架構決策紀錄、`docs/data-boundary.md`（記憶與個資放哪裡、怎麼守住）、CONTRIBUTING 與 SECURITY 加英文摘要。
+- 測試與審查規則 `docs/testing.md`：測試先行且期望值來自主人的驗收條件、四層測試金字塔對到現有測試、AI 產出程式的 9 項必查、常見假通過；PR 範本加上 AI 使用紀錄與改動規模（#71，指南 §2.2.7–2.2.8、§2.3.7、§2.4 B）。
 - CI 個資檢查 `scripts/check_private_files.py`：OpenClaw 記憶與人設檔、帳本、日誌、狀態庫、Tailscale 機器網址、填了值的 ntfy 頻道一律不准進公開 repo（`git add -f` 也擋）。
 - 團隊模式流程 skill `skills/team-mode/SKILL.md`：主控寫任務單、分派規則挑工程者、工程者在獨立 worktree 做、另一家模型審查（ACP 叫 Claude Code，或 codex-plugin-cc 的 `/codex:review`）、測試當裁判、最多退回兩次、主人合併。尚未在筆電上實跑（#4）。
 - 拒答改派：`evals/refusal/prompts.toml`（15 題易被誤拒的合法題＋4 題有害對照）與 `python -m ai_workbench.evals.refusal` 量各模型拒答與說教率；`router --refused-by` 把被誤拒的合法要求改派給量出來最不會拒的訂閱模型，再來才是有月上限、預設關閉的備用通道；`router/legality.py` 是不轉派的底線。主管規則範本 `config/templates/manager-rules.md`。說明見 `docs/refusal-lane.md`。
