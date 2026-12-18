@@ -1,0 +1,9 @@
+# Codex project settings (loaded only after you trust this project).
+# Same limits as .claude/settings.json; see docs/agent-permissions.md.
+# Guidebook §2.3.1: write inside the workspace only, ask before anything else,
+# never danger-full-access.
+sandbox_mode = "workspace-write"
+approval_policy = "on-request"
+
+[sandbox_workspace_write]
+network_access = false
