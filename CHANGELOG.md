@@ -25,6 +25,7 @@
 
 ### Fixed
 
+- 自我修復不再多開一份 Gateway：登入後先等 Gateway 自己的開機啟動項（`boot_grace_s`），啟動前先確認沒有監督程式在跑，並改用 OpenClaw 的隱藏啟動檔（`gateway_launcher`）。之前開機時會多出第二份監督程式，每 33 秒跳出一個終端機視窗。
 - 筆電實測找到的問題：`scopes render` 補上 `agents.defaults.systemAgent`（兩個代理時 OpenClaw 需要）並讓一般代理用關鍵字搜尋；`scopes scan`／`audit` 在日文或中文編碼的 Windows 不再因字元當掉；`audit` 讀不到設定時說出 OpenClaw 的原因，不再誤報「沒有代理」。文件補上：Claude Code 要新版、Gateway 執行中不能用 `--method cli` 登入、`memory index` 要在 Gateway 停止時跑；拒答評測寫上 ChatGPT 實測結果。
 - 移除誤提交的執行狀態檔 `secretary-state/usage-refresh.txt`（#32 時測試寫進 repo），測試改在暫存資料夾執行，`.gitignore` 擋 `secretary-state/`、`doctor-state/` 與 OpenClaw 記憶檔。
 - 用量總表會說出 OpenClaw 為什麼讀不到 Claude：Claude 只用 setup-token 登入時，OpenClaw 會把 Claude 整家略過、不報錯，祕書因此一天多沒拿到 Claude 讀數也沒察覺。現在每次自動讀取都列出沒回報的家與原因，Claude 讀數過期時附上手動補記的做法；原因與三種補法見 `docs/usage.md`。

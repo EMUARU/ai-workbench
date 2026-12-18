@@ -24,6 +24,10 @@ class FakeSystem:
         self.boot_left = 0.0  # seconds a restart takes before /readyz turns 200
         self.gateway_after_restart = "ok"
         self.restart_rc = 0
+        self.stop_rc = 0
+        self.supervisors = 0
+        self.count_result = None  # set to simulate a failed process query
+        self.launched: list[list[str]] = []
         self.tailscale = {"BackendState": "Running"}
         self.serve = '{"TCP": {"443": {}}}'
         self.models = {"auth": {"oauth": {"profiles": [{"provider": "openai", "status": "ok"}]}}}
@@ -66,6 +70,13 @@ class FakeSystem:
     def run(self, cmd, timeout_s):
         self.calls.append(cmd)
         joined = " ".join(cmd)
+        if "--task-supervisor" in joined:
+            return self.count_result or CmdResult(0, f"{self.supervisors}\n")
+        if "gateway stop" in joined:
+            if self.stop_rc == 0:
+                self.supervisors = 0
+                self.gateway = "down"
+            return CmdResult(self.stop_rc)
         if "gateway restart" in joined or "gateway start" in joined:
             if self.restart_rc == 0:
                 self.gateway = "booting"
@@ -95,6 +106,14 @@ class FakeSystem:
             if self.winget_rc == 0:
                 self.gh_installed = True
             return CmdResult(self.winget_rc)
+        return CmdResult(0)
+
+    def launch(self, cmd):
+        self.calls.append(cmd)
+        self.launched.append(cmd)
+        self.supervisors += 1
+        self.gateway = "booting"
+        self.boot_left = 60
         return CmdResult(0)
 
     def disk_free_gb(self, path):
@@ -478,3 +497,215 @@ def test_doctor_fix_is_off_by_default():
     from ai_workbench.doctor.config import DoctorConfig
 
     assert DoctorConfig().allow_doctor_fix is False
+
+
+# ---------------------------------------------------------------- one hidden Gateway
+
+
+@pytest.fixture
+def vbs(cfg, tmp_path):
+    path = tmp_path / "OpenClaw Gateway.vbs"
+    path.write_text("", encoding="utf-8")
+    cfg.gateway_launcher = str(path)
+    return str(path)
+
+
+def test_down_gateway_starts_through_the_hidden_launcher(cfg, vbs):
+    sys, state, doc = make(cfg)
+    sys.gateway = "down"
+    assert doc.run_once().incidents[0].outcome == "recovered"
+    assert sys.launched == [["wscript.exe", "//B", "//Nologo", vbs]]
+    assert not sys.called("gateway start")
+    assert len(state.restarts) == 1
+
+
+def test_missing_launcher_falls_back_to_the_cli(cfg):
+    cfg.gateway_launcher = r"C:\nowhere\OpenClaw Gateway.vbs"
+    sys, _, doc = make(cfg)
+    sys.gateway = "down"
+    assert doc.run_once().incidents[0].outcome == "recovered"
+    assert not sys.launched and len(sys.called("gateway start")) == 1
+
+
+def test_waits_for_a_booting_supervisor_even_without_budget(cfg, vbs):
+    sys, state, doc = make(cfg)
+    for i in range(3):
+        state.record_restart(sys.now() - timedelta(minutes=10 + i))
+    sys.gateway, sys.supervisors, sys.boot_left = "down", 1, 400  # longer than startup grace
+    report = doc.run_once()
+    assert report.incidents[0].outcome == "recovered"
+    assert "不再多開" in report.incidents[0].steps[0].note
+    assert not sys.launched and not sys.called("gateway start")
+    assert len(state.restarts) == 3 and notified(sys) == []
+
+
+def test_start_respects_the_restart_budget(cfg, vbs):
+    sys, state, doc = make(cfg)
+    for i in range(3):
+        state.record_restart(sys.now() - timedelta(minutes=10 + i))
+    sys.gateway = "down"
+    assert doc.run_once().incidents[0].outcome == "escalated"
+    assert not sys.launched and not sys.called("gateway start")
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        CmdResult(-1, err="not found"),
+        CmdResult(-2),
+        CmdResult(1),
+        CmdResult(0, ""),
+        CmdResult(0, "x"),
+    ],
+)
+def test_unknown_supervisor_state_never_starts_one(cfg, vbs, result):
+    sys, _, doc = make(cfg)
+    sys.gateway, sys.count_result = "down", result
+    report = doc.run_once()
+    assert report.incidents[0].outcome == "escalated"
+    assert "無法確認" in report.incidents[0].steps[0].note
+    assert not sys.launched and not sys.called("gateway start")
+
+
+def test_restart_stops_then_relaunches_hidden(cfg, vbs):
+    sys, state, doc = make(cfg)
+    sys.gateway, sys.supervisors = "wedged", 1
+    assert doc.run_once().incidents[0].outcome == "recovered"
+    order = [" ".join(c) for c in sys.calls]
+    stop = next(i for i, c in enumerate(order) if "gateway stop" in c)
+    count = next(i for i, c in enumerate(order) if "--task-supervisor" in c)
+    launch = next(i for i, c in enumerate(order) if c.startswith("wscript"))
+    assert stop < count < launch
+    assert sys.supervisors == 1 and len(state.restarts) == 1
+    assert not sys.called("gateway restart")
+
+
+def test_restart_falls_back_to_cli_when_stop_fails(cfg, vbs):
+    sys, _, doc = make(cfg)
+    sys.gateway, sys.supervisors, sys.stop_rc = "wedged", 1, 1
+    doc.run_once()
+    assert not sys.launched and len(sys.called("gateway restart")) == 1
+
+
+def test_failed_restart_does_not_add_a_second_supervisor(cfg, vbs):
+    sys, _, doc = make(cfg)
+    sys.gateway, sys.supervisors, sys.stop_rc, sys.restart_rc = "wedged", 1, 1, 1
+    doc.run_once()
+    assert len(sys.called("gateway restart")) == 1
+    assert not sys.launched and not sys.called("gateway start")
+
+
+def test_supervisor_query_matches_our_port(cfg):
+    from ai_workbench.doctor.playbook import supervisor_count_command
+
+    cfg.gateway_url = "http://127.0.0.1:19001"
+    assert "--port 19001 *--task-supervisor" in supervisor_count_command(cfg)[-1]
+
+
+@pytest.mark.parametrize("booting_as", ["down", "wedged", "not_ready"])
+def test_watch_waits_for_the_gateway_to_boot(cfg, booting_as):
+    from ai_workbench.doctor.cli import wait_for_boot
+
+    sys, _, _ = make(cfg)
+    sys.gateway, sys.boot_left = booting_as, 200
+    wait_for_boot(sys, cfg)
+    assert sys.gateway == "ok" and 200 <= sys.t < cfg.boot_grace_s
+    assert sys.calls == []
+
+    sys.gateway, sys.t = booting_as, 0.0  # never comes up: give up after the grace
+    wait_for_boot(sys, cfg)
+    assert cfg.boot_grace_s <= sys.t < cfg.boot_grace_s + 60
+
+
+def test_launch_is_detached_and_windowless(monkeypatch):
+    from ai_workbench.doctor import system as system_mod
+
+    seen = {}
+    monkeypatch.setattr(system_mod.subprocess, "Popen", lambda cmd, **kw: seen.update(kw))
+    assert system_mod.RealSystem().launch(["wscript.exe", "x.vbs"]).rc == 0
+    assert seen["creationflags"] == system_mod.NO_WINDOW
+    null = system_mod.subprocess.DEVNULL
+    assert seen["stdin"] == seen["stdout"] == seen["stderr"] == null
+
+
+def test_slow_failed_restart_is_given_time_before_another_start(cfg, vbs):
+    sys, _, doc = make(cfg)
+    sys.gateway, sys.supervisors, sys.stop_rc, sys.restart_rc = "down", 0, 1, 1
+    # The restart reported failure but did launch one, which needs a while to come up.
+    sys.boot_left = 120
+    from ai_workbench.doctor.playbook import RESTART, Ctx
+
+    ok, _ = RESTART.run(Ctx(sys, cfg, doc.state))
+    assert ok and not sys.launched and not sys.called("gateway start")
+
+
+def test_other_checks_do_not_restart_an_unresolved_gateway(cfg, vbs):
+    sys, _, doc = make(cfg)
+    sys.gateway, sys.supervisors, sys.serve = "down", 1, "{}"  # booting for ever
+    report = doc.run_once()
+    assert "tailscale_serve_missing" in [i.symptom for i in report.incidents]
+    assert not sys.called("gateway stop") and not sys.called("gateway restart")
+
+
+def test_supervisor_query_on_fake_processes(cfg):
+    import shutil
+    import subprocess
+
+    if not shutil.which("powershell"):
+        pytest.skip("Windows PowerShell only")
+    from ai_workbench.doctor.playbook import supervisor_count_command
+
+    ours = "node index.js gateway --port 18789 --task-supervisor"
+    other = "node index.js gateway --port 19001 --task-supervisor"
+    for lines, expected in [
+        ([ours], (0, "1")),
+        ([other], (0, "0")),
+        ([], (0, "0")),
+        ([None], (2, "")),
+        ([ours, None], (0, "1")),
+    ]:
+        rows = ",".join(
+            "[pscustomobject]@{CommandLine=" + (f"'{x}'" if x else "$null") + "}" for x in lines
+        )
+        cmd = supervisor_count_command(cfg)
+        cmd[-1] = f"function Get-CimInstance {{ @({rows}) }}; " + cmd[-1]
+        res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        assert (res.returncode, res.stdout.strip()) == expected, lines
+
+
+@pytest.mark.parametrize("gateway", ["booting", "down"])
+@pytest.mark.parametrize("just_restarted", [True, False])
+def test_tailscale_does_not_restart_a_booting_gateway(cfg, vbs, gateway, just_restarted):
+    sys, state, doc = make(cfg)
+    if just_restarted:
+        state.record_restart(sys.now())
+    sys.gateway, sys.supervisors, sys.serve = gateway, 1, "{}"
+    doc.run_once()
+    assert not sys.called("gateway stop") and not sys.called("gateway restart")
+
+
+def test_failed_restart_cannot_exceed_the_hourly_budget(cfg, vbs):
+    sys, state, doc = make(cfg)
+    for i in range(2):
+        state.record_restart(sys.now() - timedelta(minutes=10 + i))
+    sys.gateway, sys.stop_rc, sys.restart_rc = "wedged", 1, 1
+    doc.run_once()
+    assert len(state.restarts) == 3
+    assert not sys.launched and not sys.called("gateway start")
+
+
+def test_tailscale_leaves_a_failed_slow_restart_alone(cfg, vbs):
+    sys, state, doc = make(cfg)
+    state.degraded_streak["gateway"] = 1  # second slow round: doctor acts
+    sys.gateway, sys.stop_rc, sys.restart_rc, sys.serve = "slow", 1, 1, "{}"
+    sys.count_result = CmdResult(1)
+    real_http = sys.http_get
+
+    def http_get(url, timeout_s):  # the failed restart takes the Gateway down
+        if sys.called("gateway restart"):
+            sys.gateway = "down"
+        return real_http(url, timeout_s)
+
+    sys.http_get = http_get
+    doc.run_once()
+    assert len(sys.called("gateway restart")) == 1

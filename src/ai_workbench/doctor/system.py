@@ -43,6 +43,7 @@ class HttpResult:
 
 class System(Protocol):
     def run(self, cmd: list[str], timeout_s: float) -> CmdResult: ...
+    def launch(self, cmd: list[str]) -> CmdResult: ...
     def http_get(self, url: str, timeout_s: float) -> HttpResult: ...
     def disk_free_gb(self, path: str) -> float | None: ...
     def clean_old_files(self, directory: str, min_age_days: float) -> int: ...
@@ -95,6 +96,20 @@ class RealSystem:
             kill_tree(proc)
             return CmdResult(-2, err="timed out", elapsed_s=time.monotonic() - start)
         return CmdResult(proc.returncode, out, err, time.monotonic() - start)
+
+    def launch(self, cmd: list[str]) -> CmdResult:
+        """Start a long-running command without a window and do not wait for it."""
+        try:
+            subprocess.Popen(  # noqa: S603
+                cmd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=NO_WINDOW,
+            )
+        except OSError as exc:
+            return CmdResult(-1, err=str(exc))
+        return CmdResult(0)
 
     def http_get(self, url: str, timeout_s: float) -> HttpResult:
         if not url.startswith(("http://127.0.0.1", "http://localhost")):

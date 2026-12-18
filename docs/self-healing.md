@@ -8,7 +8,7 @@
 
 | 檢查 | 看什麼 | 判斷 |
 | --- | --- | --- |
-| Gateway | `/healthz`（活著）、`/readyz`（可以收訊息）、回應時間 | 連不上＝沒在跑；20 秒沒回＝卡住；超過 5 秒＝變慢；重啟後 3 分鐘內＝啟動中，不算故障 |
+| Gateway | `/healthz`（活著）、`/readyz`（可以收訊息）、回應時間 | 連不上＝沒在跑；20 秒沒回＝卡住；超過 5 秒＝變慢；重啟後 3 分鐘內＝啟動中，不算故障；剛登入時最多先等 15 分鐘（`boot_grace_s`），讓開機啟動項自己跑完 |
 | Tailscale | `tailscale status`、`tailscale serve status` | 沒連線、登入過期、手機網址不見 |
 | 模型登入 | `openclaw models status --json`（不呼叫模型、不花額度） | 只有登入資料真的失效（`refresh_failed`、`expired`、`missing`），而且同一家沒有其他可用的登入，才請主人重新登入；快到期、執行路線不可用、讀不懂輸出都只記錄 |
 | GitHub | `gh auth status` | 程式不見、登入失效、暫時連不上 |

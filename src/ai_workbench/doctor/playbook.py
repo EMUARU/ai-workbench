@@ -8,6 +8,9 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import timedelta
+from pathlib import Path
+from urllib.parse import urlsplit
 
 from ai_workbench.doctor.checks import check_gateway
 from ai_workbench.doctor.config import DoctorConfig
@@ -47,37 +50,95 @@ def _tail(text: str, n: int = 300) -> str:
     return text[-n:]
 
 
-def wait_until_ready(ctx: Ctx) -> tuple[bool, str]:
-    """Poll the Gateway until it is ready or the startup grace runs out.
+def gateway_ready(sys: System, cfg: DoctorConfig) -> bool:
+    res = check_gateway(sys, cfg, None)
+    return res.status in (Status.OK, Status.DEGRADED) and res.symptom != "gateway_not_ready"
+
+
+def wait_until_ready(ctx: Ctx, limit_s: float | None = None) -> tuple[bool, str]:
+    """Poll the Gateway until it is ready or the limit (default: startup grace) runs out.
 
     This is what stops "Gateway asked us to retry": nothing counts as recovered,
     and nothing is sent, until /readyz says ready.
     """
+    limit = ctx.cfg.startup_grace_s if limit_s is None else limit_s
     start = ctx.sys.monotonic()
-    while ctx.sys.monotonic() - start < ctx.cfg.startup_grace_s:
-        res = check_gateway(ctx.sys, ctx.cfg, None)
-        if res.status in (Status.OK, Status.DEGRADED) and res.symptom != "gateway_not_ready":
+    while ctx.sys.monotonic() - start < limit:
+        if gateway_ready(ctx.sys, ctx.cfg):
             return True, f"就緒，用了 {ctx.sys.monotonic() - start:.0f} 秒"
         ctx.sys.sleep(10)
-    return False, f"{ctx.cfg.startup_grace_s:g} 秒內沒有就緒"
+    return False, f"{limit:g} 秒內沒有就緒"
 
 
-def _restart_gateway(ctx: Ctx) -> tuple[bool, str]:
-    res = ctx.sys.run([ctx.cfg.openclaw, "gateway", "restart"], 900)
+def supervisor_count_command(cfg: DoctorConfig) -> list[str]:
+    """Count supervisors of *our* Gateway (matched by port); exit 1 if that cannot be told."""
+    port = urlsplit(cfg.gateway_url).port or 18789
+    script = (
+        "try { $n = @(Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" "
+        "-ErrorAction Stop) } catch { exit 1 }; "
+        f"$c = @($n | Where-Object {{ $_.CommandLine -like "
+        f"'*gateway*--port {port} *--task-supervisor*' }}).Count; "
+        # An unreadable command line (another user, elevated) could be the supervisor.
+        "if ($c -eq 0 -and @($n | Where-Object { -not $_.CommandLine }).Count) { exit 2 }; $c"
+    )
+    return ["powershell", "-NoProfile", "-NonInteractive", "-Command", script]
+
+
+def _supervisors(ctx: Ctx) -> int | None:
+    """Running Gateway supervisors, or None when unknown.
+
+    Two at once fight over the port: the loser retries every 33 s and opens a terminal
+    window each time (laptop, 2026-12-14). So unknown must never be read as zero.
+    """
+    res = ctx.sys.run(supervisor_count_command(ctx.cfg), 60)
+    out = res.out.strip()
+    return int(out) if res.rc == 0 and out.isdecimal() else None
+
+
+def _launcher(ctx: Ctx) -> str:
+    """The hidden launcher, or "" when unset or missing: a window beats a dead Gateway."""
+    path = ctx.cfg.gateway_launcher
+    return path if path and Path(path).is_file() else ""
+
+
+def _start_if_absent(ctx: Ctx) -> tuple[bool, str]:
+    """The only way doctor starts a Gateway: never next to an existing supervisor."""
+    count = _supervisors(ctx)
+    if count is None:
+        return False, "無法確認是否已有 Gateway 在啟動，為免多開一份，這次不啟動"
+    if count > 0:
+        ok, note = wait_until_ready(ctx, ctx.cfg.boot_grace_s)
+        return ok, f"已有一份正在啟動，不再多開；{note}"
+    if (
+        ctx.state.restarts_within(ctx.sys.now(), timedelta(hours=1))
+        >= ctx.cfg.max_restarts_per_hour
+    ):
+        return False, "一小時內已重啟到上限，不再重啟"
     ctx.state.record_restart(ctx.sys.now())
-    if res.rc != 0:
-        start = ctx.sys.run([ctx.cfg.openclaw, "gateway", "start"], 900)
-        if start.rc != 0:
-            return False, f"重啟失敗：{_tail(res.err or res.out)}；啟動也失敗：{_tail(start.err)}"
-    return wait_until_ready(ctx)
-
-
-def _start_gateway(ctx: Ctx) -> tuple[bool, str]:
-    res = ctx.sys.run([ctx.cfg.openclaw, "gateway", "start"], 900)
-    ctx.state.record_restart(ctx.sys.now())
+    launcher = _launcher(ctx)
+    if launcher:
+        res = ctx.sys.launch(["wscript.exe", "//B", "//Nologo", launcher])
+    else:
+        res = ctx.sys.run([ctx.cfg.openclaw, "gateway", "start"], 900)
     if res.rc != 0:
         return False, f"啟動失敗：{_tail(res.err or res.out)}"
     return wait_until_ready(ctx)
+
+
+def _restart_gateway(ctx: Ctx) -> tuple[bool, str]:
+    if _launcher(ctx):
+        stop = ctx.sys.run([ctx.cfg.openclaw, "gateway", "stop"], 900)
+        if stop.rc == 0 and _supervisors(ctx) == 0:
+            return _start_if_absent(ctx)
+        # Could not stop it cleanly: let the CLI replace it rather than add a second one.
+    res = ctx.sys.run([ctx.cfg.openclaw, "gateway", "restart"], 900)
+    ctx.state.record_restart(ctx.sys.now())
+    ok, note = wait_until_ready(ctx)
+    if ok or res.rc == 0:
+        return ok, note
+    # A failed restart may still have launched one; it had the wait above to show up.
+    ok, note = _start_if_absent(ctx)
+    return ok, f"重啟失敗：{_tail(res.err or res.out)}；{note}"
 
 
 def _doctor_fix_then_restart(ctx: Ctx) -> tuple[bool, str]:
@@ -119,7 +180,8 @@ def _cleanup(ctx: Ctx) -> tuple[bool, str]:
 
 
 RESTART = Step("重啟 Gateway", 1, _restart_gateway, restarts_gateway=True)
-START = Step("啟動 Gateway", 1, _start_gateway, restarts_gateway=True)
+# Not budgeted as a step: waiting for one that is already booting is always allowed.
+START = Step("啟動 Gateway", 1, _start_if_absent)
 DOCTOR = Step("openclaw doctor --fix 後重啟", 2, _doctor_fix_then_restart, restarts_gateway=True)
 TAILSCALE_UP = Step("tailscale up 重新連線", 2, _tailscale_up)
 INSTALL_GH = Step("用 winget 重新安裝 gh", 2, _install_gh)
