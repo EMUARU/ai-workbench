@@ -81,6 +81,9 @@ class SecretaryConfig:
     ask: list[str] = field(default_factory=list)
     never: list[str] = field(default_factory=list)
 
+    # [quota]
+    claude_login_renew: bool = False  # renew the Claude Code sign-in before it expires
+
 
 _SECTIONS = {
     "paths": {
@@ -106,6 +109,7 @@ _SECTIONS = {
         "usage_refresh_min",
         "usage_live_providers",
         "platform_activity_poll",
+        "claude_login_renew",
     },
     "commitments": {"due_soon_hours", "due_now_hours"},
     "mail": {"mail_enabled", "mail_command", "vip_senders", "urgent_keywords", "mute_senders"},

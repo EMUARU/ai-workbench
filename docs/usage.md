@@ -28,6 +28,12 @@
 | B. 設 `CLAUDE_AI_SESSION_KEY` | 從瀏覽器複製 claude.ai 的 `sessionKey` cookie，設成 Gateway 的環境變數 | 不用裝東西 | cookie 等於整個帳號的登入，外洩風險高；過期要重抓 |
 | C. 維持手動 | 每晚看 claude.ai 設定 → 用量，用 `secretary usage quota claude weekly <百分比> --reset <重置時間>` 記；並把祕書設定 `[quota] usage_live_providers` 改成 `["chatgpt"]`，每小時就不會一直提醒 | 什麼都不用改 | 讀數最多舊一天 |
 
+### 登入過幾小時就失效
+
+Claude Code 的存取憑證約 8 小時到期。OpenClaw 只拿來讀用量，不會換新；它每 6 小時更新模型清單時會短暫啟動 `claude` 再關掉，如果剛好在換新途中，登入可能整個失效（2026-12-13 筆電上留下了沒有釋放的換新鎖，時間和這個動作只差 2 秒；這是推論，不是直接證據）。和重開機無關。
+
+設 `[quota] claude_login_renew = true` 後，祕書背景程式會在到期前約 4 分鐘自己啟動 `claude` 換新，等它寫完才結束，不呼叫模型；讀用量會等換新做完。關機剛好碰上換新的那幾秒仍可能中斷。結果記在 `state_dir/claude-login.log`，不含憑證內容。已經失效的登入救不回來，要先跑一次 `claude auth login`。
+
 不論哪種，跨家分派規則（`python -m ai_workbench.router`，`docs/router.md`）在 Claude 每週讀數超過 24 小時、已過重置時間或不明時，都**不會自動派工給 Claude**。
 
 ## 已驗證與未驗證
