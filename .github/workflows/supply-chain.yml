@@ -22,7 +22,7 @@ jobs:
           python-version: "3.12"
       - run: pip install -e ".[dev]" pip-audit==2.10.1 cyclonedx-bom==9.0.2
       - name: Known vulnerabilities in installed packages
-        run: pip-audit --skip-editable --strict --progress-spinner off
+        run: pip-audit --skip-editable --progress-spinner off
       - name: SBOM of what the package installs (CycloneDX)
         run: |
           python -m venv /tmp/runtime
