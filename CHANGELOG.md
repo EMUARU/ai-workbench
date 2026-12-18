@@ -9,6 +9,7 @@
 - 架構決策紀錄 0007–0012：私密用雲端模型、對話不是記憶與記憶範圍、付費通道主人開關、強模型配速與保留、廠商是設定、自製介面與北極星指標；README 圖與 `docs/architecture.md` 同步。
 - 主人的常設規則（筆電上整理）：額度讀數超過 1 小時就視為過期、不自動派工；祕書記下月費（待核對）與每次任務的開始／結束；本月合計超過 `budget_notice_usd` 主動提醒一次；`router.guarded` 派工前先重新讀額度。說明見 `docs/owner-budget-controls.md`。
 - 分派規則顧好強模型額度：帳號改成設定檔裡的 `[accounts.<id>]`（廠商不寫死，訂閱與 API 分開），強模型配速（`pace`）＋保留給主人（`reserve_pct`），API 帳號必須有月上限，非強模型返工率高的工作類型直接給強模型（`router.outcomes`）。主人直接要的事（`--direct`）與「這個重要，現在就做」（`--override`，記在 `overrides.csv`）不受平台自己的限制；被擋時列出一行一個的精簡選項。私密任務改為預設用雲端訂閱、不走付費通道（`private_local_only` 可改回只用本機）。模擬腳本 `scripts/simulate_router.py`。
+- `AGENTS.md`（所有 AI 代理共用的指示正本，含停止規則與改動前必查的費用邏輯）與只引用它的 `CLAUDE.md`；測試檢查 200 行以內與必要段落（#71，指南 §2.1）。
 - 「記憶是記憶，對話不是記憶」寫進一般／私密設計：對話紀錄不進記憶搜尋，`scopes audit` 新增 `transcripts` 規則，任一代理把對話紀錄索引進記憶就報錯。
 - 工作方式 `docs/process.md`：草是產品負責人（決定做什麼、先後、花費並驗收），模型團隊決定怎麼做；新增「使用者故事」issue 範本與 `story`／`po-decision`／`po-accept`／`needs-laptop`／P1–P3 標籤。
 - 分清「你自己用」和「平台用」：`python -m ai_workbench.router.attribution`。付費 API 依平台專用 workspace／project 匯入官方帳單（精確）；ChatGPT 用 OpenAI 自己的分 App 數字（精確）；Claude、Muse 用平台活動紀錄估上下界。祕書背景程式自動記錄 OpenClaw 對話的活動，團隊模式的外部工作用 `attribution run` 包裝。用量總表多一段「誰用的」。說明見 `docs/attribution.md`。
