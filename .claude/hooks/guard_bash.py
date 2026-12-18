@@ -57,7 +57,7 @@ def _split_lines(command: str) -> str:
     """Join backslash continuations, drop heredoc bodies, and turn newlines that are
     outside quotes into ';' so each line is its own command."""
     command = command.replace("\r", "").replace("\\\n", " ")
-    out, quote, i, heredoc = [], None, 0, None
+    out, quote, i, heredoc, runs_body = [], None, 0, None, False
     lines_after: list[str] = []
     while i < len(command):
         ch = command[i]
@@ -68,25 +68,39 @@ def _split_lines(command: str) -> str:
         elif ch in "'\"":
             quote = ch
             out.append(ch)
+        elif command.startswith("<<<", i):  # here-string, not a heredoc
+            out.append(" ")
+            i += 3
+            continue
         elif command.startswith("<<", i):
             m = re.match(r"<<-?\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?", command[i:])
             if m:
                 heredoc = m.group(1)
+                line_start = "".join(out).rsplit(";", 1)[-1]
+                runs_body = any(
+                    _program(w) in RUNNERS
+                    for w in re.split(r"[\s|]+", line_start + command[i:].split("\n", 1)[0])
+                    if w
+                )
                 out.append(" ")
                 i += m.end()
                 continue
             out.append(ch)
+        elif ch == "#" and (not out or out[-1] in " \t;|&("):  # comment to end of line
+            j = command.find("\n", i)
+            i = len(command) if j < 0 else j
+            continue
         elif ch == "\n":
             out.append(" ; ")
-            if heredoc:  # skip the body up to the closing delimiter line
+            if heredoc:  # the body is data, unless the line feeds it to a shell
                 rest = command[i + 1 :].split("\n")
                 for k, line in enumerate(rest):
                     if line.strip() == heredoc:
-                        lines_after = rest[k + 1 :]
+                        body, lines_after = rest[:k], rest[k + 1 :]
                         break
                 else:
-                    lines_after = []
-                command = "\n".join(lines_after)
+                    raise ValueError("heredoc without its closing line")
+                command = "\n".join((body if runs_body else []) + lines_after)
                 i, heredoc = 0, None
                 continue
         else:
@@ -94,6 +108,8 @@ def _split_lines(command: str) -> str:
         i += 1
     if quote:
         raise ValueError("unbalanced quote")
+    if heredoc:
+        raise ValueError("heredoc without its closing line")
     return "".join(out)
 
 
@@ -233,8 +249,21 @@ def _check_simple(words: list[str], cwd: str | None, depth: int) -> str | None:
     return None
 
 
+def _substitutions(command: str) -> list[str]:
+    """Bodies of $(...) and `...` outside single quotes (they run even inside double quotes)."""
+    unquoted = re.sub(r"'[^']*'", "''", command)
+    found = re.findall(r"\$\(([^()]*)\)", unquoted)
+    found += re.findall(r"`([^`]*)`", unquoted)
+    return found
+
+
 def check(command: str, cwd: str | None = None, depth: int = 0) -> str | None:
     """Return the reason to block ``command``, or None to let it through."""
+    if depth < 3:
+        for inner in _substitutions(command):
+            reason = check(inner, cwd, depth + 1)
+            if reason:
+                return reason
     try:
         commands = _simple_commands(command)
     except ValueError:

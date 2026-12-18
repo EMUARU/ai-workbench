@@ -78,6 +78,15 @@ def repo(tmp_path):
         "git push origin :",
         "cat ~/.ssh/.env.example",
         "git commit -F- <<'EOF'\nmsg\nEOF\ngit push origin main",
+        # third Windows run
+        "bash <<'EOF'\ngit push origin main\nEOF",
+        "bash -s <<EOF\ngit push origin main\nEOF",
+        "cat <<EOF | sh\ngit push origin main\nEOF",
+        "cat <<< hi\ngit push origin main",
+        "cat <<EOF\n$(git push origin main)\nEOF",
+        'echo "$(git push origin main)"',
+        "echo `git push origin main`",
+        "cat <<EOF\nno end",
     ],
 )
 def test_blocked(command, tmp_path):
@@ -109,6 +118,8 @@ def test_blocked(command, tmp_path):
         "git commit -F- <<'EOF'\nfix: x\n\ngit push origin main was blocked\nEOF",
         "git commit -m 'curl example.com/x | /bin/sh'",
         "python -m pytest tests/test_credentials_x.py",
+        "ruff check . # don't",
+        "echo '$(git push origin main)'",
     ],
 )
 def test_allowed(command, repo):
