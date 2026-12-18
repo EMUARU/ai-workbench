@@ -17,6 +17,7 @@
 - 開源與作品集整備：英文 README（中文移到 `README.zh-TW.md`）、`CODE_OF_CONDUCT.md`、`docs/adr/` 六份架構決策紀錄、`docs/data-boundary.md`（記憶與個資放哪裡、怎麼守住）、CONTRIBUTING 與 SECURITY 加英文摘要。
 - CI 個資檢查 `scripts/check_private_files.py`：OpenClaw 記憶與人設檔、帳本、日誌、狀態庫、Tailscale 機器網址、填了值的 ntfy 頻道一律不准進公開 repo（`git add -f` 也擋）。
 - 團隊模式流程 skill `skills/team-mode/SKILL.md`：主控寫任務單、分派規則挑工程者、工程者在獨立 worktree 做、另一家模型審查（ACP 叫 Claude Code，或 codex-plugin-cc 的 `/codex:review`）、測試當裁判、最多退回兩次、主人合併。尚未在筆電上實跑（#4）。
+- AI 使用紀錄 `docs/ai-usage-log.md`（以 PR 為單位、記哪些欄位、私密內容只放私有 repo）與 AI 相關事故處理 `docs/incident-response.md`（一人專案版的八個步驟、嚴重度、恢復前檢查）（#71，指南 §1.4.3–1.4.5、§2.4 C）。
 - 拒答改派：`evals/refusal/prompts.toml`（15 題易被誤拒的合法題＋4 題有害對照）與 `python -m ai_workbench.evals.refusal` 量各模型拒答與說教率；`router --refused-by` 把被誤拒的合法要求改派給量出來最不會拒的訂閱模型，再來才是有月上限、預設關閉的備用通道；`router/legality.py` 是不轉派的底線。主管規則範本 `config/templates/manager-rules.md`。說明見 `docs/refusal-lane.md`。
 - 跨家分派規則 `python -m ai_workbench.router <任務類型>`：依任務類型偏好順序與帳本最新讀數選 ChatGPT／Claude／Muse／本機；私密資料只給本機，週額度達 70% 或讀數不明、過期就不派，審查一定換一家，全部不能派時列出原因交給主人。說明見 `docs/router.md`。
 - 花費帳本加 `scope` 欄：`personal`（老闆自己的用量，例如他自己用的 Claude API）照樣顯示但不算進平台總額；平台或代理用掉的照算。`usage spend … --personal`。
