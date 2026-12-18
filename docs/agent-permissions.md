@@ -6,10 +6,10 @@
 
 | 層 | 檔案 | 擋什麼 |
 | --- | --- | --- |
-| 權限規則 | `.claude/settings.json` 的 `permissions` | 拒絕：讀密鑰與登入資料、強制 push、合併 PR、打開付費通道。詢問：push、刪檔、`git reset --hard`、裝套件、對外下載、WebFetch。允許：測試、lint、掃描、看 git 狀態 |
+| 權限規則 | `.claude/settings.json` 的 `permissions` | 拒絕：讀密鑰與登入資料、強制 push、打開付費通道。詢問：合併 PR、push、刪檔、`git reset --hard`、裝套件、對外下載、WebFetch。允許：只有 lint 與看 git 狀態。`pytest` 和 repo 裡的腳本**不**自動允許：它們執行的是代理自己能改的程式，等於任意執行（Codex 審查指出，原生 Windows 沒有沙箱時尤其危險） |
 | 關掉「全部略過」 | `disableBypassPermissionsMode: "disable"` | 任何人都不能用 bypassPermissions 模式（指南 §2.3.1 ②） |
 | 沙箱 | `sandbox` | shell 指令只能寫專案資料夾、不能讀 `~/.ssh`、`~/.openclaw` 等、對外連線只允許套件庫與 GitHub、不准跳出沙箱重跑 |
-| Hook | `.claude/hooks/guard_bash.py` | 執行 shell 指令前再檢查一次：push 到 main（含在 main 上直接 `git push`）、強制 push、碰密鑰檔、下載後直接執行、打開付費通道、`rm -rf ~`、`gh pr merge`。擋下時告訴模型原因 |
+| Hook | `.claude/hooks/guard_bash.py` | 執行 shell 指令前再檢查一次：push 到 main（含在 main 上直接 `git push`、`HEAD:main`、`git.exe`、`git -C`）、強制 push（`-f`、`-uf`、`+ref`、`--force`）、`--mirror`、`--all`、碰密鑰檔或 `secrets/`、`.ssh/` 資料夾、下載後直接執行、打開付費通道、`rm -rf ~`。會拆開 `bash -c '…'` 再檢查。指令先依引號切成一個個簡單指令再比對，所以引號裡的文字（例如 commit 訊息）不會誤擋；引號不成對就擋。擋下時告訴模型原因（輸出強制 UTF-8，避免 Windows 主控台亂碼） |
 | Codex | `.codex/config.toml` | `workspace-write`＋`on-request`＋不開網路；不用 `danger-full-access` |
 | GitHub | `main` 分支保護 | 必須 PR、四項 CI 必過、管理員也適用、禁止 force push。這是最後一道、也是模型改不掉的一道 |
 

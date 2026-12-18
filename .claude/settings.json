@@ -15,10 +15,10 @@
       "Read(~/.config/gh/**)",
       "Bash(git push --force *)",
       "Bash(git push -f *)",
-      "Bash(gh pr merge *)",
       "Bash(python -m ai_workbench.router.lane on*)"
     ],
     "ask": [
+      "Bash(gh pr merge *)",
       "Bash(git push *)",
       "Bash(git reset --hard *)",
       "Bash(git clean *)",
@@ -29,13 +29,8 @@
       "WebFetch"
     ],
     "allow": [
-      "Bash(pytest)",
-      "Bash(pytest *)",
       "Bash(ruff check *)",
       "Bash(ruff format *)",
-      "Bash(python scripts/check_private_files.py)",
-      "Bash(python scripts/scan_skills.py)",
-      "Bash(python scripts/check_ps1_encoding.py)",
       "Bash(git status *)",
       "Bash(git diff *)",
       "Bash(git log *)"
@@ -45,10 +40,21 @@
     "enabled": true,
     "allowUnsandboxedCommands": false,
     "filesystem": {
-      "denyRead": ["~/.ssh", "~/.openclaw", "~/.config/gh", "~/.aws", "~/.gnupg"]
+      "denyRead": [
+        "~/.ssh",
+        "~/.openclaw",
+        "~/.config/gh",
+        "~/.aws",
+        "~/.gnupg"
+      ]
     },
     "network": {
-      "allowedDomains": ["pypi.org", "files.pythonhosted.org", "github.com", "api.github.com"]
+      "allowedDomains": [
+        "pypi.org",
+        "files.pythonhosted.org",
+        "github.com",
+        "api.github.com"
+      ]
     }
   },
   "hooks": {

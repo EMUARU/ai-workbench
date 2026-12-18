@@ -5,6 +5,10 @@ reason on stderr goes back to the model; exit 0 lets the normal permission rules
 decide. This is a second line of defence (Digital Agency guidebook §2.3.2 ③):
 string matching can be dodged, so the main controls stay the permission rules,
 branch protection on GitHub, and keeping sign-ins out of reach.
+
+Commands are tokenised (quotes respected) and checked one simple command at a
+time, so text inside a quoted argument, e.g. ``git log --grep='gh pr merge'``,
+is not mistaken for a command.
 """
 
 from __future__ import annotations
@@ -14,72 +18,75 @@ import re
 import shlex
 import subprocess
 import sys
+from pathlib import PurePosixPath, PureWindowsPath
 
 PROTECTED_BRANCHES = ("main", "master")
-
-# A segment is one simple command: split on ; && || | and newlines.
-_SEGMENT_SPLIT = re.compile(r"\s*(?:;|&&|\|\||\||\n)\s*")
-
+SEPARATORS = {";", "&&", "||", "|", "&", "\n", "(", ")"}
+SHELLS = {"sh", "bash", "zsh", "dash", "pwsh", "powershell", "cmd"}
+PREFIXES = {"sudo", "env", "command", "exec", "nohup", "time", "&"}
+_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+_SECRET_NAME = re.compile(
+    r"^(?:\.env(?:\..+)?|auth[\w.-]*\.json|token[\w.-]*\.json|.*credentials.*"
+    r"|id_(?:rsa|ed25519|ecdsa)\w*|.*\.(?:pem|key|p12|pfx))$",
+    re.I,
+)
+_SECRET_DIRS = {"secrets", ".ssh", ".gnupg", ".aws"}
 _DOWNLOAD_AND_RUN = re.compile(
     r"\b(?:curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)\b[^;&\n]*\|\s*"
-    r"(?:sh|bash|zsh|pwsh|powershell|iex|invoke-expression|python3?)\b",
+    r"(?:\S*[/\\])?(?:sh|bash|zsh|dash|pwsh|powershell|iex|invoke-expression|python3?)\b",
     re.I,
 )
 
-# Checked on each simple command.
-_RULES: list[tuple[re.Pattern[str], str]] = [
-    (
-        re.compile(r"\bgit\b.*\bpush\b.*(?:\s--force(?!-with-lease)\b|\s-f\b|\s\+\S)", re.I),
-        "強制 push 會改寫遠端歷史；本專案禁止（AGENTS.md「不能做的事」）。",
-    ),
-    (
-        re.compile(
-            r"(?:^|[\s\"'/\\=])(?:\.env(?!\.example\b)(?:\.[\w.-]+)?|auth[\w.-]*\.json"
-            r"|token[\w.-]*\.json|[\w.-]*credentials[\w.-]*|id_(?:rsa|ed25519|ecdsa)\w*)"
-            r"(?=$|[\s\"';&|)])",
-            re.I,
-        ),
-        "這個指令碰到登入資料或密鑰檔；代理不得讀取或傳送（AGENTS.md「安全」）。",
-    ),
-    (
-        re.compile(r"(?:~|\$HOME|%USERPROFILE%|\$env:USERPROFILE)[/\\]\.ssh\b", re.I),
-        "SSH 金鑰資料夾不給代理讀取。",
-    ),
-    (
-        re.compile(r"\bai_workbench\.router\.lane\b.*\bon\b", re.I),
-        "付費通道只有主人能打開（ADR 0009）。",
-    ),
-    (
-        re.compile(r"\brm\s+-\w*(?:rf|fr)\w*\s+(?:/|~|\$HOME|\*)(?:\s|$)", re.I),
-        "刪除根目錄、家目錄或整個資料夾的指令不允許。",
-    ),
-    (
-        re.compile(r"\bgh\s+pr\s+merge\b", re.I),
-        "模型不合併 PR；由主人合併（CONTRIBUTING §6）。",
-    ),
-]
+BLOCK_PUSH_MAIN = "不能 push 到 main／master；開分支、發 PR（AGENTS.md「分支與 PR」）。"
+BLOCK_FORCE = (
+    "強制 push、--mirror、--all 會改寫或覆蓋遠端分支；本專案禁止（AGENTS.md「不能做的事」）。"
+)
+BLOCK_SECRET = "這個指令碰到登入資料或密鑰檔；代理不得讀取或傳送（AGENTS.md「安全」）。"  # noqa: S105 - a message, not a password
+BLOCK_DOWNLOAD = "下載後直接執行的指令不允許；先下載、讀過再決定。"
+BLOCK_LANE = "付費通道只有主人能打開（ADR 0009）。"
+BLOCK_RM = "刪除根目錄、家目錄或整個資料夾的指令不允許。"
+BLOCK_UNPARSED = "看不懂這個指令的引號，為安全起見擋下；請改寫成較簡單的形式。"
 
 
-def _push_targets_protected_branch(segment: str, cwd: str | None) -> bool:
-    try:
-        words = shlex.split(segment, posix=True)
-    except ValueError:
-        words = segment.split()
-    if "git" not in words or "push" not in words[words.index("git") :]:
-        return False
-    after = words[words.index("push", words.index("git")) + 1 :]
-    positional = [w for w in after if not w.startswith("-")]
-    refspecs = positional[1:]  # first positional is the remote
-    for ref in refspecs:
-        dest = ref.split(":")[-1].lstrip("+")
-        dest = dest.removeprefix("refs/heads/")
-        if dest == "HEAD":
-            dest = _current_branch(cwd) or ""
-        if dest in PROTECTED_BRANCHES:
-            return True
-    if not refspecs:
-        return _current_branch(cwd) in PROTECTED_BRANCHES
-    return False
+def _program(word: str) -> str:
+    name = PureWindowsPath(word).name if "\\" in word else PurePosixPath(word).name
+    name = name.lower()
+    return name[:-4] if name.endswith(".exe") else name
+
+
+def _tokens(command: str) -> list[str]:
+    # Non-POSIX mode keeps backslashes (Windows paths); quotes are stripped below.
+    lexer = shlex.shlex(command, posix=False, punctuation_chars=";&|()")
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    tokens = []
+    for token in lexer:
+        if len(token) >= 2 and token[0] == token[-1] and token[0] in "'\"":
+            token = token[1:-1]
+        elif token[:1] in "'\"" or token[-1:] in "'\"" and len(token) == 1:
+            raise ValueError("unbalanced quote")
+        tokens.append(token)
+    return tokens
+
+
+def _simple_commands(command: str) -> list[list[str]]:
+    commands, current = [], []
+    for token in _tokens(command.replace("\r", "")):
+        if token in SEPARATORS or set(token) <= set(";&|()"):
+            if current:
+                commands.append(current)
+            current = []
+        else:
+            current.append(token)
+    if current:
+        commands.append(current)
+    return commands
+
+
+def _strip_prefixes(words: list[str]) -> list[str]:
+    while words and (_ASSIGNMENT.match(words[0]) or _program(words[0]) in PREFIXES):
+        words = words[1:]
+    return words
 
 
 def _current_branch(cwd: str | None) -> str | None:
@@ -97,22 +104,93 @@ def _current_branch(cwd: str | None) -> str | None:
     return out.stdout.strip() or None
 
 
-def check(command: str, cwd: str | None = None) -> str | None:
+def _check_git_push(args: list[str], cwd: str | None) -> str | None:
+    # skip git's global options (-C dir, -c key=val, --git-dir=...)
+    i = 0
+    while i < len(args) and args[i].startswith("-"):
+        i += 2 if args[i] in ("-C", "-c") else 1
+    if i >= len(args) or args[i] != "push":
+        return None
+    rest = args[i + 1 :]
+    for word in rest:
+        if word in ("--force", "--mirror", "--all") or word.startswith("--force="):
+            return BLOCK_FORCE
+        if re.fullmatch(r"-[A-Za-z]*f[A-Za-z]*", word):
+            return BLOCK_FORCE
+    positional = [w for w in rest if not w.startswith("-")]
+    refspecs = positional[1:]
+    for ref in refspecs:
+        if ref.startswith("+"):
+            return BLOCK_FORCE
+        dest = ref.split(":")[-1].removeprefix("refs/heads/")
+        if dest == "HEAD" or (":" not in ref and dest == "@"):
+            dest = _current_branch(cwd) or ""
+        if dest in PROTECTED_BRANCHES:
+            return BLOCK_PUSH_MAIN
+    if not refspecs and _current_branch(cwd) in PROTECTED_BRANCHES:
+        return BLOCK_PUSH_MAIN
+    return None
+
+
+def _touches_secret(words: list[str]) -> bool:
+    for word in words:
+        for part in re.split(r"[=,]", word):
+            if not part or part.lower().endswith(".env.example"):
+                continue
+            path = PureWindowsPath(part) if "\\" in part else PurePosixPath(part)
+            if _SECRET_NAME.match(path.name):
+                return True
+            if any(p.lower() in _SECRET_DIRS for p in path.parts[:-1]) or (
+                path.name.lower() in _SECRET_DIRS
+            ):
+                return True
+    return False
+
+
+def _check_simple(words: list[str], cwd: str | None, depth: int) -> str | None:
+    words = _strip_prefixes(words)
+    if not words:
+        return None
+    prog, args = _program(words[0]), words[1:]
+    if prog in SHELLS and depth < 3:
+        for flag in ("-c", "-Command", "/c"):
+            if flag in args and args.index(flag) + 1 < len(args):
+                return check(args[args.index(flag) + 1], cwd, depth + 1)
+    if prog == "git":
+        reason = _check_git_push(args, cwd)
+        if reason:
+            return reason
+    recursive_force = any(re.fullmatch(r"-\w*(?:rf|fr)\w*", a) for a in args)
+    broad = any(a in ("/", "/*", "~", "~/", "$HOME", "*", "C:\\", "C:/") for a in args)
+    if prog == "rm" and recursive_force and broad:
+        return BLOCK_RM
+    if prog in ("python", "python3", "py") and "ai_workbench.router.lane" in args:
+        after = args[args.index("ai_workbench.router.lane") + 1 :]
+        if after[:1] == ["on"]:
+            return BLOCK_LANE
+    if _touches_secret(args):
+        return BLOCK_SECRET
+    return None
+
+
+def check(command: str, cwd: str | None = None, depth: int = 0) -> str | None:
     """Return the reason to block ``command``, or None to let it through."""
     if _DOWNLOAD_AND_RUN.search(command):
-        return "下載後直接執行的指令不允許；先下載、讀過再決定。"
-    for segment in _SEGMENT_SPLIT.split(command.strip()):
-        if not segment:
-            continue
-        if _push_targets_protected_branch(segment, cwd):
-            return "不能 push 到 main／master；開分支、發 PR（AGENTS.md「分支與 PR」）。"
-        for pattern, reason in _RULES:
-            if pattern.search(segment):
-                return reason
+        return BLOCK_DOWNLOAD
+    try:
+        commands = _simple_commands(command)
+    except ValueError:
+        return BLOCK_UNPARSED
+    for words in commands:
+        reason = _check_simple(words, cwd, depth)
+        if reason:
+            return reason
     return None
 
 
 def main() -> int:
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(encoding="utf-8")  # Windows consoles default to cp932 etc.
     try:
         event = json.load(sys.stdin)
         command = (event.get("tool_input") or {}).get("command")
