@@ -22,11 +22,17 @@ def test_every_action_is_pinned_to_a_full_commit_sha():
     unpinned = [
         (name, ref)
         for name, ref in _uses()
-        if not ref.startswith("./") and not re.fullmatch(r"[\w.-]+/[\w./-]+@[0-9a-f]{40}", ref)
+        if not re.fullmatch(r"[\w.-]+/[\w./-]+@[0-9a-f]{40}", ref)
     ]
     assert unpinned == []
 
 
-def test_workflows_default_to_read_only_token():
+def test_ci_workflows_have_a_read_only_token():
+    # release.yml needs contents: write to tag and publish; every other workflow is read-only.
     for path in WORKFLOWS.glob("*.yml"):
-        assert "permissions:" in path.read_text(encoding="utf-8"), path.name
+        text = path.read_text(encoding="utf-8")
+        top = re.search(r"^permissions:\n((?:  .*\n)+)", text, re.M)
+        assert top, f"{path.name} has no top-level permissions block"
+        if path.name != "release.yml":
+            assert top.group(1).strip() == "contents: read", path.name
+            assert "write" not in text, path.name
