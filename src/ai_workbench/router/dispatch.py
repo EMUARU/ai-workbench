@@ -98,8 +98,10 @@ def normalize(provider: str) -> str:
 
 # Used when router.toml is missing or leaves a provider out. Same as the template:
 # Claude and Muse stay manual until verified; anything unknown is never automatic.
+# ChatGPT and Codex share one allowance (December 2026), so the owner's own chats and
+# the platform's Codex work drain the same pool: keep a reserve for the owner (ADR 0014).
 DEFAULT_PROVIDERS: dict[str, ProviderRule] = {
-    "chatgpt": ProviderRule(),
+    "chatgpt": ProviderRule(reserve_pct=20.0),
     "claude": ProviderRule(
         auto_dispatch=False, notify_each_dispatch=True, tier="strong", pace=True
     ),
@@ -146,6 +148,10 @@ def _number(section: str, raw: dict, key: str, default: float, lo: float, hi: fl
     return value
 
 
+def _default_reserve(reserve: float, stop: float) -> float:
+    return min(reserve, stop / 2)
+
+
 def _rule(name: str, raw: dict, base: ProviderRule, stop: float) -> ProviderRule:
     kind = str(raw.get("kind", base.kind)).strip().lower()
     tier = str(raw.get("tier", base.tier)).strip().lower()
@@ -163,6 +169,10 @@ def _rule(name: str, raw: dict, base: ProviderRule, stop: float) -> ProviderRule
         if not (math.isfinite(value) and value >= 0):
             raise ValueError(f"[accounts.{name}] {key} must be a finite number >= 0")
         nums[key] = value
+    if "reserve_pct" not in raw:
+        # An inherited default reserve never takes more than half of the stop threshold,
+        # so a low stop set by the owner still leaves the platform something to use.
+        nums["reserve_pct"] = _default_reserve(base.reserve_pct, nums["stop_at_weekly_pct"])
     if nums["reserve_pct"] >= nums["stop_at_weekly_pct"] and kind == "subscription":
         raise ValueError(f"[accounts.{name}] reserve_pct must be below stop_at_weekly_pct")
     return ProviderRule(
@@ -197,7 +207,10 @@ def load_config(path: Path) -> RouterConfig:
             raise ValueError(f"[routes] {task} must be a list of provider names, got {order!r}")
         routes[task.strip().lower()] = [normalize(p) for p in order]
     providers = {
-        name: replace(rule, stop_at_weekly_pct=stop) for name, rule in DEFAULT_PROVIDERS.items()
+        name: replace(
+            rule, stop_at_weekly_pct=stop, reserve_pct=_default_reserve(rule.reserve_pct, stop)
+        )
+        for name, rule in DEFAULT_PROVIDERS.items()
     }
     for section in ("providers", "accounts"):
         for name, raw in (data.get(section) or {}).items():

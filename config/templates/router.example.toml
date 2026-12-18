@@ -38,10 +38,11 @@ private = ["chatgpt", "claude"]    # cloud subscriptions; see private_local_only
 # These limits only hold back the platform's own dispatching. A request the owner makes
 # directly (--direct) is never held back by them; only hard limits stop it (quota shown
 # as used up, or an API account with no cap, unknown spend or the cap reached).
-[accounts.chatgpt]
+[accounts.chatgpt]          # ChatGPT and Codex: one shared allowance since December 2026
 kind = "subscription"
 tier = "standard"
 auto_dispatch = true
+reserve_pct = 20        # your own ChatGPT chats use the same pool; the platform stops at 70 - 20 = 50%
 
 [accounts.claude]
 kind = "subscription"
