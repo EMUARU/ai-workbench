@@ -81,7 +81,7 @@ class Doctor:
             inc = self._handle(r)
             if r.check == "gateway":
                 recovered = inc is not None and inc.outcome == "recovered"
-                fine = r.status is Status.OK or r.symptom == "gateway_slow"
+                fine = r.status is Status.OK or (r.symptom == "gateway_slow" and inc is None)
                 self._gateway_unresolved = not (fine or recovered)
             report.results.append(r)
             if inc is not None:

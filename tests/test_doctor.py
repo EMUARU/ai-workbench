@@ -692,3 +692,20 @@ def test_failed_restart_cannot_exceed_the_hourly_budget(cfg, vbs):
     doc.run_once()
     assert len(state.restarts) == 3
     assert not sys.launched and not sys.called("gateway start")
+
+
+def test_tailscale_leaves_a_failed_slow_restart_alone(cfg, vbs):
+    sys, state, doc = make(cfg)
+    state.degraded_streak["gateway"] = 1  # second slow round: doctor acts
+    sys.gateway, sys.stop_rc, sys.restart_rc, sys.serve = "slow", 1, 1, "{}"
+    sys.count_result = CmdResult(1)
+    real_http = sys.http_get
+
+    def http_get(url, timeout_s):  # the failed restart takes the Gateway down
+        if sys.called("gateway restart"):
+            sys.gateway = "down"
+        return real_http(url, timeout_s)
+
+    sys.http_get = http_get
+    doc.run_once()
+    assert len(sys.called("gateway restart")) == 1
