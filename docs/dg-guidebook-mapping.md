@@ -4,7 +4,7 @@
 
 來源：デジタル庁〈AI 駆動開発実践ガイドブック〉第 1.0 版，2026-12-17，[PDF](https://www.digital.go.jp/assets/contents/node/basic_page/field_ref_resources/e2a06143-ed29-4f1d-9c31-0f06fca67afc/d6556305/20261217_resources_standard_guidelines_guideline_01.pdf)。下方「§」都是指南的章節編號。
 
-**怎麼讀**：✅ 已有　🔧 本次補上（#71 底下的 PR）　⏳ 已知缺口，寫明原因　➖ 不適用（公部門專屬）
+**怎麼讀**：✅ 已有　🔧 由 #71 底下的 PR 補上（AGENTS.md／CLAUDE.md：#73；權限設定與 hook、MCP 檢查：#74；CI：#76；測試與審查：#83；使用紀錄與事故處理：#84），**合併後才算做到**　⏳ 已知缺口，寫明原因　➖ 不適用（公部門專屬）
 
 **角色對應**：指南裡的 PM、資安負責人、核准者、AI 推進負責人，在本專案都是主人（草，產品負責人）；「開發者」是 AI 模型團隊（見 [process.md](process.md)）。
 
@@ -43,13 +43,13 @@
 | 2.2.8 | 測試金字塔 L1 純函式 → L2 彙總 → L3 外部依賴用 mock → L4 E2E | 🔧 [testing](testing.md) 把現有測試對到四層；L4 需要筆電（`needs-laptop`） | 🔧 |
 | 2.3.1 ① | 自動執行的權限分級；不用「全部略過」模式 | 🔧 `.claude/settings.json` 關掉 bypassPermissions；`.codex/config.toml` 用 workspace-write＋on-request | 🔧 |
 | 2.3.1 ② | 代理不得直接 push main；外部動作要人核准；超過 10 檔或 300 行要加審查點 | main 有分支保護且 enforce_admins；🔧 hook 擋 push 到 main 與強制 push；PR 範本加改動規模 | 🔧 |
-| 2.3.1 ③ | 提示注入：外部內容當資料，讀過外部內容後的工具呼叫要人核准 | 讀過外部內容的代理只能出草稿（team-mode、CONTRIBUTING §8） | ✅ |
+| 2.3.1 ③ | 提示注入：外部內容當資料，讀過外部內容後的工具呼叫要人核准 | 規則有寫：讀過外部內容的代理只能出草稿（team-mode、CONTRIBUTING §8）。但**沒有技術強制**：工具不會自動標記「讀過外部內容」再擋後續動作，靠流程與權限規則的「詢問」 | ✅ 規則／⏳ 強制 |
 | 2.3.2 | 權限規則＋沙箱＋hook 三層 | 🔧 前兩層＋hook；沙箱在原生 Windows 不能用（Claude Code 官方文件），筆電要改用 WSL2 才有 | 🔧／⏳ |
 | 2.3.3 | MCP 等外部連線 12 項檢查 | 🔧 檢查表併入 [agent-permissions](agent-permissions.md) | 🔧 |
 | 2.3.5 | RAG／索引資料的權限繼承、派生資料同等級 | 對話不進記憶（[ADR 0008](adr/0008-conversations-are-not-memory.md)）、私密索引只給私密代理、`scopes audit` | ✅ |
 | 2.3.6 ① | 分支保護 | main：必須 PR、四項檢查必過、enforce_admins、禁止 force push | ✅ |
 | 2.3.6 ③ | 每個 PR：lint、SAST、密鑰掃描、依賴弱點掃描、覆蓋率 | lint（ruff）、SAST（ruff 的 `S` 規則，即 flake8-bandit 的 Bandit 規則移植）、gitleaks、Dependabot；🔧 覆蓋率、pip-audit | 🔧 |
-| 2.3.6 ④ | 規則型 SAST＋AI 掃描，結果核准者看得到 | 跨模型審查留 PR 留言 | ✅（AI 掃描以跨模型審查代替） |
+| 2.3.6 ④ | 規則型 SAST＋AI 掃描，結果核准者看得到 | 跨模型審查留 PR 留言；不是每個 PR 自動觸發 | ⏳（以人工啟動的跨模型審查代替，尚未自動化） |
 | 2.3.6 ⑤ CICD-SEC-8 | 第三方 Actions 用 commit SHA 固定 | 以前用 `@v4` 這類標籤 | 🔧 |
 | 2.3.6 ⑥ | 每個 PR 產生 SBOM（CycloneDX／SPDX） | 🔧 CycloneDX | 🔧 |
 | 2.3.6 ⑦ | CBOM（加密使用清單） | 本 repo 不自己做加密 | ➖ |
