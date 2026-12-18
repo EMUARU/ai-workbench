@@ -34,6 +34,16 @@ def test_agents_md_has_the_required_sections():
         assert heading in text, heading
 
 
+def test_every_repo_path_in_backticks_exists():
+    # catches paths written relative to the wrong folder (Codex review of #73)
+    import re
+
+    text = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+    paths = [p for p in re.findall(r"`((?:src|scripts|docs|skills|tests)/[^`\s]*)`", text)]
+    assert paths
+    assert [p for p in paths if not (ROOT / p).exists()] == []
+
+
 def test_paths_named_as_critical_logic_exist():
     for rel in (
         "src/ai_workbench/router/policy.py",

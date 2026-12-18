@@ -1,6 +1,6 @@
 # 開發流程
 
-> **English summary.** Open an issue with goal, checkable acceptance criteria and out-of-scope. Branch from `main`, one issue per branch. Open a PR from the template, listing what was verified (test name or command) and what was not. CI must pass (lint, test, secrets, skills/privacy). A model other than the author reviews it. The owner squash-merges; versions follow SemVer and every PR adds a CHANGELOG line. Never commit secrets or personal data ([data boundary](docs/data-boundary.md)). Be kind: see the [Code of Conduct](CODE_OF_CONDUCT.md).
+> **English summary.** Open an issue with goal, checkable acceptance criteria and out-of-scope. Branch from `main`, one issue per branch. Open a PR from the template, listing what was verified (test name or command) and what was not. CI must pass (lint, test, secrets, skills/privacy). A model other than the author reviews it. PRs are squash-merged after review and CI, with the owner's approval (per PR or standing); versions follow SemVer and every PR adds a CHANGELOG line. Never commit secrets or personal data ([data boundary](docs/data-boundary.md)). Be kind: see the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 本 repo 照正式團隊流程開發。寫程式的通常是 AI（Claude、Codex、Muse），但流程和人類團隊一樣。
 
