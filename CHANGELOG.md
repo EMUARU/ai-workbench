@@ -7,7 +7,7 @@
 ### Added
 
 - 架構決策紀錄 0007–0012：私密用雲端模型、對話不是記憶與記憶範圍、付費通道主人開關、強模型配速與保留、廠商是設定、自製介面與北極星指標；README 圖與 `docs/architecture.md` 同步。
-- 以日本數位廳《AI 駆動開発実践ガイドブック》v1.0（2026-12-17）為流程依據：逐章對照表 `docs/dg-guidebook-mapping.md` 與 ADR 0014（#71）。
+- 以日本數位廳《AI 駆動開発実践ガイドブック》v1.0（2026-12-17）為流程依據：逐章對照表 `docs/dg-guidebook-mapping.md` 與 ADR 0015（#71）。
 - 主人的常設規則（筆電上整理）：額度讀數超過 1 小時就視為過期、不自動派工；祕書記下月費（待核對）與每次任務的開始／結束；本月合計超過 `budget_notice_usd` 主動提醒一次；`router.guarded` 派工前先重新讀額度。說明見 `docs/owner-budget-controls.md`。
 - 分派規則顧好強模型額度：帳號改成設定檔裡的 `[accounts.<id>]`（廠商不寫死，訂閱與 API 分開），強模型配速（`pace`）＋保留給主人（`reserve_pct`），API 帳號必須有月上限，非強模型返工率高的工作類型直接給強模型（`router.outcomes`）。主人直接要的事（`--direct`）與「這個重要，現在就做」（`--override`，記在 `overrides.csv`）不受平台自己的限制；被擋時列出一行一個的精簡選項。私密任務改為預設用雲端訂閱、不走付費通道（`private_local_only` 可改回只用本機）。模擬腳本 `scripts/simulate_router.py`。
 - 「記憶是記憶，對話不是記憶」寫進一般／私密設計：對話紀錄不進記憶搜尋，`scopes audit` 新增 `transcripts` 規則，任一代理把對話紀錄索引進記憶就報錯。

@@ -1,6 +1,6 @@
 # 對照：日本數位廳《AI 駆動開発実践ガイドブック》v1.0
 
-> **English summary.** Section-by-section mapping of Japan Digital Agency's AI-driven development guidebook (v1.0, 2026-12-17) to this repository: what is already in place, what each gap-closing PR adds (issue #71), and what does not apply to a one-owner project and why. Checked against the guide on 2026-12-18. Decision: [ADR 0014](adr/0014-digital-agency-guide-as-process-baseline.md).
+> **English summary.** Section-by-section mapping of Japan Digital Agency's AI-driven development guidebook (v1.0, 2026-12-17) to this repository: what is already in place, what each gap-closing PR adds (issue #71), and what does not apply to a one-owner project and why. Checked against the guide on 2026-12-18. Decision: [ADR 0015](adr/0015-digital-agency-guide-as-process-baseline.md).
 
 來源：デジタル庁〈AI 駆動開発実践ガイドブック〉第 1.0 版，2026-12-17，[PDF](https://www.digital.go.jp/assets/contents/node/basic_page/field_ref_resources/e2a06143-ed29-4f1d-9c31-0f06fca67afc/d6556305/20261217_resources_standard_guidelines_guideline_01.pdf)。下方「§」都是指南的章節編號。
 
@@ -56,7 +56,7 @@
 | 2.3.7 | AI 產出程式審查必查 9 項 | 🔧 寫進 [testing](testing.md) 與 PR 範本 | 🔧 |
 | 2.4 A ④ | 外包驗收 | 無外包 | ➖ |
 | 2.4 B ④ | 可用性與無障礙 | 自製介面還沒做（#63）；做的時候照 B ④ 驗收 | ⏳ |
-| 2.4 D | AI 可讀文件：檔頭說明目的、ADR、設定檔進 repo | ADR 0001–0014；設定檔進 repo 🔧 | ✅／🔧 |
+| 2.4 D | AI 可讀文件：檔頭說明目的、ADR、設定檔進 repo | ADR 0001–0015；設定檔進 repo 🔧 | ✅／🔧 |
 
 ## 不適用的理由
 

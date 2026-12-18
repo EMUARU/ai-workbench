@@ -1,4 +1,4 @@
-# 0014. Japan Digital Agency's AI-driven development guidebook is the process baseline
+# 0015. Japan Digital Agency's AI-driven development guidebook is the process baseline
 
 - Status: Accepted (2026-12-18)
 - Related: [0004](0004-public-code-private-data.md), [0005](0005-cross-model-review.md), [0013](0013-reliability-first-and-delivery-metric.md)

@@ -19,3 +19,7 @@ An outside review (Codex, 2026-12-13) and our own audit found that none of the G
 
 - Visual customisation in 0012 is delayed, not dropped; settings are still designed to be user-configurable.
 - Every task needs acceptance criteria, which the secretary infers from the conversation where it can.
+
+## Amendment (2026-12-13)
+
+The owner approved splitting the Hermes Agent check (#62) into two stages. Stage 1 (12/14–16) is the zero-quota desk check above, plus which quota a subscription login bills. Stage 2 runs in December only if stage 1 shows no extra cost: one non-private MLAS request given in a single sentence from the phone, recording how many follow-ups the owner needed and the actual cost. If Hermes needs a paid API key, stage 2 is skipped. Stage 2 is a small usefulness probe, not the A/B; the formal comparison against OpenClaw stays in February and still does not overlap the cloud trial.
