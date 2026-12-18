@@ -17,3 +17,4 @@ Short records of decisions that shaped this project: the context, what was decid
 | [0011](0011-vendors-as-config.md) | Vendors are configuration; subscriptions and APIs are separate | Accepted |
 | [0012](0012-own-ui-and-north-star.md) | Own UI over the gateway; one north-star metric | Accepted (metric and order amended by 0013) |
 | [0013](0013-reliability-first-and-delivery-metric.md) | Reliability before UI breadth; on-time delivery with evidence is the primary metric | Accepted |
+| [0014](0014-digital-agency-guide-as-process-baseline.md) | Japan Digital Agency's AI-driven development guidebook is the process baseline | Accepted |

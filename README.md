@@ -38,6 +38,7 @@ The chat window itself is [OpenClaw](https://docs.openclaw.ai/), self-hosted and
 - **Roles**: the owner is the Product Owner (what, priority, budget, acceptance); the model team decides how ([process](docs/process.md)). Work arrives as user stories with acceptance criteria.
 - **CI**: ruff lint and format, pytest (no real model calls), gitleaks, a skill security scan, a PowerShell encoding check, and a personal-data check.
 - **Decisions are recorded** in [`docs/adr/`](docs/adr/).
+- **Outside baseline**: the process is checked against Japan Digital Agency's AI-driven development guidebook v1.0 (2026-12-17), section by section ([mapping](docs/dg-guidebook-mapping.md), [ADR 0014](docs/adr/0014-digital-agency-guide-as-process-baseline.md)).
 - **Built-ins are tested before they are trusted.** Two have been replaced so far after failing on real hardware (web push → ntfy, `openclaw doctor --fix` → our doctor), and one gap was traced to source (OpenClaw cannot read Claude usage from a setup-token sign-in).
 
 ## Data boundary
