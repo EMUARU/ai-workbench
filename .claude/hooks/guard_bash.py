@@ -249,9 +249,25 @@ def _check_simple(words: list[str], cwd: str | None, depth: int) -> str | None:
     return None
 
 
+def _drop_quoted_heredoc_bodies(command: str) -> str:
+    """A heredoc with a quoted delimiter (<<'EOF') is literal text: no $(...) runs in it."""
+    lines, out, end = command.split("\n"), [], None
+    for line in lines:
+        if end is not None:
+            if line.strip() == end:
+                out.append(line)
+                end = None
+            continue
+        out.append(line)
+        m = re.search(r"<<-?\s*(['\"])([A-Za-z_][A-Za-z0-9_]*)\1", line)
+        if m:
+            end = m.group(2)
+    return "\n".join(out)
+
+
 def _substitutions(command: str) -> list[str]:
     """Bodies of $(...) and `...` outside single quotes (they run even inside double quotes)."""
-    unquoted = re.sub(r"'[^']*'", "''", command)
+    unquoted = re.sub(r"'[^']*'", "''", _drop_quoted_heredoc_bodies(command))
     found = re.findall(r"\$\(([^()]*)\)", unquoted)
     found += re.findall(r"`([^`]*)`", unquoted)
     return found

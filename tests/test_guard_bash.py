@@ -120,6 +120,9 @@ def test_blocked(command, tmp_path):
         "python -m pytest tests/test_credentials_x.py",
         "ruff check . # don't",
         "echo '$(git push origin main)'",
+        # the commit form Claude Code itself uses
+        "git commit -m \"$(cat <<'EOF'\nfix: don't break\n\n"
+        'git push origin main was blocked\nEOF\n)"',
     ],
 )
 def test_allowed(command, repo):
