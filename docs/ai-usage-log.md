@@ -26,14 +26,15 @@
 
 | 來源 | 內容 | 保存 |
 | --- | --- | --- |
-| Claude Code 對話紀錄（筆電本機） | 讀過的檔案、跑過的指令、權限詢問與回答 | `cleanupPeriodDays: 90`（`.claude/settings.json`），90 天後自動刪 |
+| Claude Code 對話紀錄（筆電本機） | 讀過的檔案、跑過的指令、權限詢問與回答 | 依 `cleanupPeriodDays` 自動刪；`.claude/settings.json`（#74）設 90 天，配合每季清點 |
 | 平台活動紀錄 `ledger/platform-activity.jsonl`（私有 repo） | 平台哪段時間在用哪家模型（[attribution](attribution.md)） | 私有 repo，跟帳本一樣保存 |
 | 故障紀錄 `incidents/`（私有 repo） | 自我修復做過的步驟（[self-healing](self-healing.md)） | 私有 repo |
-| GitHub | PR、審查留言、CI 結果 | 永久 |
+| GitHub | PR、審查留言 | repo 存在就一直保留；CI 的 log 與 artifact 依 GitHub 的保存期限（預設 90 天）|
 
 ## 保存規則（§1.4.3 ②）
 
 - **放哪裡**：公開的部分在 GitHub PR；含私密內容的只放私有 repo `ai-workbench-data`。不只留在筆電本機。
 - **防竄改**：兩個 repo 的 `main` 都有分支保護，歷史不能改寫。
 - **不多複製**：紀錄寫摘要，不貼完整提示詞或輸出；私密內容不寫進公開 PR。
-- **對話紀錄**：會包含模型讀過的內容，等級視同私密，只留在筆電。
+- **對話紀錄**：會包含模型讀過的內容（可能有密鑰），等級視同私密，只留在筆電，不進任何 Git repo。
+- **貼證據前先遮蔽**：PR 裡貼的指令輸出、截圖、log，先遮掉 token、帳號、機器網址與個資。
