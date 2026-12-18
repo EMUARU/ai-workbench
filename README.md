@@ -36,7 +36,7 @@ The chat window itself is [OpenClaw](https://docs.openclaw.ai/), self-hosted and
 
 - **Issue → branch → PR → CI → review by a different model → squash merge → SemVer release** ([CONTRIBUTING](CONTRIBUTING.md), [ADR 0005](docs/adr/0005-cross-model-review.md)). Each PR states what was verified, with the test or command, and what still is not.
 - **Roles**: the owner is the Product Owner (what, priority, budget, acceptance); the model team decides how ([process](docs/process.md)). Work arrives as user stories with acceptance criteria.
-- **CI**: ruff lint and format, pytest (no real model calls), gitleaks, a skill security scan, a PowerShell encoding check, and a personal-data check.
+- **CI**: ruff lint and format (including Bandit-style security rules), pytest with a coverage floor (no real model calls), gitleaks, a skill security scan, a PowerShell encoding check, a personal-data check, and a supply-chain job (pip-audit, CycloneDX SBOM, weekly re-check). Third-party actions are pinned to commit SHAs.
 - **Decisions are recorded** in [`docs/adr/`](docs/adr/).
 - **Built-ins are tested before they are trusted.** Two have been replaced so far after failing on real hardware (web push → ntfy, `openclaw doctor --fix` → our doctor), and one gap was traced to source (OpenClaw cannot read Claude usage from a setup-token sign-in).
 
