@@ -13,9 +13,10 @@ import sys as _sys
 import time
 from pathlib import Path
 
-from ai_workbench.doctor.checks import check_gateway, enabled_checks
+from ai_workbench.doctor.checks import enabled_checks
 from ai_workbench.doctor.config import DoctorConfig, load_config
 from ai_workbench.doctor.engine import Doctor, RoundReport
+from ai_workbench.doctor.playbook import gateway_ready
 from ai_workbench.doctor.state import load_state, save_state
 from ai_workbench.doctor.system import RealSystem, System
 
@@ -56,7 +57,7 @@ def wait_for_boot(system: System, cfg: DoctorConfig) -> None:
     """Give the Gateway's own Startup item time to bring it up before judging it."""
     start = system.monotonic()
     while system.monotonic() - start < cfg.boot_grace_s:
-        if check_gateway(system, cfg, None).symptom not in ("gateway_down", "gateway_not_ready"):
+        if gateway_ready(system, cfg):
             return
         system.sleep(10)
 
@@ -94,7 +95,10 @@ def main(argv: list[str] | None = None) -> int:
         _print(report)
         return 0 if report.all_healthy else 1
 
-    wait_for_boot(system, cfg)
+    try:
+        wait_for_boot(system, cfg)
+    except Exception as exc:  # noqa: BLE001 - the watcher itself must never die
+        print(f"doctor boot wait failed: {exc!r}", file=_sys.stderr)
     while True:  # watch
         try:
             run_round(system, cfg)
