@@ -22,6 +22,12 @@ class DoctorConfig:
     timeout_s: float = 20.0
     cli_timeout_s: float = 150.0  # openclaw models status takes ~30 s on the laptop
     startup_grace_s: float = 180.0
+    # After login the Gateway's own Startup item boots it; on the laptop that took minutes.
+    # watch waits up to this long before its first round instead of starting a second one.
+    boot_grace_s: float = 900.0
+    # OpenClaw's hidden Startup script ("OpenClaw Gateway.vbs"). Empty: use the CLI, which
+    # starts a supervisor without a console, so every Gateway it spawns opens a window.
+    gateway_launcher: str = ""
     max_restarts_per_hour: int = 3
     degraded_before_restart: int = 2
     # openclaw doctor --fix stops the Gateway and on the laptop never finished (2026-12-11:
@@ -67,6 +73,8 @@ _SECTIONS = {
         "timeout_s",
         "cli_timeout_s",
         "startup_grace_s",
+        "boot_grace_s",
+        "gateway_launcher",
         "max_restarts_per_hour",
         "degraded_before_restart",
         "allow_doctor_fix",

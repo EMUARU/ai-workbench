@@ -58,3 +58,7 @@ build/
 .vscode/
 .DS_Store
 Thumbs.db
+
+# --- Personal agent settings: never shared (AGENTS.md is the shared source) ---
+CLAUDE.local.md
+.claude/settings.local.json

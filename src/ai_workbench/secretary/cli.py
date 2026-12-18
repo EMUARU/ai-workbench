@@ -23,14 +23,16 @@ import json
 import os
 import shutil
 import sys
+import threading
 import time
 import uuid
+from contextlib import nullcontext
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from ai_workbench.doctor.system import RealSystem, System
 from ai_workbench.router import usage
-from ai_workbench.secretary import jobs, orders, push
+from ai_workbench.secretary import claude_login, jobs, orders, push
 from ai_workbench.secretary.commitments import CommitmentStore, parse_when
 from ai_workbench.secretary.config import SecretaryConfig, load_config
 from ai_workbench.secretary.engine import Secretary, State
@@ -257,6 +259,12 @@ def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[in
         return _usage(args, system, cfg)
 
     if args.cmd == "watch":
+        if cfg.claude_login_renew:
+            threading.Thread(
+                target=claude_login.keep_fresh,
+                args=(Path(cfg.state_dir) / "claude-login.log",),
+                daemon=True,
+            ).start()
         last_refresh = float("-inf")
         while True:
             try:
@@ -276,7 +284,10 @@ def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[in
             ):
                 last_refresh = time.monotonic()
                 try:
-                    refresh_usage(system, cfg)  # no model call: OpenClaw reads its own usage bars
+                    # no model call: OpenClaw reads its own usage bars
+                    guard = claude_login.not_renewing if cfg.claude_login_renew else nullcontext
+                    with guard():
+                        refresh_usage(system, cfg)
                 except Exception as exc:  # noqa: BLE001
                     print(f"usage refresh failed: {exc!r}", file=sys.stderr, flush=True)
             time.sleep(cfg.interval_min * 60)

@@ -6,18 +6,23 @@
 
 ### Added
 
+- 祕書背景程式可以在 Claude Code 登入到期前先換新，並等它寫完（`[quota] claude_login_renew`，預設關）。說明見 `docs/usage.md`。
 - 架構決策紀錄 0007–0012：私密用雲端模型、對話不是記憶與記憶範圍、付費通道主人開關、強模型配速與保留、廠商是設定、自製介面與北極星指標；README 圖與 `docs/architecture.md` 同步。
 - 以日本數位廳《AI 駆動開発実践ガイドブック》v1.0（2026-12-17）為流程依據：逐章對照表 `docs/dg-guidebook-mapping.md` 與 ADR 0015（#71）。
 - 主人的常設規則（筆電上整理）：額度讀數超過 1 小時就視為過期、不自動派工；祕書記下月費（待核對）與每次任務的開始／結束；本月合計超過 `budget_notice_usd` 主動提醒一次；`router.guarded` 派工前先重新讀額度。說明見 `docs/owner-budget-controls.md`。
 - 分派規則顧好強模型額度：帳號改成設定檔裡的 `[accounts.<id>]`（廠商不寫死，訂閱與 API 分開），強模型配速（`pace`）＋保留給主人（`reserve_pct`），API 帳號必須有月上限，非強模型返工率高的工作類型直接給強模型（`router.outcomes`）。主人直接要的事（`--direct`）與「這個重要，現在就做」（`--override`，記在 `overrides.csv`）不受平台自己的限制；被擋時列出一行一個的精簡選項。私密任務改為預設用雲端訂閱、不走付費通道（`private_local_only` 可改回只用本機）。模擬腳本 `scripts/simulate_router.py`。
+- `AGENTS.md`（所有 AI 代理共用的指示正本，含停止規則與改動前必查的費用邏輯）與只引用它的 `CLAUDE.md`；測試檢查 200 行以內與必要段落（#71，指南 §2.1）。
 - 「記憶是記憶，對話不是記憶」寫進一般／私密設計：對話紀錄不進記憶搜尋，`scopes audit` 新增 `transcripts` 規則，任一代理把對話紀錄索引進記憶就報錯。
 - 工作方式 `docs/process.md`：草是產品負責人（決定做什麼、先後、花費並驗收），模型團隊決定怎麼做；新增「使用者故事」issue 範本與 `story`／`po-decision`／`po-accept`／`needs-laptop`／P1–P3 標籤。
 - 分清「你自己用」和「平台用」：`python -m ai_workbench.router.attribution`。付費 API 依平台專用 workspace／project 匯入官方帳單（精確）；ChatGPT 用 OpenAI 自己的分 App 數字（精確）；Claude、Muse 用平台活動紀錄估上下界。祕書背景程式自動記錄 OpenClaw 對話的活動，團隊模式的外部工作用 `attribution run` 包裝。用量總表多一段「誰用的」。說明見 `docs/attribution.md`。
 - 付費備用通道開關 `python -m ai_workbench.router.lane on|off|status`：預設關，只有主人能開；第一次打開預設月上限 US$5、可用 `--cap` 改，到上限本月就停（只算平台的花費，主人自己的 `--personal` 不算）。只改設定檔那一節、保留註解；改完先驗證再原子替換，看不懂的寫法一律不動檔案。設定值可疑時（字串 "false"、訂閱模型當通道、無限大上限）一律視為關或已達上限。主人在對話裡說「打開／關掉付費通道」即可。
+- CI 強化：第三方 Actions 改用 commit SHA 固定（有測試檢查）、測試量覆蓋率（下限 85%，目前 88%）、新增 `Supply chain` 工作流程：在 Ubuntu 與 Windows 上產生 CycloneDX SBOM，並用 `pip-audit` 掃描套件執行期依賴與 CI 工具的已知弱點，每個 PR 與每週跑一次（#71，指南 §2.3.6）。
 - 私密與一般對話：`python -m ai_workbench.scopes`。用 OpenClaw 兩個代理分開記憶（一般看不到私密，私密看得到兩邊）；`render` 產生設定、`audit` 檢查六種洩漏路徑（含 OpenClaw 預設開著的跨代理讀對話紀錄）、`scan`／`move` 找出並搬走一般記憶裡看起來私密的句子；一般代理存記憶前先問。已在 OpenClaw 2026.12.8 實跑驗證關鍵字搜尋的隔離。說明見 `docs/private-general.md`。
 - 開源與作品集整備：英文 README（中文移到 `README.zh-TW.md`）、`CODE_OF_CONDUCT.md`、`docs/adr/` 六份架構決策紀錄、`docs/data-boundary.md`（記憶與個資放哪裡、怎麼守住）、CONTRIBUTING 與 SECURITY 加英文摘要。
+- 測試與審查規則 `docs/testing.md`：測試先行且期望值來自主人的驗收條件、四層測試金字塔對到現有測試、AI 產出程式的 9 項必查、常見假通過；PR 範本加上 AI 使用紀錄與改動規模（#71，指南 §2.2.7–2.2.8、§2.3.7、§2.4 B）。
 - CI 個資檢查 `scripts/check_private_files.py`：OpenClaw 記憶與人設檔、帳本、日誌、狀態庫、Tailscale 機器網址、填了值的 ntfy 頻道一律不准進公開 repo（`git add -f` 也擋）。
 - 團隊模式流程 skill `skills/team-mode/SKILL.md`：主控寫任務單、分派規則挑工程者、工程者在獨立 worktree 做、另一家模型審查（ACP 叫 Claude Code，或 codex-plugin-cc 的 `/codex:review`）、測試當裁判、最多退回兩次、主人合併。尚未在筆電上實跑（#4）。
+- AI 使用紀錄 `docs/ai-usage-log.md`（以 PR 為單位、記哪些欄位、私密內容只放私有 repo）與 AI 相關事故處理 `docs/incident-response.md`（一人專案版的八個步驟、嚴重度、恢復前檢查）（#71，指南 §1.4.3–1.4.5、§2.4 C）。
 - 拒答改派：`evals/refusal/prompts.toml`（15 題易被誤拒的合法題＋4 題有害對照）與 `python -m ai_workbench.evals.refusal` 量各模型拒答與說教率；`router --refused-by` 把被誤拒的合法要求改派給量出來最不會拒的訂閱模型，再來才是有月上限、預設關閉的備用通道；`router/legality.py` 是不轉派的底線。主管規則範本 `config/templates/manager-rules.md`。說明見 `docs/refusal-lane.md`。
 - 跨家分派規則 `python -m ai_workbench.router <任務類型>`：依任務類型偏好順序與帳本最新讀數選 ChatGPT／Claude／Muse／本機；私密資料只給本機，週額度達 70% 或讀數不明、過期就不派，審查一定換一家，全部不能派時列出原因交給主人。說明見 `docs/router.md`。
 - 花費帳本加 `scope` 欄：`personal`（老闆自己的用量，例如他自己用的 Claude API）照樣顯示但不算進平台總額；平台或代理用掉的照算。`usage spend … --personal`。
@@ -26,6 +31,7 @@
 
 ### Fixed
 
+- 自我修復不再多開一份 Gateway：登入後先等 Gateway 自己的開機啟動項（`boot_grace_s`），啟動前先確認沒有監督程式在跑，並改用 OpenClaw 的隱藏啟動檔（`gateway_launcher`）。之前開機時會多出第二份監督程式，每 33 秒跳出一個終端機視窗。
 - 筆電實測找到的問題：`scopes render` 補上 `agents.defaults.systemAgent`（兩個代理時 OpenClaw 需要）並讓一般代理用關鍵字搜尋；`scopes scan`／`audit` 在日文或中文編碼的 Windows 不再因字元當掉；`audit` 讀不到設定時說出 OpenClaw 的原因，不再誤報「沒有代理」。文件補上：Claude Code 要新版、Gateway 執行中不能用 `--method cli` 登入、`memory index` 要在 Gateway 停止時跑；拒答評測寫上 ChatGPT 實測結果。
 - 移除誤提交的執行狀態檔 `secretary-state/usage-refresh.txt`（#32 時測試寫進 repo），測試改在暫存資料夾執行，`.gitignore` 擋 `secretary-state/`、`doctor-state/` 與 OpenClaw 記憶檔。
 - 用量總表會說出 OpenClaw 為什麼讀不到 Claude：Claude 只用 setup-token 登入時，OpenClaw 會把 Claude 整家略過、不報錯，祕書因此一天多沒拿到 Claude 讀數也沒察覺。現在每次自動讀取都列出沒回報的家與原因，Claude 讀數過期時附上手動補記的做法；原因與三種補法見 `docs/usage.md`。
