@@ -6,6 +6,7 @@
 
 ### Added
 
+- 架構決策紀錄 0016：廠商個人代理（ChatGPT dots、Claude Duet、Gemini agent）是同儕，我們定位為跨廠商控制台；設計會議紀錄與 `docs/data-boundary.md`「廠商 app 不在邊界內」一節。
 - 祕書背景程式可以在 Claude Code 登入到期前先換新，並等它寫完（`[quota] claude_login_renew`，預設關）。說明見 `docs/usage.md`。
 - 架構決策紀錄 0007–0012：私密用雲端模型、對話不是記憶與記憶範圍、付費通道主人開關、強模型配速與保留、廠商是設定、自製介面與北極星指標；README 圖與 `docs/architecture.md` 同步。
 - 主人的常設規則（筆電上整理）：額度讀數超過 1 小時就視為過期、不自動派工；祕書記下月費（待核對）與每次任務的開始／結束；本月合計超過 `budget_notice_usd` 主動提醒一次；`router.guarded` 派工前先重新讀額度。說明見 `docs/owner-budget-controls.md`。
