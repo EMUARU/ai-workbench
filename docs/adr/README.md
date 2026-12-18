@@ -18,3 +18,4 @@ Short records of decisions that shaped this project: the context, what was decid
 | [0012](0012-own-ui-and-north-star.md) | Own UI over the gateway; one north-star metric | Accepted (metric and order amended by 0013) |
 | [0013](0013-reliability-first-and-delivery-metric.md) | Reliability before UI breadth; on-time delivery with evidence is the primary metric | Accepted |
 | [0014](0014-vendor-native-first.md) | Use vendor-native agent features first; self-build only the cross-vendor layer | Accepted |
+| [0015](0015-digital-agency-guide-as-process-baseline.md) | Japan Digital Agency's AI-driven development guidebook is the process baseline | Accepted |
