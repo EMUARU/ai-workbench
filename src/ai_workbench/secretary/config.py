@@ -16,6 +16,7 @@ class SecretaryConfig:
     state_dir: str = "secretary-state"
     commitments_file: str = "secretary/commitments.jsonl"
     decisions_file: str = "secretary/decisions.jsonl"
+    work_file: str = "secretary/work.sqlite3"  # delegated tasks and their evidence
     incident_dir: str = ""
     doctor_state_dir: str = ""
     quota_ledger: str = ""
@@ -110,6 +111,7 @@ _SECTIONS = {
         "state_dir",
         "commitments_file",
         "decisions_file",
+        "work_file",
         "incident_dir",
         "doctor_state_dir",
         "quota_ledger",

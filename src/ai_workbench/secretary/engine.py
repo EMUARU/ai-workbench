@@ -36,6 +36,7 @@ BRIEF_ROWS_PER_SOURCE = 15
 SOURCE_TITLES = {
     "decision": "等你決定（已準備好）",
     "prep": "準備中",
+    "work": "交辦的工作",
     "calendar": "行程",
     "commitment": "答應過的事",
     "github": "GitHub",

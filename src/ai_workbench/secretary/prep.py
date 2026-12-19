@@ -65,7 +65,7 @@ else:
 
 
 @contextmanager
-def locked(path: Path) -> Iterator[None]:
+def locked(path: Path, wait_s: float | None = None) -> Iterator[None]:
     """Cross-process lock on ``<path>.lock``, held through an OS file lock.
 
     The operating system drops the lock when the holder exits or crashes, so there is
@@ -73,7 +73,7 @@ def locked(path: Path) -> Iterator[None]:
     someone else holds (GPT review of #101, P1). The lock file itself stays."""
     lock = path.with_name(path.name + ".lock")
     lock.parent.mkdir(parents=True, exist_ok=True)
-    deadline = time.monotonic() + LOCK_WAIT_S
+    deadline = time.monotonic() + (LOCK_WAIT_S if wait_s is None else wait_s)
     with lock.open("a+b") as fh:
         while True:
             try:
