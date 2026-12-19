@@ -61,7 +61,8 @@ def test_a_day_of_checkins_stays_within_bounds(stream, acks):
         if not out["fire"]:
             continue
         fps = _fps(sec, out["batch"])
-        shown = list({i.fingerprint: i for i in stream[k % len(stream)] if i.fingerprint in fps}.values())
+        batch = stream[k % len(stream)]
+        shown = list({i.fingerprint: i for i in batch if i.fingerprint in fps}.values())
         assert out["count"] <= CFG.max_items_per_push
         if out["quiet"]:
             assert all(i.urgency == Urgency.CRITICAL for i in shown)
