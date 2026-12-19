@@ -6,7 +6,9 @@ recommendation. Nothing here may interrupt the owner on its own.
 """
 
 import json
+import os
 import threading
+import time
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -406,3 +408,50 @@ def test_only_open_decisions_can_be_dropped_and_list_shows_every_option(cfg):
     store.answer(d.id, 1, MON_0959)
     with pytest.raises(KeyError):
         store.drop(d.id)
+
+
+# --- GPT review of #101 (P1): the store lock --------------------------------------
+
+
+def test_a_long_holder_keeps_the_lock_and_nobody_deletes_it(tmp_path, monkeypatch):
+    """A holder older than any staleness limit is not robbed, and its release does not
+    free someone else's lock. OS file locks end with the process, so no age rule."""
+    import threading
+
+    from ai_workbench.secretary import prep as prep_mod
+
+    monkeypatch.setattr(prep_mod, "LOCK_WAIT_S", 0.3)
+    path = tmp_path / "store.jsonl"
+    lock = path.with_name(path.name + ".lock")
+    inside, release, out = threading.Event(), threading.Event(), {}
+
+    def holder():
+        with prep_mod.locked(path):
+            inside.set()
+            release.wait(5)
+
+    th = threading.Thread(target=holder)
+    th.start()
+    assert inside.wait(5)
+    old = time.time() - 3600
+    os.utime(lock, (old, old))  # looks ancient
+    try:
+        with prep_mod.locked(path):
+            out["got"] = True
+    except TimeoutError:
+        out["got"] = False
+    release.set()
+    th.join(5)
+    assert out["got"] is False
+    with prep_mod.locked(path):  # free again after the holder left
+        pass
+
+
+def test_the_lock_is_free_after_an_exception(tmp_path):
+    from ai_workbench.secretary import prep as prep_mod
+
+    path = tmp_path / "store.jsonl"
+    with pytest.raises(RuntimeError), prep_mod.locked(path):
+        raise RuntimeError("boom")
+    with prep_mod.locked(path):
+        pass
