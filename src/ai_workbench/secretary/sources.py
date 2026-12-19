@@ -18,6 +18,7 @@ from ai_workbench.secretary.commitments import CommitmentStore
 from ai_workbench.secretary.config import SecretaryConfig
 from ai_workbench.secretary.model import Item, Urgency
 from ai_workbench.secretary.prep import DecisionStore, PrepState
+from ai_workbench.secretary.work import WorkStore
 
 Collector = Callable[[System, SecretaryConfig, datetime], list[Item]]
 
@@ -426,6 +427,26 @@ def preparations(system: System, cfg: SecretaryConfig, now: datetime) -> list[It
     ]
 
 
+RETURNS_TO_NAME = 3  # a task sent back this often is named in the brief
+
+
+def delegated_work(system: System, cfg: SecretaryConfig, now: datetime) -> list[Item]:
+    """Verified-and-delivered work waiting for the owner's OK, and work that keeps failing."""
+    items = []
+    for t in WorkStore(cfg.work_file).all().values():
+        if t.state == "delivered":
+            ev = t.evidence[-1] if t.evidence else {}
+            ran = "、".join(" ".join(c["argv"]) for c in ev.get("checks", []))
+            detail = f"在 {t.where}；驗收跑過：{ran}；ID {t.id}"
+            items.append(
+                Item("work", t.id, f"做好了，等你確認：{t.goal}", Urgency.INFO, detail=detail)
+            )
+        elif t.state in ("running", "executed") and t.returns >= RETURNS_TO_NAME:
+            title = f"退回 {t.returns} 次還沒過：{t.goal}"
+            items.append(Item("work", f"{t.id}:returns", title, Urgency.INFO, detail=f"ID {t.id}"))
+    return items
+
+
 COLLECTORS: dict[str, Collector] = {
     "budget": budget_notice,
     "github": github,
@@ -436,6 +457,7 @@ COLLECTORS: dict[str, Collector] = {
     "calendar": calendar,
     "decision": decisions,
     "prep": preparations,
+    "work": delegated_work,
 }
 
 

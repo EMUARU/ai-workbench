@@ -10,6 +10,7 @@
     commit add|list|done|drop|snooze
     prep tick|done KEY  prepared work: start what is due (drafts only), or report one finished
     decide add|list|answer|drop   decisions prepared for the owner (shown in briefs)
+    work add|check|start|executed|verify|deliver|accept|list|show   tasks done on evidence
     orders [--write AGENTS.md]   standing orders for the OpenClaw workspace
     usage [--refresh]  whole-service usage and spend in plain language
     usage quota PROVIDER WINDOW PCT [--reset ISO] [--source S]   add a reading
@@ -34,7 +35,7 @@ from zoneinfo import ZoneInfo
 
 from ai_workbench.doctor.system import RealSystem, System
 from ai_workbench.router import usage
-from ai_workbench.secretary import claude_login, jobs, orders, prep, push
+from ai_workbench.secretary import claude_login, jobs, orders, prep, push, work
 from ai_workbench.secretary.commitments import CommitmentStore, parse_when
 from ai_workbench.secretary.config import SecretaryConfig, load_config
 from ai_workbench.secretary.engine import Secretary, State
@@ -91,6 +92,27 @@ def _parser() -> argparse.ArgumentParser:
     an.add_argument("id")
     an.add_argument("choice", type=int)
     dsub.add_parser("drop").add_argument("id")
+    wk = sub.add_parser("work")
+    wsub = wk.add_subparsers(dest="action", required=True)
+    wa = wsub.add_parser("add")
+    wa.add_argument("goal")
+    wa.add_argument("--check", action="append", default=[])
+    wc = wsub.add_parser("check")
+    wc.add_argument("id")
+    wc.add_argument("check")
+    ws = wsub.add_parser("start")
+    ws.add_argument("id")
+    ws.add_argument("--executor", required=True)
+    we = wsub.add_parser("executed")
+    we.add_argument("id")
+    we.add_argument("--note", default="")
+    wsub.add_parser("verify").add_argument("id")
+    wd = wsub.add_parser("deliver")
+    wd.add_argument("id")
+    wd.add_argument("--where", required=True)
+    wsub.add_parser("accept").add_argument("id")
+    wsub.add_parser("list")
+    wsub.add_parser("show").add_argument("id")
     w = sub.add_parser("orders")
     w.add_argument("--write", metavar="AGENTS_MD")
     u = sub.add_parser("usage")
@@ -429,6 +451,42 @@ def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[in
             return 0, f"{args.id} → 不用決定了"
         except (KeyError, ValueError) as exc:
             return 1, str(exc.args[0])
+
+    if args.cmd == "work":
+        store = work.WorkStore(cfg.work_file)
+        local_now = now.astimezone(tz)
+        try:
+            if args.action == "add":
+                checks = [work.parse_check(c) for c in args.check]
+                t = store.add(args.goal, checks, local_now)
+                return 0, f"已建立 {t.id}：{t.goal}（{len(t.checks)} 個驗收條件）"
+            if args.action == "check":
+                t = store.add_check(args.id, work.parse_check(args.check), local_now)
+            elif args.action == "start":
+                t = store.start(args.id, args.executor, local_now)
+            elif args.action == "executed":
+                t = store.executed(args.id, local_now, args.note)
+            elif args.action == "verify":
+                t = work.verify(store, args.id, system, local_now)
+                ev = t.evidence[-1]
+                return (
+                    0 if ev["passed"] else 2
+                ), f"{t.id} 驗收{'通過' if ev['passed'] else '沒過，退回'}：{ev['why']}"
+            elif args.action == "deliver":
+                t = store.deliver(args.id, args.where, local_now)
+            elif args.action == "accept":
+                t = store.accept(args.id, local_now)
+            elif args.action == "list":
+                rows = store.all().values()
+                return 0, "\n".join(
+                    f"{t.id}  {t.state:9} {t.goal}" for t in rows if t.state != "accepted"
+                ) or "（沒有進行中的工作）"
+            else:
+                t = store.get(args.id)
+                return 0, json.dumps(t.__dict__, ensure_ascii=False, indent=1)
+        except (KeyError, ValueError) as exc:
+            return 1, str(exc.args[0])
+        return 0, f"{t.id} → {t.state}"
 
     block = orders.render(cfg)  # orders
     if args.write:

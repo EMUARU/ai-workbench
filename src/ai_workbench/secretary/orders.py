@@ -27,6 +27,14 @@ def _decisions(cfg: SecretaryConfig) -> str:
 - 選完的下一步若是對外動作，仍照下面「先問老闆」與「絕對不做」：
   沒有授權就只把東西準備好，讓老闆自己送出。
 
+### 交辦的工作要有證據
+
+- 交給子代理或其他模型的工作，動工前先建立並寫好驗收條件（可以跑的指令）：
+  `{cmd} work add "<目標>" --check "<指令>"`，再 `{cmd} work start <ID> --executor <誰>`。
+- 做完執行 `{cmd} work executed <ID>`，再由你執行 `{cmd} work verify <ID>`：
+  它自己跑驗收條件，沒有通過 verify 不能說完成，沒過就退回重做。
+- 通過後 `{cmd} work deliver <ID> --where <位置>`；老闆說可以才 `{cmd} work accept <ID>`。
+
 """
 
 

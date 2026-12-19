@@ -67,6 +67,27 @@ secretary decide add "<問題>" --option "<選項1>" --option "<選項2>" --reco
 secretary decide list | answer <ID> <選項> | drop <ID>
 ```
 
+## 驗收把關
+
+交辦出去的工作，只有**程式自己跑過驗收條件而且全部通過**才算完成（ADR 0020 第二步、#59）。做事的模型說「好了」不算。
+
+```text
+new → running → executed → verified → delivered → accepted
+                   ↑           │
+                   └── 沒過退回 ┘
+```
+
+- 驗收條件在動工前寫好（可以跑的指令，不經過 shell，不能含 `; & | < > $`），動工後不能改；有人改了紀錄檔，驗收直接不過。
+- `work verify` 自己跑每個條件，記下跑了什麼、結束碼和輸出的雜湊；沒有其他方法把工作標成通過。
+- 做好、送到的工作會出現在晨報「交辦的工作：做好了，等你確認」；退回 3 次還沒過也會點名。
+- 「接受」是老闆的話。現在由代理照老闆的回覆執行 `work accept`，還沒有只限老闆本人的通道（手機面板之後補）。
+
+```text
+secretary work add "<目標>" --check "<指令>" [--check ...]
+secretary work start <ID> --executor <誰> | executed <ID> | verify <ID>
+secretary work deliver <ID> --where <位置> | accept <ID> | list | show <ID>
+```
+
 ## 安裝（筆電）
 
 1. 複製範本到私有 repo 並修改：`config/templates/secretary.example.toml` → `ai-workbench-data/config/secretary.toml`
