@@ -26,3 +26,9 @@ This repository is public. It holds **code, templates and docs only**. Everythin
 Memory is not self-built (ADR 0002). OpenClaw's built-in memory keeps its files in the OpenClaw workspace on the laptop, with vector search on a local Ollama model so memory content does not leave the machine. This repo contains no memory code and no memory files; the only memory-related work here is the CI check above.
 
 記憶不自己寫，用 OpenClaw 內建（檔案在筆電的 OpenClaw 工作區，向量搜尋用本機 Ollama，內容不出筆電）。本 repo 沒有記憶程式、也不放記憶檔，只有上面的 CI 檢查。備份到私有 repo 並用 git-crypt 加密是第 4 週（issue #6）的工作，尚未完成。
+
+## Vendor apps are outside the boundary · 廠商 app 不在邊界內
+
+What the owner says in the vendors' own apps (ChatGPT, Claude, Gemini, Muse) and what their personal agents (ChatGPT dots, Claude Duet, Gemini agent) read through connectors goes into that vendor's memory and is not covered by our private mode (ADR 0016). Private matters go through our private agent only, and accounts used for private matters are not connected to vendor agents. Whether OpenClaw's ChatGPT-login calls also reach ChatGPT memory is not yet verified (laptop check).
+
+在廠商官方 app 裡說的話、廠商代理透過連接器讀到的資料，會進該廠商的記憶，不受我們私密模式保護。私密內容只走我們的 private agent；私密用途的帳號不要接到廠商代理。
