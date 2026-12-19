@@ -20,6 +20,7 @@ import json
 import math
 import os
 import re
+import sys
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -37,38 +38,55 @@ ROUTINE_KEYS = {"id", "title", "days", "at", "instructions"}
 _HHMM = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 _ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 LOCK_WAIT_S = 10.0
-LOCK_STALE_S = 60.0
 
 
 # --- locking --------------------------------------------------------------------------
 
 
+if sys.platform == "win32":  # pragma: no cover - exercised on the laptop
+    import msvcrt
+
+    def _try_lock(fh) -> None:
+        fh.seek(0)
+        msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+
+    def _unlock(fh) -> None:
+        fh.seek(0)
+        msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+
+else:
+    import fcntl
+
+    def _try_lock(fh) -> None:
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def _unlock(fh) -> None:
+        fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
+
 @contextmanager
 def locked(path: Path) -> Iterator[None]:
-    """Cross-process lock: an exclusive lock file next to ``path``. A lock older than
-    ``LOCK_STALE_S`` belongs to a crashed process and is taken over."""
+    """Cross-process lock on ``<path>.lock``, held through an OS file lock.
+
+    The operating system drops the lock when the holder exits or crashes, so there is
+    no age rule: a slow holder is never robbed, and releasing never frees a lock that
+    someone else holds (GPT review of #101, P1). The lock file itself stays."""
     lock = path.with_name(path.name + ".lock")
     lock.parent.mkdir(parents=True, exist_ok=True)
     deadline = time.monotonic() + LOCK_WAIT_S
-    while True:
-        try:
-            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            os.close(fd)
-            break
-        except FileExistsError:
+    with lock.open("a+b") as fh:
+        while True:
             try:
-                if time.time() - lock.stat().st_mtime > LOCK_STALE_S:
-                    lock.unlink(missing_ok=True)
-                    continue
-            except FileNotFoundError:
-                continue
-            if time.monotonic() > deadline:
-                raise TimeoutError(f"{lock} is held by another process") from None
-            time.sleep(0.02)
-    try:
-        yield
-    finally:
-        lock.unlink(missing_ok=True)
+                _try_lock(fh)
+                break
+            except OSError:
+                if time.monotonic() > deadline:
+                    raise TimeoutError(f"{lock} is held by another process") from None
+                time.sleep(0.02)
+        try:
+            yield
+        finally:
+            _unlock(fh)
 
 
 def _write_json(path: Path, data: dict) -> None:
