@@ -16,6 +16,7 @@ class SecretaryConfig:
     state_dir: str = "secretary-state"
     commitments_file: str = "secretary/commitments.jsonl"
     decisions_file: str = "secretary/decisions.jsonl"
+    work_file: str = "secretary/work.sqlite3"  # delegated tasks and their evidence
     incident_dir: str = ""
     doctor_state_dir: str = ""
     quota_ledger: str = ""
@@ -95,6 +96,12 @@ class SecretaryConfig:
     # [quota]
     claude_login_renew: bool = False  # renew the Claude Code sign-in before it expires
 
+    # [persona]  display names only (ADR 0020); empty = today's 祕書/老闆 text
+    theme: str = ""  # default | manor | office
+    owner_title: str = ""  # how the team addresses the owner (empty: 老闆)
+    names: dict[str, str] = field(default_factory=dict)  # role id -> own name
+    persona_section_ok: bool = True  # False: [persona] was not a table (falls back)
+
 
 _SECTIONS = {
     "paths": {
@@ -104,6 +111,7 @@ _SECTIONS = {
         "state_dir",
         "commitments_file",
         "decisions_file",
+        "work_file",
         "incident_dir",
         "doctor_state_dir",
         "quota_ledger",
@@ -144,6 +152,7 @@ _SECTIONS = {
     },
     "rules": {"auto", "ask", "never"},
     "prep": {"prep_enabled", "prep_hours", "brief_times", "prep_routines"},
+    "persona": {"theme", "owner_title", "names"},
 }
 
 
@@ -157,6 +166,11 @@ def load_config(path: str | Path | None) -> SecretaryConfig:
         allowed = _SECTIONS.get(section)
         if allowed is None:
             raise ValueError(f"unknown section [{section}]")
+        if section == "persona" and not isinstance(values, dict):
+            cfg.persona_section_ok = False  # ADR 0020: an invalid persona falls back
+            continue
+        if not isinstance(values, dict):
+            raise ValueError(f"[{section}] must be a table, not {type(values).__name__}")
         for key, value in values.items():
             if key not in allowed:
                 raise ValueError(f"unknown key {section}.{key}")

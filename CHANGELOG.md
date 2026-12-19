@@ -7,6 +7,7 @@
 ### Added
 
 - `docs/router-per-turn.md`（#88）：每輪對話經 OpenClaw `before_model_resolve` 走分派規則的研究。結論是自己寫薄外掛、讀 `router` 先寫好的檔案；證明不用過期讀數、延遲有上限（要設 hook 逾時，預設沒有）、出錯回到原模型、不進付費通道；列出筆電要確認的四件事。
+- `docs/usage.md` 新增「OpenUsage 的讀法能不能搬」（#79）：Claude、ChatGPT 不搬，Muse 值得搬但要先在筆電確認 token；搬的時候金鑰不落地、缺的窗口記成不明；Claude 用量端點每小時約 30 次的讀取上限與設定下限。
 - 祕書打擾次數寫成上限並加性質測試（`docs/secretary.md`「打擾的上限」）：一天最多 48 次、安靜時段只推非常緊急、沒確認的事每 120 分鐘才重推（一晚最多 5 次）。修正：同一件事重複出現時會推兩行並擠掉別的事，現在只佔一格。
 - 「私密不會流到一般」寫成不變量並加性質測試（`tests/test_scopes_invariant.py`）。`scopes audit` 新增 `private-writes` 規則：私密代理的檔案工具能寫到自己工作區外（例如存進一般的 `MEMORY.md`）就報錯，之前只檢查一般讀私密這個方向。
 - 守門 hook 用性質測試驗證：已知要擋的指令包進 13 種 shell 寫法仍會擋（`tests/test_guard_bypass.py`）。修正兩個繞過：`eval '…'` 沒拆開檢查；`python -m ai_workbench.router.lane --config r.toml on`（選項放在 `on` 前面）可以打開付費通道，hook 和權限規則都沒擋。
@@ -17,7 +18,9 @@
 - 架構決策紀錄 0016：廠商個人代理（ChatGPT dots、Claude Duet、Gemini agent）是同儕，我們定位為跨廠商控制台；設計會議紀錄與 `docs/data-boundary.md`「廠商 app 不在邊界內」一節。
 - 「祕書」改成「服侍團隊」：老闆只跟總管說話，總管負責把事做完；資源、專員、驗收、權限、維運是有固定代號與程式底線的職責；名字、溝通、主動程度、授權可自訂，主題只改名字。實作順序：主動準備 → 驗收把關 → 名字與主題。動工前的可行性證明（額度上界、核准／驗收／私密不變量、每天打斷上限）在 `docs/proofs/service-team.md`，由 `tests/test_service_team_design.py` 機器檢查。ADR 0020 與 `docs/service-team.md`，程式行為不變。
 - 每天打擾上限（ADR 0020，`[checkin] max_interrupts_per_day`／`max_critical_per_day`，預設 3／2）：普通事項不再單獨推播，等晨報或晚間收尾；急件與「等不到下一則回報」的事各有每日次數，安靜時段只用緊急額度；被擋下的事留到下一則回報，不會漏。兩個都設 0 恢復舊行為。
+- 驗收把關（ADR 0020 第二步、#59）：`secretary work`。交辦的工作要先寫好可執行的驗收條件，動工後不能改；`work verify` 自己跑全部條件，全過才是「通過」，沒過退回；狀態只能依序 new → running → executed → verified → delivered → accepted。做好的工作與退回 3 次的工作會進晨報。所有狀態變化由同一個規則函式在寫入與重讀時檢查；紀錄存在 SQLite，每次寫入是一個交易；驗收在建立時的資料夾執行，結果一筆寫入並綁定回報次數與登記，可選擇用產出檔的 SHA-256 綁定交付；紀錄對不上就停下等老闆看。
 - 主動準備（ADR 0020 第一步，`[prep]`，預設關）：有期限的承諾在期限前最後一則晨報或晚間收尾之前「準備時間＋一次檢查間隔」開始準備（實際時區換算），固定工作（例如每週一、四用 `tw-job-scout` 找工作）照時間開始；只做草稿，結果是一個有選項和推薦的決定，放進晨報或晚間收尾，不另外推播；沒回報的準備會在晨報點名；多個程序同時寫也不會重複開工或弄丟紀錄。新指令 `secretary prep`、`secretary decide`。
+- 服侍團隊的名字與主題：`secretary.toml` 新增 `[persona]`（主題 default／manor／office、從固定清單選怎麼稱呼老闆、自訂名字只用在推播與晨報標題），常設規則的身分只用主題職稱；不寫就和以前一樣，寫錯整段不套用；`secretary orders --check` 檢查已安裝的規則；`secretary jobs` 比對排程時間與時區、先建新的再刪舊的，移除失敗時收回新的，不會疊出重複或弄丟排程（ADR 0020）。
 - 祕書背景程式可以在 Claude Code 登入到期前先換新，並等它寫完（`[quota] claude_login_renew`，預設關）。說明見 `docs/usage.md`。
 - 架構決策紀錄 0007–0012：私密用雲端模型、對話不是記憶與記憶範圍、付費通道主人開關、強模型配速與保留、廠商是設定、自製介面與北極星指標；README 圖與 `docs/architecture.md` 同步。
 - 以日本數位廳《AI 駆動開発実践ガイドブック》v1.0（2026-12-17）為流程依據：逐章對照表 `docs/dg-guidebook-mapping.md` 與 ADR 0015（#71）。

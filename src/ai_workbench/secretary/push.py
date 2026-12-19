@@ -14,6 +14,7 @@ import json
 import urllib.request
 from collections.abc import Callable
 
+from ai_workbench.secretary import persona as _persona
 from ai_workbench.secretary.config import SecretaryConfig
 
 Sender = Callable[[str, bytes, dict[str, str], float], int]
@@ -63,12 +64,21 @@ def send(cfg: SecretaryConfig, title: str, priority: int = 3) -> bool:
     return 200 <= status < 300
 
 
-def checkin_title(count: int, urgent: int, critical: int) -> tuple[str, int]:
+def checkin_title(
+    count: int, urgent: int, critical: int, persona: _persona.Persona = _persona.LEGACY
+) -> tuple[str, int]:
+    who = persona.chief
     if critical:
-        return f"祕書：{count} 件新事，{critical} 件非常緊急", 5
+        return f"{who}：{count} 件新事，{critical} 件非常緊急", 5
     if urgent:
-        return f"祕書：{count} 件新事，{urgent} 件急", 4
-    return f"祕書：{count} 件新事", 3
+        return f"{who}：{count} 件新事，{urgent} 件急", 4
+    return f"{who}：{count} 件新事", 3
 
 
-BRIEF_TITLES = {"morning": "祕書：晨報", "evening": "祕書：晚間收尾", "weekly": "祕書：週回顧"}
+BRIEF_KINDS = {"morning": "晨報", "evening": "晚間收尾", "weekly": "週回顧"}
+# Today's titles, kept for callers that have no persona.
+BRIEF_TITLES = {kind: f"{_persona.LEGACY_CHIEF}：{label}" for kind, label in BRIEF_KINDS.items()}
+
+
+def brief_title(kind: str, persona: _persona.Persona = _persona.LEGACY) -> str:
+    return f"{persona.chief}：{BRIEF_KINDS[kind]}"
