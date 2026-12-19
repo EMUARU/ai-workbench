@@ -4,8 +4,9 @@ Short records of decisions that shaped this project: the context, what was decid
 
 ## Start here
 
-The current direction is in three records. Read them first; the rest explain how we got there.
+The current direction is in four records. Read them first; the rest explain how we got there.
 
+- [0019](0019-position-as-a-product.md): who the product is for, the problem, the value, one user first.
 - [0017](0017-zero-based-2027-strategy.md): what the product is in 2027, the roadmap, and the stop rules.
 - [0018](0018-boss-layer-above-orca.md): we are the boss layer above Orca and OpenClaw, not a rebuild of them.
 - [0013](0013-reliability-first-and-delivery-metric.md): the primary metric, on-time delivery with evidence.
@@ -32,6 +33,7 @@ The current direction is in three records. Read them first; the rest explain how
 | [0016](0016-vendor-personal-agents-are-peers.md) | Vendor personal agents are peers; we are the cross-vendor control plane | Accepted (headline amended by 0017) |
 | [0017](0017-zero-based-2027-strategy.md) | Zero-based 2027 strategy: evidence-backed work across vendors within subscription limits | Accepted |
 | [0018](0018-boss-layer-above-orca.md) | Be the owner's boss layer above Orca, not a rebuild of it | Accepted |
+| [0019](0019-position-as-a-product.md) | Position the project as a product, one user first | Accepted |
 
 ## Plans that were dropped
 
