@@ -6,6 +6,7 @@
 
 ### Added
 
+- `docs/router-per-turn.md`（#88）：每輪對話經 OpenClaw `before_model_resolve` 走分派規則的研究。結論是自己寫薄外掛、讀 `router` 先寫好的檔案；證明不用過期讀數、延遲有上限（要設 hook 逾時，預設沒有）、出錯回到原模型、不進付費通道；列出筆電要確認的四件事。
 - 祕書打擾次數寫成上限並加性質測試（`docs/secretary.md`「打擾的上限」）：一天最多 48 次、安靜時段只推非常緊急、沒確認的事每 120 分鐘才重推（一晚最多 5 次）。修正：同一件事重複出現時會推兩行並擠掉別的事，現在只佔一格。
 - 「私密不會流到一般」寫成不變量並加性質測試（`tests/test_scopes_invariant.py`）。`scopes audit` 新增 `private-writes` 規則：私密代理的檔案工具能寫到自己工作區外（例如存進一般的 `MEMORY.md`）就報錯，之前只檢查一般讀私密這個方向。
 - 守門 hook 用性質測試驗證：已知要擋的指令包進 13 種 shell 寫法仍會擋（`tests/test_guard_bypass.py`）。修正兩個繞過：`eval '…'` 沒拆開檢查；`python -m ai_workbench.router.lane --config r.toml on`（選項放在 `on` 前面）可以打開付費通道，hook 和權限規則都沒擋。

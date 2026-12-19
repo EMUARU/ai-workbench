@@ -100,3 +100,7 @@ API 帳號（`kind = "api"`）一定要有 `monthly_cap_usd`，沒有上限、�
 ## 讀數從哪來
 
 同一份 `quota-daily.csv`，見 [usage.md](usage.md)。Claude 目前要手動記，讀數過期時分派規則會保守地不派給 Claude。
+
+## 每輪對話
+
+聊天的每一輪也想走這些規則，研究見 [router-per-turn.md](router-per-turn.md)（#88，尚未實作）。
