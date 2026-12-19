@@ -1,6 +1,6 @@
 # 0013. Reliability before UI breadth; primary metric is on-time delivery with evidence
 
-- Status: Accepted (2026-12-13)
+- Status: Accepted (2026-12-13). The Hermes Agent plan (preview and February A/B) was cancelled by [0017](0017-zero-based-2027-strategy.md); the metric and the reliability-first order still stand.
 - Amends: [0012](0012-own-ui-and-north-star.md) (metric and first-slice order)
 
 ## Context
