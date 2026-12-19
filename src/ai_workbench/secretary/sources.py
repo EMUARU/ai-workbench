@@ -401,16 +401,25 @@ def budget_notice(system: System, cfg: SecretaryConfig, now: datetime) -> list[I
 
 def decisions(system: System, cfg: SecretaryConfig, now: datetime) -> list[Item]:
     """Prepared decisions wait for the next brief; they never push on their own."""
+    if not cfg.prep_enabled:
+        return []
+    store = DecisionStore(cfg.decisions_file)
     items = []
-    for d in DecisionStore(cfg.decisions_file).open():
+    for d in store.open():
         options = "／".join(f"{n}. {o}" for n, o in enumerate(d.options, 1))
         detail = f"{options}；推薦：{d.options[d.recommend - 1]}；ID {d.id}"
         items.append(Item("decision", d.id, d.question, Urgency.INFO, detail=detail))
+    broken = store.broken()
+    if broken:
+        title = f"決定紀錄有 {broken} 行讀不懂，已略過（{cfg.decisions_file}）"
+        items.append(Item("secretary", "decisions-broken", title, Urgency.INFO))
     return items
 
 
 def preparations(system: System, cfg: SecretaryConfig, now: datetime) -> list[Item]:
     """A preparation that never reported back is said out loud, not silently lost."""
+    if not cfg.prep_enabled:
+        return []
     return [
         Item("prep", key, f"準備超過 {cfg.prep_hours:g} 小時沒有回報：{key}", Urgency.INFO)
         for key, _ in PrepState(cfg).silent(cfg, now)

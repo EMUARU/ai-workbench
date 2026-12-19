@@ -372,33 +372,56 @@ def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[in
     if args.cmd == "prep":
         state = prep.PrepState(cfg)
         if args.action == "done":
-            state.mark_done(args.key, now)
+            try:
+                state.mark_done(args.key, now)
+            except KeyError as exc:
+                return 1, str(exc.args[0])
             return 0, f"已記錄 {args.key} 準備完成"
         if not cfg.prep_enabled:
             return 0, json.dumps({"enabled": False, "started": []})
-        started = []
-        for job in prep.due_jobs(cfg, now, state.load()["started"]):
-            # Not recorded when OpenClaw is down, so the next tick tries again.
-            if hand_to_agent(system, cfg, prep.prep_message(job, cfg.self_command)):
-                state.mark_started(job.key, now)
+        try:
+            jobs_now = prep.due_jobs(cfg, now, state.load()["started"])
+        except ValueError as exc:
+            return 1, f"[prep] 設定有誤：{exc}"
+        started, failed = [], []
+        for job in jobs_now:
+            # Claim first: a second watcher or a manual tick cannot start it twice, and a
+            # crash after the handoff leaves it started (named in the brief), not repeated.
+            if not state.claim(job.key, now):
+                continue
+            try:
+                ok = hand_to_agent(system, cfg, prep.prep_message(job, cfg.self_command))
+            except Exception:  # noqa: BLE001 - one bad handoff must not stop the others
+                ok = False
+            if ok:
                 started.append(job.key)
-        return 0, json.dumps({"enabled": True, "started": started}, ensure_ascii=False)
+            else:
+                state.unclaim(job.key)  # OpenClaw did not take it: try again next tick
+                failed.append(job.key)
+        out = {"enabled": True, "started": started, "failed": failed}
+        return 0, json.dumps(out, ensure_ascii=False)
 
     if args.cmd == "decide":
         store = prep.DecisionStore(cfg.decisions_file)
         local_now = now.astimezone(tz)
         try:
             if args.action == "add":
+                state = prep.PrepState(cfg)
+                if args.prep and args.prep not in state.load()["started"]:
+                    return 1, f"沒有開始過的準備：{args.prep}"
                 d = store.add(args.question, args.option, args.recommend, local_now, args.prep)
                 if args.prep:
-                    prep.PrepState(cfg).mark_done(args.prep, now)
+                    state.mark_done(args.prep, now)
                 return 0, f"已記下 {d.id}，會放進下一則晨報或晚間收尾"
             if args.action == "list":
-                rows = store.open()
-                return 0, "\n".join(
-                    f"{d.id}  {d.question}  推薦 {d.recommend}. {d.options[d.recommend - 1]}"
-                    for d in rows
-                ) or "（沒有等你決定的事）"
+                rows = []
+                for d in store.open():
+                    opts = "　".join(
+                        f"{n}. {o}" + ("（推薦）" if n == d.recommend else "")
+                        for n, o in enumerate(d.options, 1)
+                    )
+                    rows.append(f"{d.id}  {d.question}  {opts}")
+                return 0, "\n".join(rows) or "（沒有等你決定的事）"
             if args.action == "answer":
                 d = store.answer(args.id, args.choice, local_now)
                 return 0, f"{d.id} → 選 {d.answer}. {d.options[d.answer - 1]}"
