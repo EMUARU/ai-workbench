@@ -63,6 +63,14 @@ The team agrees the word is wrong, for three reasons beyond taste:
 - Risk: role names tempt building six agents. They are labels on responsibilities; a new agent needs its own decision.
 - Unverified: whether the owner feels served. After two weeks of use, compare with the secretary period on the 0013 metric, owner follow-ups needed, useful work started before the owner asked, unnecessary interruptions, and wrong "done" claims (target zero); and ask the owner one question: "Does it feel like a team takes care of your work, or like you manage AI tools yourself?"
 
+## Feasibility proof
+
+The owner's standing rule (2026-12-19): imagine the scenario, then prove the design feasible before building. [docs/proofs/service-team.md](../proofs/service-team.md) does this for the first real task, a job search with the existing `tw-job-scout` skill, and `tests/test_service_team_design.py` checks it by machine:
+
+- **Quota:** the platform's share of an account stays at or below `stop - reserve + k*c_max` whatever the owner does (Claude 40%, ChatGPT 50%, plus one task). This is checked with the real router limits. The owner always keeps the rest. If work does not fit, it is postponed, never overspent. Per-task costs are unverified until the first week's ledger readings.
+- **Invariants I1-I4** (outward actions approved, done only by independent evidence, private stays private, only the owner accepts) hold by induction. An exhaustive search of the role state machine finds no violation, and removing any one of the seven guards produces a counterexample. The proof assumes specialists hold no outward credentials (A1), which needs a laptop check.
+- **Interruptions:** at most `2 + D + C` per day (default 7; quiet hours at most C), no decision is dropped, and decisions prepared one brief-gap ahead of their deadline need no interruption at all.
+
 ## Review
 
 - Cross-vendor review (ADR 0005): GPT (`gpt-6.3-astra`, Codex CLI 0.174.0, read-only), 2026-12-19, verdict *accept with changes*. Adopted: responsibilities separate from components with stable ids (3); outcome ownership and initiative (2); separate enforcement inside permissions (3); standing authority counts as agreement (4); four work states (5); explanations from records (6); four customization layers, themes cosmetic only (7); job names kept, fixing a contradiction in the first draft (8); regression tests (9); broader success measures (Consequences).

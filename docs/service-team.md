@@ -46,6 +46,10 @@
 | 辦公室 | 幕僚長 | 財務 | 專員 | 品管 | 權限 | 資訊 |
 | 自訂 | 自己取 | | | | | |
 
+## 可行性證明
+
+額度上下界、不變量、打斷上限的證明與機器檢查：[proofs/service-team.md](proofs/service-team.md)。
+
 ## 不變的東西
 
 - 程式內部名稱不改：Python 套件 `ai_workbench.secretary`、`secretary` 指令、`secretary.toml`、排程名稱照舊，筆電上已經在跑的不會壞。只改老闆讀得到的文字。
