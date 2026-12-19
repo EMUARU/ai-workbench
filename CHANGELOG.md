@@ -7,6 +7,7 @@
 ### Added
 
 - 付費備用通道的月上限寫成不變量與定理（`docs/refusal-lane.md`「上限的證明」）並加性質測試。修正兩個會超過上限的漏洞：月中換通道服務名會重新算一份上限（現在加總所有通道服務）；負數金額會抵銷花費（現在當成已達上限）。
+- 架構決策紀錄 0016：廠商個人代理（ChatGPT dots、Claude Duet、Gemini agent）是同儕，我們定位為跨廠商控制台；設計會議紀錄與 `docs/data-boundary.md`「廠商 app 不在邊界內」一節。
 - 祕書背景程式可以在 Claude Code 登入到期前先換新，並等它寫完（`[quota] claude_login_renew`，預設關）。說明見 `docs/usage.md`。
 - 架構決策紀錄 0007–0012：私密用雲端模型、對話不是記憶與記憶範圍、付費通道主人開關、強模型配速與保留、廠商是設定、自製介面與北極星指標；README 圖與 `docs/architecture.md` 同步。
 - 以日本數位廳《AI 駆動開発実践ガイドブック》v1.0（2026-12-17）為流程依據：逐章對照表 `docs/dg-guidebook-mapping.md` 與 ADR 0015（#71）。
