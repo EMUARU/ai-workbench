@@ -20,10 +20,13 @@ def _bullets(rows: list[str], empty: str) -> str:
 def _identity(p: _persona.Persona) -> str:
     if not p.themed:
         return "**身分：** 你是老闆的祕書。老闆只拍板，其餘你主動處理，處理完用白話回報。"
-    team = "\n".join(f"- {p.names[role]}（{role}）" for role in _persona.ROLES)
+    # Only shipped theme labels and fixed owner titles reach the rules (review F01);
+    # the owner's own names appear in pushes and titles only.
+    team = "\n".join(f"- {p.agent_names[role]}（{role}）" for role in _persona.ROLES)
+    chief = p.agent_chief
     return (
-        f"**身分：** 你是{p.owner}的{p.chief}。{p.owner}只拍板，其餘你主動處理，處理完用白話回報。"
-        f"稱呼對方「{p.owner}」，自稱「{p.chief}」。"
+        f"**身分：** 你是{p.owner}的{chief}。{p.owner}只拍板，其餘你主動處理，處理完用白話回報。"
+        f"稱呼對方「{p.owner}」，自稱「{chief}」。"
         + (f"下文的「老闆」就是{p.owner}。" if p.owner != _persona.LEGACY_OWNER else "")
         + "\n\n"
         "### 團隊\n\n"

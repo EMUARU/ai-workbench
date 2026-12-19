@@ -109,10 +109,16 @@ def sync(system: System, cfg: SecretaryConfig, recreate: bool = False) -> tuple[
     log = [f"現有排程 {len(jobs)} 個"]
     code = 0
 
-    def remove(ids: list[str], label: str) -> None:
+    def remove(ids: list[str], label: str) -> bool:
+        nonlocal code
+        ok = True
         for jid in ids:
-            system.run([cfg.openclaw, "automations", "remove", jid], 120)
-            log.append(f"已移除{label}：{jid}")
+            if system.run([cfg.openclaw, "automations", "remove", jid], 120).rc == 0:
+                log.append(f"已移除{label}：{jid}")
+            else:
+                code, ok = 1, False
+                log.append(f"移除失敗{label}：{jid}")
+        return ok
 
     for old in OLD_NAMES:
         remove(by_name.get(_norm(old), []), f"舊的 {old}")
@@ -124,7 +130,8 @@ def sync(system: System, cfg: SecretaryConfig, recreate: bool = False) -> tuple[
                 remove(ids[1:], f"重複的 {name}")
             log.append(f"已存在，略過：{name}")
             continue
-        remove(ids, f" {name}")
+        if not remove(ids, f" {name}"):
+            continue  # adding now would leave two of the same schedule
         res = system.run(
             [
                 cfg.openclaw, "automations", "add", "--name", name,

@@ -102,7 +102,8 @@ OpenClaw 2026.12.8 的事件推播只送給「已配對」裝置，但用 Tailsc
 | `manor` | 執事 | 管家 | 女僕 | 侍從長 | 門房 | 工匠 |
 | `office` | 幕僚長 | 財務 | 專員 | 品管 | 權限 | 資訊 |
 
-- `owner_title` 是團隊怎麼稱呼你；`[persona.names]` 可以只改某個職責的名字（例如 `chief_of_staff = "阿福"`）。
+- `owner_title` 是團隊怎麼稱呼你，從「老闆、主人、老大、大人」選一個；只寫它也會套用 `default` 主題（總管）。
+- `[persona.names]` 可以替某個職責另外取名（例如 `chief_of_staff = "阿福"`）：1–12 個文字或數字，中間可有單一空格或「·」。自己取的名字**只出現在推播與晨報標題**；代理的常設規則裡一律用主題的職稱，這樣自由文字不會變成代理的指令。
 - 會變的只有：推播標題（「執事：3 件新事」）、晨報等標題、`secretary orders` 產生的身分那一段。權限、預算、分派、驗收、記憶範圍、排程名稱都不讀它。
-- 不寫 `[persona]` 就跟以前一樣叫「祕書」。名字只能是 1–12 個文字或數字；寫錯（不認得的主題、職責或含符號、換行的名字）整段不套用，`secretary orders` 會在錯誤輸出說原因。
-- 改完重跑 `secretary orders --write <AGENTS.md>`。
+- 不寫 `[persona]` 就跟以前一樣叫「祕書」。寫錯（不認得的主題或職責、型別不對、含符號或看起來空白的名字）整段不套用，`secretary orders` 會在錯誤輸出說原因；`[persona]` 本身不是表格則是設定錯誤。
+- 改完重跑 `secretary orders --write <AGENTS.md>`；`secretary orders --check <AGENTS.md>` 會在檔案和設定不一致時回傳 1。

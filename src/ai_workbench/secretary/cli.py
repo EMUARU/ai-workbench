@@ -75,6 +75,7 @@ def _parser() -> argparse.ArgumentParser:
     sn.add_argument("--due", required=True)
     w = sub.add_parser("orders")
     w.add_argument("--write", metavar="AGENTS_MD")
+    w.add_argument("--check", metavar="AGENTS_MD", help="exit 1 if the file is out of date")
     u = sub.add_parser("usage")
     u.add_argument("--refresh", action="store_true", help="read OpenClaw first (about 3 min)")
     usub = u.add_subparsers(dest="action")
@@ -353,6 +354,12 @@ def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[in
     for problem in persona.from_config(cfg).problems:
         # the block above already fell back to 祕書/老闆; say why
         print(f"persona 設定沒套用：{problem}", file=sys.stderr, flush=True)
+    if args.check:
+        path = Path(args.check)
+        current = path.read_text(encoding="utf-8") if path.exists() else ""
+        if orders.splice(current, block) == current:
+            return 0, f"{path} 是最新的"
+        return 1, f"{path} 和設定不一致，請執行 secretary orders --write {path}"
     if args.write:
         path = Path(args.write)
         current = path.read_text(encoding="utf-8") if path.exists() else ""

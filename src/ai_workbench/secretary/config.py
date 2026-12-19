@@ -143,6 +143,8 @@ def load_config(path: str | Path | None) -> SecretaryConfig:
         allowed = _SECTIONS.get(section)
         if allowed is None:
             raise ValueError(f"unknown section [{section}]")
+        if not isinstance(values, dict):
+            raise ValueError(f"[{section}] must be a table, not {type(values).__name__}")
         for key, value in values.items():
             if key not in allowed:
                 raise ValueError(f"unknown key {section}.{key}")
