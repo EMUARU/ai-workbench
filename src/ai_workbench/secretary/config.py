@@ -15,6 +15,7 @@ class SecretaryConfig:
     self_command: str = "secretary"  # how the agent calls this CLI (shim path)
     state_dir: str = "secretary-state"
     commitments_file: str = "secretary/commitments.jsonl"
+    decisions_file: str = "secretary/decisions.jsonl"
     incident_dir: str = ""
     doctor_state_dir: str = ""
     quota_ledger: str = ""
@@ -81,6 +82,12 @@ class SecretaryConfig:
     ask: list[str] = field(default_factory=list)
     never: list[str] = field(default_factory=list)
 
+    # [prep]  prepared work (ADR 0020): drafts before deadlines, decisions in briefs
+    prep_enabled: bool = False
+    prep_hours: float = 4.0  # upper bound on how long one preparation takes
+    brief_times: list[str] = field(default_factory=lambda: ["08:30", "21:00"])  # jobs.py
+    prep_routines: list[dict] = field(default_factory=list)
+
     # [quota]
     claude_login_renew: bool = False  # renew the Claude Code sign-in before it expires
 
@@ -98,6 +105,7 @@ _SECTIONS = {
         "self_command",
         "state_dir",
         "commitments_file",
+        "decisions_file",
         "incident_dir",
         "doctor_state_dir",
         "quota_ledger",
@@ -130,6 +138,7 @@ _SECTIONS = {
         "ntfy_message",
     },
     "rules": {"auto", "ask", "never"},
+    "prep": {"prep_enabled", "prep_hours", "brief_times", "prep_routines"},
     "persona": {"theme", "owner_title", "names"},
 }
 

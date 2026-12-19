@@ -23,6 +23,8 @@ from ai_workbench.secretary.model import Item, Urgency
 TOLD_KEEP_DAYS = 14
 
 SOURCE_TITLES = {
+    "decision": "等你決定（已準備好）",
+    "prep": "準備中",
     "calendar": "行程",
     "commitment": "答應過的事",
     "github": "GitHub",
@@ -116,6 +118,7 @@ class Secretary:
         floor = Urgency.CRITICAL if quiet else Urgency.NORMAL
         skip = set(self.state.told) | self._pending_fps()
         fresh = [i for i in items if i.urgency >= floor and i.fingerprint not in skip]
+        fresh = list({i.fingerprint: i for i in fresh}.values())  # each thing once
         if not fresh:
             return {"fire": False, "quiet": quiet}
         fresh.sort(key=lambda i: (-i.urgency, i.when or "~"))
