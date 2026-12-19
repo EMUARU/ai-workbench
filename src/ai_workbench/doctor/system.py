@@ -42,7 +42,7 @@ class HttpResult:
 
 
 class System(Protocol):
-    def run(self, cmd: list[str], timeout_s: float) -> CmdResult: ...
+    def run(self, cmd: list[str], timeout_s: float, cwd: str | None = None) -> CmdResult: ...
     def launch(self, cmd: list[str]) -> CmdResult: ...
     def http_get(self, url: str, timeout_s: float) -> HttpResult: ...
     def disk_free_gb(self, path: str) -> float | None: ...
@@ -73,14 +73,16 @@ def kill_tree(proc: subprocess.Popen) -> None:
 class RealSystem:
     """The real machine."""
 
-    def run(self, cmd: list[str], timeout_s: float) -> CmdResult:
-        exe = shutil.which(cmd[0]) or (cmd[0] if Path(cmd[0]).exists() else None)
+    def run(self, cmd: list[str], timeout_s: float, cwd: str | None = None) -> CmdResult:
+        local = Path(cwd or ".") / cmd[0]
+        exe = shutil.which(cmd[0]) or (str(local) if local.exists() else None)
         if exe is None:
             return CmdResult(-1, err=f"not found: {cmd[0]}")
         start = time.monotonic()
         try:
             proc = subprocess.Popen(  # noqa: S603
                 [exe, *cmd[1:]],
+                cwd=cwd,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,

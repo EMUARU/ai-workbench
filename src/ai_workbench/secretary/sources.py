@@ -433,8 +433,8 @@ RETURNS_TO_NAME = 3  # a task sent back this often is named in the brief
 def delegated_work(system: System, cfg: SecretaryConfig, now: datetime) -> list[Item]:
     """Verified-and-delivered work waiting for the owner's OK, and work that keeps failing."""
     items = []
-    store = WorkStore(cfg.work_file)
-    for t in store.all().values():
+    snap = WorkStore(cfg.work_file).snapshot()
+    for t in snap.tasks.values():
         if t.problems:
             title = f"工作紀錄有問題，先停下：{t.goal}"
             items.append(Item("work", f"{t.id}:problem", title, Urgency.INFO, detail=f"ID {t.id}"))
@@ -448,8 +448,8 @@ def delegated_work(system: System, cfg: SecretaryConfig, now: datetime) -> list[
         elif t.state in ("running", "executed") and t.returns >= RETURNS_TO_NAME:
             title = f"退回 {t.returns} 次還沒過：{t.goal}"
             items.append(Item("work", f"{t.id}:returns", title, Urgency.INFO, detail=f"ID {t.id}"))
-    if store.broken_lines or store.orphans:
-        n = store.broken_lines + len(store.orphans)
+    if snap.broken or snap.orphans:
+        n = snap.broken + len(snap.orphans)
         items.append(Item("work", "work:broken", f"工作紀錄有 {n} 筆看不懂", Urgency.INFO))
     return items
 

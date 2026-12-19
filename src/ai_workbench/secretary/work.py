@@ -19,15 +19,21 @@ and when the log is read back. Each event names what happened (``start``, ``exec
   refuses a different place or a file changed since.
 - ``accepted`` is the owner's word, recorded by the agent with a pointer to the reply.
 - Only ``verify`` claims a task and records results; the store has no public way to.
-- A line in the middle of the log that cannot be read stops all writes until it is
-  repaired; a line cut off at the very end (a crash mid-write) is marked and tolerated.
+- Events live in one SQLite table, appended inside ``BEGIN IMMEDIATE`` transactions:
+  the check, the reduce and the insert are one atomic step, a crash leaves no half
+  line, and the database's own locking replaces lock files. An unreadable or
+  unattributable row stops all writes until it is repaired. Keep the file on a local
+  disk (SQLite locking is unreliable on network shares).
+- Checks run in the working folder recorded when the task was created.
 
-Log format: this is the first released format (the earlier draft on this branch was
-never installed), so there is nothing to migrate.
+Format: this is the first released format (earlier drafts on this branch were never
+installed; the laptop has no work log), so there is nothing to migrate.
 
-Trust boundary (proof assumption A1): the log lives in the owner's data folder and
-specialists have no write access to it. The checks above catch mistakes, races and
-crude edits; they do not authenticate events against someone who can write the file.
+Trust boundary (proof assumption A1): the database lives in the owner's data folder.
+The rules here catch mistakes, races and crude edits. They do not authenticate events
+against someone who can write the file or call this module directly, and the prepared-
+work agent can run ``secretary``; stopping a deliberate forger needs process or file-
+permission isolation (the restricted prep agent, a follow-up).
 Checks are commands the owner (or the head of staff on the owner's behalf) writes
 before work starts, and run with the owner's rights: treat them like running the
 command yourself.
@@ -41,15 +47,18 @@ import json
 import os
 import re
 import shlex
+import sqlite3
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextlib import suppress as contextlib_suppress
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
 from ai_workbench.doctor.system import System
-from ai_workbench.secretary.prep import _data, locked
+from ai_workbench.secretary.prep import LOCK_WAIT_S, _data
 
 STATES = ("new", "running", "executed", "verified", "delivered", "accepted")
 CHECK_TIMEOUT_S = 600
@@ -58,9 +67,9 @@ CLAIM_STALE_S = TOTAL_BUDGET_S + 300  # a verifier silent this long is taken ove
 MAX_CHECKS = 10
 MAX_ARGS = 64
 _SHELL = set(";&|<>`$")
-ID_RE = re.compile(r"^W[0-9]{4}-([0-9]{1,6})$")
+ID_RE = re.compile(r"W[0-9]{4}-([0-9]{1,6})")  # always fullmatch
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
-STATUSES = ("ok", "failed", "timeout", "error", "skipped")
+STATUSES = ("ok", "failed", "timeout", "overtime", "error", "skipped")
 
 
 class TransitionError(ValueError):
@@ -137,6 +146,7 @@ class Task:
     goal: str
     checks: list[list[str]] = field(default_factory=list)
     output: str = ""  # absolute path of the file the work produces, if any
+    cwd: str = ""  # working folder the checks run in
     state: str = "new"
     executor: str = ""
     frozen: list[list[str]] = field(default_factory=list)  # checks as of start
@@ -153,7 +163,7 @@ class Task:
 
 def spec_digest(t: Task) -> str:
     """What start pins: id, goal, checks and output (review N3)."""
-    spec = {"id": t.id, "goal": t.goal, "checks": t.checks, "output": t.output}
+    spec = {"id": t.id, "goal": t.goal, "checks": t.checks, "output": t.output, "cwd": t.cwd}
     return hashlib.sha256(json.dumps(spec, ensure_ascii=False).encode()).hexdigest()
 
 
@@ -166,25 +176,36 @@ def _int(value: object) -> bool:
     return type(value) is int  # bool is not a count
 
 
+def _aware(text: object) -> bool:
+    try:
+        return isinstance(text, str) and datetime.fromisoformat(text).tzinfo is not None
+    except ValueError:
+        return False
+
+
 def _row_ok(r: object) -> bool:
-    """One result row is self-consistent (review N5)."""
+    """One result row is self-consistent and complete (reviews N5, P9)."""
     if not isinstance(r, dict) or r.get("status") not in STATUSES:
         return False
     rc, status = r.get("rc"), r["status"]
     if status == "skipped":
-        good = rc is None
-    elif status == "ok":
-        good = _int(rc) and rc == 0
-    elif status == "timeout":
-        good = _int(rc) and rc == -2
-    elif status == "error":
-        good = _int(rc) and rc == -3
-    else:
-        good = _int(rc) and rc != 0
-    for key in ("out_sha256", "err_sha256"):
-        if key in r and not (isinstance(r[key], str) and _HEX64.match(r[key])):
-            good = False
-    return good
+        return rc is None
+    if status == "error":
+        return _int(rc) and rc == -3
+    rules = {
+        "ok": lambda: rc == 0,
+        "timeout": lambda: rc == -2,
+        "failed": lambda: rc != 0,
+        "overtime": lambda: True,  # finished after the total deadline: never a pass
+    }
+    if not (_int(rc) and rules[status]()):
+        return False
+    secs = r.get("seconds")
+    if type(secs) not in (int, float) or secs < 0:
+        return False
+    return all(
+        isinstance(r.get(k), str) and bool(_HEX64.match(r[k])) for k in ("out_sha256", "err_sha256")
+    )
 
 
 def _step(tasks: dict[str, Task], ev: dict) -> None:
@@ -192,7 +213,7 @@ def _step(tasks: dict[str, Task], ev: dict) -> None:
     op, tid, at = ev.get("op"), ev.get("id"), ev.get("at")
     _need(isinstance(tid, str) and isinstance(at, str), "缺少 id 或時間")
     if op == "add":
-        _need(bool(ID_RE.match(tid)), "工作編號格式不對")
+        _need(bool(ID_RE.fullmatch(tid)), "工作編號格式不對")
         _need(tid not in tasks, f"{tid} 重複建立")
         goal = ev.get("goal")
         _need(isinstance(goal, str) and bool(goal.strip()), "沒有目標")
@@ -200,9 +221,9 @@ def _step(tasks: dict[str, Task], ev: dict) -> None:
             checks = _checks(ev.get("checks"))
         except ValueError as exc:
             raise _Bad(str(exc)) from exc
-        output = ev.get("output", "")
-        _need(isinstance(output, str), "產出位置格式不對")
-        t = Task(tid, goal, checks, output)
+        output, cwd = ev.get("output", ""), ev.get("cwd", "")
+        _need(isinstance(output, str) and isinstance(cwd, str), "產出或工作資料夾格式不對")
+        t = Task(tid, goal, checks, output, cwd)
         t.history.append({"to": "new", "at": at})
         tasks[tid] = t
         return
@@ -237,6 +258,7 @@ def _step(tasks: dict[str, Task], ev: dict) -> None:
         attempt = ev.get("attempt")
         ok = _int(attempt) and attempt == t.attempt and isinstance(ev.get("run"), str)
         _need(ok, "登記對不上")
+        _need(_aware(at), "時間要帶時區")
         try:
             when = datetime.fromisoformat(at)
             if t.claim is not None:
@@ -245,6 +267,10 @@ def _step(tasks: dict[str, Task], ev: dict) -> None:
         except (ValueError, TypeError) as exc:
             raise _Bad("時間格式不對") from exc
         t.claim = {"run": ev["run"], "attempt": t.attempt, "at": at}
+    elif op == "renew":
+        _need(t.claim is not None and ev.get("run") == t.claim["run"], "沒有這個驗收登記")
+        _need(_aware(at), "時間要帶時區")
+        t.claim = {**t.claim, "at": at}
     elif op == "release":
         _need(t.claim is not None and ev.get("run") == t.claim["run"], "沒有這個驗收登記")
         t.claim = None
@@ -258,6 +284,7 @@ def _step(tasks: dict[str, Task], ev: dict) -> None:
             and attempt == t.attempt,
             "驗收結果過期或沒有登記",
         )
+        _need(_aware(at), "時間要帶時區")
         results = ev.get("results")
         _need(
             isinstance(results, list)
@@ -302,6 +329,7 @@ def _step(tasks: dict[str, Task], ev: dict) -> None:
         _need(isinstance(where, str) and bool(where), "沒有交付位置")
         same = where == t.output and ev.get("digest") == t.digest
         _need(not t.output or same, "交付的不是驗收過的檔案")
+        _need(bool(t.evidence) and ev.get("run") == t.evidence[-1]["run"], "交付的不是最新那次驗收")
         t.where = where
         t.state = "delivered"
         t.history.append({"to": "delivered", "at": at})
@@ -339,73 +367,76 @@ def apply(tasks: dict[str, Task], ev: dict, where: str = "") -> str:
 
 # --- the store --------------------------------------------------------------------------
 
-TORN = "torn"  # marker written after a line cut off by a crash
+
+@dataclass
+class Snapshot:
+    tasks: dict[str, Task]
+    broken: int = 0  # rows that are not readable JSON objects
+    orphans: list[str] = field(default_factory=list)  # events no task owns
+    seen_ids: set[str] = field(default_factory=set)
+
+
+def _reduce(rows: list[str]) -> Snapshot:
+    snap = Snapshot({})
+    for n, body in enumerate(rows, 1):
+        try:
+            ev = json.loads(body)
+        except (TypeError, ValueError):
+            ev = None
+        if not isinstance(ev, dict):
+            snap.broken += 1
+            continue
+        if isinstance(ev.get("id"), str):
+            snap.seen_ids.add(ev["id"])
+        problem = apply(snap.tasks, ev, f"第 {n} 筆：")
+        if problem:
+            snap.orphans.append(problem)
+    return snap
 
 
 class WorkStore:
+    """Append-only events in SQLite; every write is check + insert in one transaction."""
+
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path)
-        self.broken_lines = 0
-        self.interior_broken = 0  # unreadable lines with good lines after them
-        self.orphans: list[str] = []
-        self.seen_ids: set[str] = set()
 
-    def _append(self, event: dict) -> None:
+    def _connect(self) -> sqlite3.Connection:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        lead = ""
-        if self.path.exists() and self.path.stat().st_size:
-            with self.path.open("rb") as fh:
-                fh.seek(-1, 2)
-                if fh.read(1) != b"\n":  # isolate and mark a torn last line
-                    lead = "\n" + json.dumps({"op": TORN, "at": event.get("at", "")}) + "\n"
-        with self.path.open("a", encoding="utf-8") as fh:
-            fh.write(lead + json.dumps(event, ensure_ascii=False) + "\n")
-            fh.flush()
-            os.fsync(fh.fileno())
+        conn = sqlite3.connect(self.path, timeout=LOCK_WAIT_S, isolation_level=None)
+        conn.execute("PRAGMA synchronous=FULL")
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS events ("
+            "seq INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT NOT NULL)"
+        )
+        return conn
 
-    def _events(self) -> list[tuple[dict | None, bool]]:
-        """(event or None when unreadable, whether the line ended with a newline)."""
-        if not self.path.exists():
-            return []
-        data = self.path.read_bytes()
-        out: list[tuple[dict | None, bool]] = []
-        parts = data.split(b"\n")
-        for i, raw in enumerate(parts):
-            if not raw.strip():
-                continue
-            ended = i < len(parts) - 1
+    @contextmanager
+    def _tx(self) -> Iterator[sqlite3.Connection]:
+        conn = self._connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE")  # one writer at a time, readers unaffected
             try:
-                ev = json.loads(raw.decode("utf-8"))
-            except (UnicodeDecodeError, ValueError):
-                out.append((None, ended))
-                continue
-            out.append((ev if isinstance(ev, dict) else None, ended))
-        return out
+                yield conn
+            except BaseException:
+                conn.execute("ROLLBACK")
+                raise
+            conn.execute("COMMIT")
+        finally:
+            conn.close()
+
+    @staticmethod
+    def _snap(conn: sqlite3.Connection) -> Snapshot:
+        return _reduce([r[0] for r in conn.execute("SELECT body FROM events ORDER BY seq")])
+
+    def snapshot(self) -> Snapshot:
+        conn = self._connect()
+        try:
+            return self._snap(conn)
+        finally:
+            conn.close()
 
     def all(self) -> dict[str, Task]:
-        tasks: dict[str, Task] = {}
-        self.broken_lines, self.interior_broken, self.orphans = 0, 0, []
-        self.seen_ids = set()
-        events = self._events()
-        for n, (ev, ended) in enumerate(events, 1):
-            if ev is None:
-                self.broken_lines += 1
-                after = events[n][0] if n < len(events) else None
-                # Only a line cut off without its newline is a crash at the end; it is
-                # followed by nothing or by the marker _append writes. Anything else is
-                # corruption, and a skipped event could hide a check (review N9).
-                torn = not ended or (isinstance(after, dict) and after.get("op") == TORN)
-                if not torn:
-                    self.interior_broken += 1
-                continue
-            if ev.get("op") == TORN:
-                continue
-            if isinstance(ev.get("id"), str):
-                self.seen_ids.add(ev["id"])
-            problem = apply(tasks, ev, f"第 {n} 筆：")
-            if problem:
-                self.orphans.append(problem)
-        return tasks
+        return self.snapshot().tasks
 
     def get(self, tid: str) -> Task:
         t = self.all().get(tid)
@@ -413,17 +444,28 @@ class WorkStore:
             raise KeyError(f"沒有這個工作：{tid}")
         return t
 
-    def _commit(self, ev: dict) -> Task:
-        """Check the event with the reducer, then write it. Call with the lock held."""
-        tasks = self.all()
-        if self.interior_broken:
-            raise TransitionError("工作紀錄中間有壞掉的行，先修好再繼續（見晨報）")
+    @staticmethod
+    def _task(snap: Snapshot, tid: str) -> Task:
+        t = snap.tasks.get(tid)
+        if t is None:
+            raise KeyError(f"沒有這個工作：{tid}")
+        return t
+
+    def _commit(self, conn: sqlite3.Connection, snap: Snapshot, ev: dict) -> Task:
+        """Check the event with the reducer, then insert it, inside the open transaction."""
+        if snap.broken or snap.orphans:
+            raise TransitionError("工作紀錄有讀不懂或對不到工作的資料，先修好再繼續（見晨報）")
         try:
-            _step(tasks, ev)
+            _step(snap.tasks, ev)
         except _Bad as exc:
             raise TransitionError(f"{ev['id']}：{exc}") from exc
-        self._append(ev)
-        return tasks[ev["id"]]
+        conn.execute("INSERT INTO events (body) VALUES (?)", (json.dumps(ev, ensure_ascii=False),))
+        return snap.tasks[ev["id"]]
+
+    def _write(self, tid: str, make: Callable[[Task], dict]) -> Task:
+        with self._tx() as conn:
+            snap = self._snap(conn)
+            return self._commit(conn, snap, make(self._task(snap, tid)))
 
     @staticmethod
     def _at(now: datetime) -> str:
@@ -431,77 +473,96 @@ class WorkStore:
             raise ValueError("時間要帶時區")
         return now.isoformat(timespec="seconds")
 
-    def add(self, goal: str, checks: list[list[str]], now: datetime, output: str = "") -> Task:
+    def add(
+        self,
+        goal: str,
+        checks: list[list[str]],
+        now: datetime,
+        output: str = "",
+        cwd: str = "",
+    ) -> Task:
         goal = _data(goal)
         if not goal:
             raise ValueError("一件工作要有目標")
         checks = _checks(checks)
+        folder = Path(cwd or os.getcwd()).expanduser().resolve()
+        if not folder.is_dir():
+            raise ValueError(f"工作資料夾不存在：{folder}")
         if output:
-            resolved = Path(output).expanduser().resolve()
+            if any(ord(ch) < 0x20 for ch in output):
+                raise ValueError("產出路徑不能有控制字元")
+            resolved = (folder / Path(output).expanduser()).resolve()
             if resolved.exists() and not resolved.is_file():
                 raise ValueError(f"產出要是一個檔案：{resolved}")
-            output = str(resolved)
-        with locked(self.path):
+            output = str(resolved)  # kept exactly; never passed through _data (P3)
+        at = self._at(now)
+        with self._tx() as conn:
+            snap = self._snap(conn)
             base = now.strftime("W%m%d")
-            self.all()
             used = [0]
-            for k in self.seen_ids:  # orphan ids count too, so none is reused
-                m = ID_RE.match(k)
+            for k in snap.seen_ids:  # orphan ids count too, so none is reused
+                m = ID_RE.fullmatch(k)
                 if m and k.startswith(base + "-"):
                     used.append(int(m.group(1)))
             tid = f"{base}-{max(used) + 1}"
-            ev = {"op": "add", "id": tid, "goal": goal, "checks": checks, "at": self._at(now)}
+            ev = {"op": "add", "id": tid, "goal": goal, "checks": checks, "cwd": str(folder)}
             if output:
                 ev["output"] = output
-            return self._commit(ev)
+            ev["at"] = at
+            return self._commit(conn, snap, ev)
 
     def add_check(self, tid: str, check: list[str], now: datetime) -> Task:
-        check = validate_argv(check)
-        with locked(self.path):
-            return self._commit({"op": "check", "id": tid, "check": check, "at": self._at(now)})
+        check, at = validate_argv(check), self._at(now)
+        return self._write(tid, lambda t: {"op": "check", "id": tid, "check": check, "at": at})
 
     def start(self, tid: str, executor: str, now: datetime) -> Task:
-        with locked(self.path):  # spec read, pinned and written under one lock (F7)
-            t = self.get(tid)
-            ev = {
-                "op": "start",
-                "id": tid,
-                "executor": _data(executor),
-                "spec": spec_digest(t),
-                "at": self._at(now),
-            }
-            return self._commit(ev)
+        at, who = self._at(now), _data(executor)
+        return self._write(
+            tid,
+            lambda t: {"op": "start", "id": tid, "executor": who, "spec": spec_digest(t), "at": at},
+        )
 
     def executed(self, tid: str, now: datetime, note: str = "") -> Task:
         # The worker's note is kept as information only; it never counts as evidence.
-        with locked(self.path):
-            t = self.get(tid)
-            ev = {"op": "executed", "id": tid, "attempt": t.attempt + 1, "at": self._at(now)}
-            ev["note"] = _data(note)
-            return self._commit(ev)
+        at, note = self._at(now), _data(note)
+        return self._write(
+            tid,
+            lambda t: {
+                "op": "executed",
+                "id": tid,
+                "attempt": t.attempt + 1,
+                "at": at,
+                "note": note,
+            },
+        )
 
     def reopen(self, tid: str, now: datetime, why: str = "") -> Task:
         """Verified work changed before delivery: back to running; evidence is kept."""
-        with locked(self.path):
-            return self._commit({"op": "reopen", "id": tid, "why": _data(why), "at": self._at(now)})
+        at, why = self._at(now), _data(why)
+        return self._write(tid, lambda t: {"op": "reopen", "id": tid, "why": why, "at": at})
 
     # Internal to verify(): no command reaches these (review N1).
     def _claim(self, tid: str, now: datetime) -> str:
-        with locked(self.path):
-            run = uuid.uuid4().hex
-            t = self.get(tid)
-            ev = {"op": "claim", "id": tid, "run": run, "attempt": t.attempt, "at": self._at(now)}
-            self._commit(ev)
+        run, at = uuid.uuid4().hex, self._at(now)
+        self._write(
+            tid,
+            lambda t: {"op": "claim", "id": tid, "run": run, "attempt": t.attempt, "at": at},
+        )
         return run
 
-    def _holds(self, tid: str, run: str) -> bool:
-        t = self.all().get(tid)
-        return t is not None and t.claim is not None and t.claim["run"] == run
+    def _renew(self, tid: str, run: str, now: datetime) -> bool:
+        """Keep the claim alive before each check; False once someone else holds it."""
+        try:
+            self._write(tid, lambda t: {"op": "renew", "id": tid, "run": run, "at": self._at(now)})
+        except TransitionError:
+            return False
+        return True
 
     def _release(self, tid: str, run: str, now: datetime) -> None:
-        with locked(self.path):
-            if self._holds(tid, run):
-                self._commit({"op": "release", "id": tid, "run": run, "at": self._at(now)})
+        with contextlib_suppress(TransitionError, KeyError):
+            self._write(
+                tid, lambda t: {"op": "release", "id": tid, "run": run, "at": self._at(now)}
+            )
 
     def _finish(
         self,
@@ -515,10 +576,11 @@ class WorkStore:
         started_at: str = "",
     ) -> Task:
         """Record one verification, results and outcome in one event (F6)."""
-        with locked(self.path):
-            t = self.get(tid)
+        at = self._at(now)
+
+        def make(t: Task) -> dict:
             attempt = t.claim["attempt"] if t.claim and t.claim["run"] == run else -1
-            ev = {
+            return {
                 "op": "verification",
                 "id": tid,
                 "run": run,
@@ -527,39 +589,46 @@ class WorkStore:
                 "results": results,
                 "digest": digest,
                 "why": why,
-                "at": self._at(now),
+                "at": at,
             }
-            return self._commit(ev)
+
+        return self._write(tid, make)
 
     def deliver(self, tid: str, where: str, now: datetime) -> Task:
+        at = self._at(now)
         t = self.get(tid)
         digest = ""
         if t.output:
-            if where and str(Path(where).expanduser().resolve()) != t.output:
+            if where and str((Path(t.cwd or ".") / Path(where).expanduser()).resolve()) != t.output:
                 raise TransitionError(f"{tid}：交付的位置和驗收的是別的位置（{t.output}）")
             where = t.output
-            digest = file_digest(t.output)  # outside the lock: a slow disk blocks no one
+            digest = file_digest(t.output)  # outside the transaction: a slow disk blocks no one
             if t.state == "verified" and digest != t.digest:
                 raise TransitionError(f"{tid}：{t.output} 在驗收後被改過，要 reopen 後重新驗收")
-        with locked(self.path):  # the reducer re-checks state and digest under the lock
-            ev = {"op": "deliver", "id": tid, "where": _data(where), "at": self._at(now)}
+        else:
+            where = _data(where)
+        seen_run = t.evidence[-1]["run"] if t.evidence else ""
+
+        def make(_t: Task) -> dict:
+            # bound to the verification this call looked at (P8); the reducer re-checks
+            ev = {"op": "deliver", "id": tid, "where": where, "run": seen_run, "at": at}
             if digest:
                 ev["digest"] = digest
-            return self._commit(ev)
+            return ev
+
+        return self._write(tid, make)
 
     def accept(self, tid: str, now: datetime, ref: str = "") -> Task:
         """The owner said yes. ``ref`` points to the owner's reply (agent-attested)."""
-        ref = _data(ref)
+        ref, at = _data(ref), self._at(now)
         if not ref:
             raise ValueError("接受要記老闆在哪裡說的（--ref）")
-        with locked(self.path):
-            ev = {"op": "accept", "id": tid, "ref": ref, "at": self._at(now)}
-            return self._commit(ev)
+        return self._write(tid, lambda t: {"op": "accept", "id": tid, "ref": ref, "at": at})
 
 
-def _run_one(system: System, argv: list[str], timeout_s: float) -> dict:
+def _run_one(system: System, argv: list[str], timeout_s: float, cwd: str) -> dict:
     try:
-        res = system.run(argv, timeout_s)
+        res = system.run(argv, timeout_s, cwd=cwd or None)
     except Exception as exc:  # noqa: BLE001 - a runner error is a failed check, never a pass
         return {"argv": argv, "rc": -3, "status": "error", "tail": type(exc).__name__}
     out, err = res.out or "", res.err or ""
@@ -594,6 +663,10 @@ def verify(
     the output file before and after, and record it all as one event. Raises
     TransitionError when the task is not ready, being verified, taken over, or broken."""
     started = WorkStore._at(now)  # also refuses a naive time
+
+    def wall() -> datetime:
+        return max(system.now().astimezone(now.tzinfo), now)
+
     run = store._claim(tid, now)
     try:
         t = store.get(tid)
@@ -601,13 +674,18 @@ def verify(
         deadline = clock() + TOTAL_BUDGET_S
         results = []
         for argv in t.frozen:
-            if not store._holds(tid, run):
+            # renewing keeps a slow but live verifier from being taken over (N4) and
+            # stops this one before its next command once someone else holds the claim
+            if not store._renew(tid, run, wall()):
                 raise TransitionError(f"{tid}：驗收登記已被接手，這次驗收不算")
             left = deadline - clock()
             if left <= 0:
                 results.append({"argv": argv, "rc": None, "status": "skipped", "tail": "沒時間了"})
                 continue
-            results.append(_run_one(system, argv, min(CHECK_TIMEOUT_S, left)))
+            row = _run_one(system, argv, min(CHECK_TIMEOUT_S, left), t.cwd)
+            if row["status"] == "ok" and clock() > deadline:
+                row["status"] = "overtime"  # finished past the total budget (P9)
+            results.append(row)
         after = file_digest(t.output) if t.output else ""
         digest = after if before == after else ""
         if t.output and not before:
@@ -619,12 +697,7 @@ def verify(
         else:
             bad = [r for r in results if r["status"] != "ok"]
             why = f"{len(bad)} 項驗收沒過"
-        done = system.now().astimezone(now.tzinfo)
-        return store._finish(
-            tid, run, results, max(done, now), digest=digest, why=why, started_at=started
-        )
-    except TransitionError:
-        raise  # lost or stale claim: not ours to release
+        return store._finish(tid, run, results, wall(), digest=digest, why=why, started_at=started)
     except BaseException:
-        store._release(tid, run, now)
+        store._release(tid, run, wall())  # no-op when the claim is no longer ours (P5)
         raise

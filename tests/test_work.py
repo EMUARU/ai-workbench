@@ -7,6 +7,7 @@ before the work started and every one passed. Nothing a worker says moves it the
 import contextlib
 import json
 import random
+import sqlite3
 import threading
 from datetime import UTC, datetime, timedelta
 
@@ -30,7 +31,7 @@ class FakeSystem:
     def now(self):
         return self.t
 
-    def run(self, cmd, timeout_s):
+    def run(self, cmd, timeout_s, cwd=None):
         self.calls.append(cmd)
         return CmdResult(self.results.get(cmd[0], 0), out="ok\n", elapsed_s=0.1)
 
@@ -41,7 +42,7 @@ def cfg(tmp_path):
         state_dir=str(tmp_path / "state"),
         commitments_file=str(tmp_path / "c.jsonl"),
         decisions_file=str(tmp_path / "d.jsonl"),
-        work_file=str(tmp_path / "work.jsonl"),
+        work_file=str(tmp_path / "work.sqlite3"),
         quota_ledger=str(tmp_path / "ledger" / "quota-daily.csv"),
         github_enabled=False,
         prep_enabled=True,
@@ -130,8 +131,7 @@ def test_tampered_checks_in_the_log_fail_verification(cfg):
     t = store.add("改履歷", [["pytest"]], NOW)
     store.start(t.id, "codex", NOW)
     store.executed(t.id, NOW)
-    with open(cfg.work_file, "a", encoding="utf-8") as fh:  # a worker edits the log
-        fh.write(json.dumps({"op": "check", "id": t.id, "check": ["true"], "at": "x"}) + "\n")
+    _forge(cfg, op="check", id=t.id, check=["true"], at="x")  # a worker edits the log
     with pytest.raises(work.TransitionError, match="紀錄有問題"):
         work.verify(store, t.id, FakeSystem(), NOW)
     t = store.get(t.id)
@@ -228,9 +228,28 @@ def test_standing_orders_say_done_means_verified(cfg):
 # --- GPT review of #101 (F1–F15) ---------------------------------------------
 
 
+def _row(argv, rc, status):
+    return {"argv": argv, "rc": rc, "status": status, "seconds": 0.1,
+            "out_sha256": "0" * 64, "err_sha256": "0" * 64}  # fmt: skip
+
+
+def _raw(cfg, body):
+    """Write a row straight into the database, as a forger with file access could."""
+    work.WorkStore(cfg.work_file)._connect().close()
+    conn = sqlite3.connect(cfg.work_file, isolation_level=None)
+    conn.execute("INSERT INTO events (body) VALUES (?)", (body,))
+    conn.close()
+
+
 def _forge(cfg, **event):
-    with open(cfg.work_file, "a", encoding="utf-8") as fh:
-        fh.write(json.dumps(event, ensure_ascii=False) + "\n")
+    _raw(cfg, json.dumps(event, ensure_ascii=False))
+
+
+def _ops(cfg):
+    conn = sqlite3.connect(cfg.work_file)
+    rows = [json.loads(r[0])["op"] for r in conn.execute("SELECT body FROM events ORDER BY seq")]
+    conn.close()
+    return rows
 
 
 def _executed(store, checks=(("pytest",),), output=""):
@@ -288,9 +307,9 @@ def test_verification_outcome_is_derived_not_read(cfg):
             "id": "W1",
             "run": "r",
             "attempt": 1,
-            "results": [{"argv": ["a"], "rc": 1, "status": "failed"}],
+            "results": [_row(["a"], 1, "failed")],
             "passed": True,
-            "at": "t",
+            "at": NOW.isoformat(),
         },
     ):
         work.apply(tasks, ev)
@@ -317,7 +336,14 @@ def test_results_must_match_the_frozen_checks_exactly(results):
         work.apply(tasks, ev)
     work.apply(
         tasks,
-        {"op": "verification", "id": "W1", "run": "r", "attempt": 1, "results": results, "at": "t"},
+        {
+            "op": "verification",
+            "id": "W1",
+            "run": "r",
+            "attempt": 1,
+            "results": results,
+            "at": NOW.isoformat(),
+        },
     )
     assert t.state == "executed" and t.problems
 
@@ -335,7 +361,7 @@ class BlockingSystem(FakeSystem):
         super().__init__(results)
         self.entered, self.release = threading.Event(), threading.Event()
 
-    def run(self, cmd, timeout_s):
+    def run(self, cmd, timeout_s, cwd=None):
         self.entered.set()
         self.release.wait(5)
         return super().run(cmd, timeout_s)
@@ -361,11 +387,11 @@ def test_a_stale_verifier_cannot_certify_a_later_attempt(cfg):
     claim = store._claim(t2.id, NOW)
     later = NOW + timedelta(seconds=work.CLAIM_STALE_S + 1)
     second = store._claim(t2.id, later)  # the stale claim is taken over
-    fail = [{"argv": ["pytest"], "rc": 1, "status": "failed"}]
+    fail = [_row(["pytest"], 1, "failed")]
     store._finish(t2.id, second, fail, later)  # fails, back to running
     store.executed(t2.id, later)  # attempt 2
     with pytest.raises(work.TransitionError, match="過期"):
-        store._finish(t2.id, claim, [{"argv": ["pytest"], "rc": 0, "status": "ok"}], later)
+        store._finish(t2.id, claim, [_row(["pytest"], 0, "ok")], later)
     assert store.get(t2.id).state == "executed"
 
 
@@ -378,20 +404,23 @@ def test_verification_is_one_event(cfg):
     store = _store(cfg)
     t = _executed(store)
     work.verify(store, t.id, FakeSystem(), NOW)
-    with open(cfg.work_file, encoding="utf-8") as fh:
-        ops = [json.loads(x)["op"] for x in fh.read().split("\n") if x]
+    ops = _ops(cfg)
     assert ops.count("verification") == 1 and "evidence" not in ops and "move" not in ops
 
 
-def test_a_truncated_last_line_does_not_glue_onto_the_next_event(cfg):
+def test_a_failed_write_leaves_nothing_behind(cfg, monkeypatch):
+    """F6: check and insert are one transaction; an error between them rolls back."""
     store = _store(cfg)
     t = store.add("改履歷", [["pytest"]], NOW)
-    with open(cfg.work_file, "a", encoding="utf-8") as fh:
-        fh.write('{"op": "start", "id": "' + t.id)  # crash mid-write
-    store = _store(cfg)
-    store.start(t.id, "codex", NOW)
-    assert store.get(t.id).state == "running"
-    assert store.broken_lines == 1
+    before = _ops(cfg)
+
+    def boom(*a, **k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(work, "_step", lambda tasks, ev: (_ for _ in ()).throw(OSError("x")))
+    with pytest.raises(OSError):
+        store.start(t.id, "codex", NOW)
+    assert _ops(cfg) == before
 
 
 def test_start_freezes_checks_inside_the_lock(cfg):
@@ -460,7 +489,7 @@ def test_windows_paths_keep_their_backslashes(text, argv):
 
 
 class RaisingSystem(FakeSystem):
-    def run(self, cmd, timeout_s):
+    def run(self, cmd, timeout_s, cwd=None):
         self.calls.append(cmd)
         if cmd[0] == "boom":
             raise PermissionError("denied")
@@ -486,7 +515,7 @@ def test_the_whole_run_has_one_time_budget(cfg):
     seen, clock = [], [0.0]
 
     class Clocked(FakeSystem):
-        def run(self, cmd, timeout_s):
+        def run(self, cmd, timeout_s, cwd=None):
             seen.append(timeout_s)
             clock[0] += work.TOTAL_BUDGET_S  # took the whole budget, claims 0.1 s
             return CmdResult(0, elapsed_s=0.1)
@@ -650,7 +679,7 @@ def test_random_sequences_actually_reach_every_state(tmp_path):
     """Review N14: the invariant test above is not vacuous."""
     seen = set()
     for seed in range(40):
-        cfg = SecretaryConfig(work_file=str(tmp_path / f"w{seed}.jsonl"))
+        cfg = SecretaryConfig(work_file=str(tmp_path / f"w{seed}.sqlite3"))
         seen |= _random_run(cfg, seed)
     assert {"running", "executed", "verified", "delivered", "accepted"} <= seen
 
@@ -663,7 +692,7 @@ def test_only_verify_can_claim_or_record_results(cfg):
     needs the worker to lack access to this code and file (assumption A1)."""
     public = {n for n in vars(work.WorkStore) if not n.startswith("_")}
     assert public == {"add", "add_check", "start", "executed", "reopen", "deliver", "accept",
-                      "all", "get"}  # fmt: skip
+                      "all", "get", "snapshot"}  # fmt: skip
     for cmd in ("claim", "finish", "verified"):
         with pytest.raises(SystemExit):
             run(["work", cmd, "W1221-1"], FakeSystem(), cfg)
@@ -673,11 +702,11 @@ def test_editing_the_add_line_after_start_is_caught(cfg):
     """N3: the spec (goal, checks, output) is pinned by start."""
     store = _store(cfg)
     t = _executed(store)
-    path = cfg.work_file
-    with open(path, encoding="utf-8") as fh:
-        text = fh.read()
-    with open(path, "w", encoding="utf-8") as fh:
-        fh.write(text.replace('["pytest"]', '["true"]', 1))
+    conn = sqlite3.connect(cfg.work_file, isolation_level=None)
+    conn.execute(
+        "UPDATE events SET body = replace(body, '[\"pytest\"]', '[\"true\"]') WHERE seq = 1"
+    )
+    conn.close()
     t = store.get(t.id)
     assert t.problems
     with pytest.raises(work.TransitionError):
@@ -746,9 +775,9 @@ def test_output_replaced_during_the_checks_fails(cfg, tmp_path):
     t = _executed(store, output=str(out))
 
     class Swapper(FakeSystem):
-        def run(self, cmd, timeout_s):
+        def run(self, cmd, timeout_s, cwd=None):
             out.write_text("v2 swapped while checking", encoding="utf-8")
-            return super().run(cmd, timeout_s)
+            return super().run(cmd, timeout_s, cwd)
 
     t = work.verify(store, t.id, Swapper(), NOW)
     assert t.state == "running" and "換過" in t.evidence[-1]["why"]
@@ -784,31 +813,185 @@ def test_output_must_be_a_regular_file_path_resolved_at_creation(cfg, tmp_path, 
     store.start(t.id, "x", NOW)
     store.executed(t.id, NOW)
     work.verify(store, t.id, FakeSystem(), NOW)
-    lock = store.path.with_name(store.path.name + ".lock")
     held = []
     real = work.file_digest
-    monkeypatch.setattr(work, "file_digest", lambda p: held.append(lock.exists()) or real(p))
+
+    def probe(p):
+        # another writer can start a transaction while the file is hashed
+        conn = sqlite3.connect(cfg.work_file, timeout=0, isolation_level=None)
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute("ROLLBACK")
+            held.append(False)
+        except sqlite3.OperationalError:
+            held.append(True)
+        finally:
+            conn.close()
+        return real(p)
+
+    monkeypatch.setattr(work, "file_digest", probe)
     store.deliver(t.id, "", NOW)
     assert held == [False]
 
 
-def test_a_corrupt_line_inside_the_log_stops_writes(cfg):
-    """N9: a skipped check line would let the task verify with fewer checks."""
+def test_an_unreadable_row_stops_writes(cfg):
+    """N9: a skipped check row would let the task verify with fewer checks."""
     store = _store(cfg)
     t = store.add("g", [["a"]], NOW)
-    with open(cfg.work_file, "a", encoding="utf-8") as fh:
-        fh.write('{"op": "check", "id": "' + t.id + '", "check": ["b"], "at": BROKEN}\n')
-    with pytest.raises(work.TransitionError, match="壞掉"):
+    _raw(cfg, '{"op": "check", "id": "' + t.id + '", "check": ["b"], "at": BROKEN}')
+    with pytest.raises(work.TransitionError, match="讀不懂"):
         store.start(t.id, "x", NOW)
     assert any("看不懂" in i.title for i in collect(FakeSystem(), cfg, NOW) if i.source == "work")
 
 
-def test_a_torn_utf8_tail_is_tolerated(cfg):
+def test_a_check_row_without_an_id_stops_writes(cfg):
+    """P6: an event no task owns is corruption, not something to skip."""
     store = _store(cfg)
-    t = store.add("改履歷", [["a"]], NOW)
-    with open(cfg.work_file, "ab") as fh:
-        fh.write('{"op": "start", "id": "改'.encode()[:-1])  # cut inside a character
-    assert store.start(t.id, "x", NOW).state == "running"
+    t = store.add("g", [["a"]], NOW)
+    _forge(cfg, op="check", check=["b"], at=NOW.isoformat())
+    with pytest.raises(work.TransitionError):
+        store.start(t.id, "x", NOW)
+
+
+def test_checks_run_in_the_folder_the_task_was_created_in(cfg, tmp_path, monkeypatch):
+    """P4: created in A, verified from B: the checks still see A."""
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.mkdir()
+    b.mkdir()
+    (a / "cv.md").write_text("A", encoding="utf-8")
+    (b / "cv.md").write_text("B", encoding="utf-8")
+    monkeypatch.chdir(a)
+    store = _store(cfg)
+    t = store.add("g", [["check"]], NOW, output="cv.md")
+    store.start(t.id, "x", NOW)
+    store.executed(t.id, NOW)
+    monkeypatch.chdir(b)
+    sys = FakeSystem()
+    seen = []
+    sys.run = lambda cmd, timeout_s, cwd=None: seen.append(cwd) or CmdResult(0, elapsed_s=0.1)
+    t = work.verify(store, t.id, sys, NOW)
+    assert seen == [str(a.resolve())] and t.output == str((a / "cv.md").resolve())
+
+
+def test_the_real_runner_uses_the_folder(tmp_path):
+    import sys as _sys
+
+    from ai_workbench.doctor.system import RealSystem
+
+    res = RealSystem().run(
+        [_sys.executable, "-c", "import os;print(os.getcwd())"], 30, cwd=str(tmp_path)
+    )
+    assert res.rc == 0 and res.out.strip() == str(tmp_path)
+
+
+@pytest.mark.parametrize("name", ["cv「1」.md", "a  b.md"])
+def test_unusual_output_names_can_be_delivered(cfg, tmp_path, name):
+    """P3: the path is kept exactly, never rewritten by the display escaper."""
+    out = tmp_path / name
+    out.write_text("v1", encoding="utf-8")
+    store = _store(cfg)
+    t = _executed(store, output=str(out))
+    work.verify(store, t.id, FakeSystem(), NOW)
+    assert store.deliver(t.id, "", NOW).where == str(out)
+
+
+def test_a_check_that_ends_past_the_total_budget_does_not_pass(cfg):
+    """P9."""
+    store = _store(cfg)
+    t = _executed(store)
+    clock = [0.0]
+
+    class Late(FakeSystem):
+        def run(self, cmd, timeout_s, cwd=None):
+            clock[0] += work.TOTAL_BUDGET_S + 5  # ignored its timeout
+            return CmdResult(0, out="", elapsed_s=1.0)
+
+    t = work.verify(store, t.id, Late(), NOW, clock=lambda: clock[0])
+    assert t.state == "running" and t.evidence[-1]["checks"][0]["status"] == "overtime"
+
+
+@pytest.mark.parametrize("missing", ["seconds", "out_sha256", "err_sha256"])
+def test_a_passing_row_must_be_complete(cfg, missing):
+    """Re-review N5."""
+    store = _store(cfg)
+    t = _executed(store)
+    run_id = store._claim(t.id, NOW)
+    row = {"argv": ["pytest"], "rc": 0, "status": "ok", "seconds": 0.1,
+           "out_sha256": "0" * 64, "err_sha256": "0" * 64}  # fmt: skip
+    del row[missing]
+    _forge(cfg, op="verification", id=t.id, run=run_id, attempt=1, results=[row],
+           at=NOW.isoformat())  # fmt: skip
+    assert store.get(t.id).problems
+
+
+def test_a_rejected_result_releases_the_claim(cfg, monkeypatch):
+    """P5: a runner that rewrites argv makes the result unrecordable; the claim is freed."""
+    store = _store(cfg)
+    t = _executed(store)
+    real = work._run_one
+    monkeypatch.setattr(
+        work, "_run_one", lambda s, a, to, cwd: {**real(s, a, to, cwd), "argv": ["x"]}
+    )
+    with pytest.raises(work.TransitionError):
+        work.verify(store, t.id, FakeSystem(), NOW)
+    assert store.get(t.id).claim is None
+
+
+def test_delivery_is_bound_to_the_verification_it_saw(cfg):
+    """P8."""
+    store = _store(cfg)
+    t = _executed(store)
+    work.verify(store, t.id, FakeSystem(), NOW)
+    _forge(cfg, op="deliver", id=t.id, where="d", run="someone-else", at=NOW.isoformat())
+    assert store.get(t.id).problems
+
+
+def test_a_slow_live_verifier_keeps_its_claim(cfg):
+    """Re-review N4: each check renews the claim, so a verifier whose checks together take
+    longer than the claim's life is not taken over while it is still working."""
+    store = _store(cfg)
+    t = _executed(store, checks=(("a",), ("b",), ("c",)))
+    times = iter(NOW + timedelta(seconds=work.CHECK_TIMEOUT_S * i) for i in range(20))
+
+    class Slow(FakeSystem):
+        def now(self):
+            return next(times)
+
+    t = work.verify(store, t.id, Slow(), NOW)
+    assert t.state == "verified"
+    with pytest.raises(work.TransitionError):  # nobody could have claimed in between
+        store._claim(t.id, NOW + timedelta(seconds=work.CHECK_TIMEOUT_S * 3))
+
+
+def test_two_verifiers_at_once_run_the_checks_once(cfg):
+    """P14: separate stores, same database."""
+    store_a, store_b = _store(cfg), work.WorkStore(cfg.work_file)
+    t = _executed(store_a)
+    slow, out = BlockingSystem(), {}
+    th = threading.Thread(target=lambda: out.setdefault("a", work.verify(store_a, t.id, slow, NOW)))
+    th.start()
+    assert slow.entered.wait(5)
+    other = FakeSystem()
+    with pytest.raises(work.TransitionError):
+        work.verify(store_b, t.id, other, NOW)
+    slow.release.set()
+    th.join(5)
+    assert other.calls == [] and out["a"].state == "verified"
+
+
+def test_a_new_process_sees_the_released_claim(cfg, monkeypatch):
+    """P14: restart after a crash inside verify."""
+    store = _store(cfg)
+    t = _executed(store)
+    monkeypatch.setattr(
+        work, "_run_one", lambda *a, **k: (_ for _ in ()).throw(KeyboardInterrupt())
+    )
+    with pytest.raises(KeyboardInterrupt):
+        work.verify(store, t.id, FakeSystem(), NOW)
+    monkeypatch.undo()
+    fresh = work.WorkStore(cfg.work_file)
+    assert fresh.get(t.id).claim is None
+    assert work.verify(fresh, t.id, FakeSystem(), NOW).state == "verified"
 
 
 @pytest.mark.parametrize("bad_id", ["W1221-²", "W1221-1x", "../x", "W1221-1234567"])
@@ -817,12 +1000,16 @@ def test_odd_ids_in_the_log_are_problems_not_crashes(cfg, bad_id):
     _forge(cfg, op="add", id=bad_id, goal="g", checks=[["x"]], at=NOW.isoformat())
     store = _store(cfg)
     assert store.add("新的", [["x"]], NOW).id == "W1221-1"
-    assert store.orphans or any(t.problems for t in store.all().values())
+    assert any(t.problems for t in store.all().values())
 
 
-def test_orphan_ids_are_not_reused(cfg):
+def test_an_orphan_event_stops_writes_and_its_id_is_reserved(cfg):
     _forge(cfg, op="start", id="W1221-7", executor="x", at=NOW.isoformat())
-    assert _store(cfg).add("新的", [["x"]], NOW).id == "W1221-8"
+    store = _store(cfg)
+    with pytest.raises(work.TransitionError):
+        store.add("新的", [["x"]], NOW)
+    snap = store.snapshot()
+    assert snap.orphans and "W1221-7" in snap.seen_ids
 
 
 def test_an_error_outside_the_runner_releases_the_claim(cfg, monkeypatch):
