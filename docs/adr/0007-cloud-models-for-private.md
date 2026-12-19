@@ -1,6 +1,6 @@
 # 0007. Private chats use cloud subscription models, not local models
 
-- Status: Accepted (2026-12-12). Supersedes the "private data only to the local model" rule in the router.
+- Status: Accepted (2026-12-12). Supersedes the "private data only to the local model" rule in the router. That rule remains as an off-by-default option (`private_local_only`), not as the plan.
 
 ## Context
 
