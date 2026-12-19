@@ -38,6 +38,9 @@ THEMES: dict[str, tuple[str, ...]] = {
     "office": ("幕僚長", "財務", "專員", "品管", "權限", "資訊"),
 }
 
+# Only roles whose name the owner actually sees can be renamed (re-review N1).
+RENAMEABLE = ("chief_of_staff",)
+
 LEGACY_CHIEF = "祕書"
 LEGACY_OWNER = "老闆"
 OWNER_TITLES = ("老闆", "主人", "老大", "大人")
@@ -98,6 +101,8 @@ def from_config(cfg: SecretaryConfig) -> Persona:
     """The persona to show; the legacy one when unset or when anything is invalid."""
     theme, names, owner = cfg.theme, cfg.names, cfg.owner_title
     problems: list[str] = []
+    if not getattr(cfg, "persona_section_ok", True):
+        return Persona(problems=("[persona] 要是一個表格",))
     # Types first, so a wrong type never half-applies (review F02, F03).
     if not isinstance(theme, str):
         problems.append("persona.theme 要是文字")
@@ -117,8 +122,8 @@ def from_config(cfg: SecretaryConfig) -> Persona:
     chosen = dict(shipped)
     for role, value in names.items():
         name = clean_name(value)
-        if role not in ROLES:
-            problems.append(f"persona.names：有不認得的職責（可用 {', '.join(ROLES)}）")
+        if role not in RENAMEABLE:
+            problems.append(f"persona.names：目前只能自訂 {', '.join(RENAMEABLE)}")
         elif name is None:
             problems.append(f"persona.names.{role}：名字只能是 1–{MAX_NAME} 個文字或數字")
         else:

@@ -74,8 +74,9 @@ def _parser() -> argparse.ArgumentParser:
     sn.add_argument("id")
     sn.add_argument("--due", required=True)
     w = sub.add_parser("orders")
-    w.add_argument("--write", metavar="AGENTS_MD")
-    w.add_argument("--check", metavar="AGENTS_MD", help="exit 1 if the file is out of date")
+    wg = w.add_mutually_exclusive_group()
+    wg.add_argument("--write", metavar="AGENTS_MD")
+    wg.add_argument("--check", metavar="AGENTS_MD", help="exit 1 if the file is out of date")
     u = sub.add_parser("usage")
     u.add_argument("--refresh", action="store_true", help="read OpenClaw first (about 3 min)")
     usub = u.add_subparsers(dest="action")
@@ -357,13 +358,21 @@ def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[in
     if args.check:
         path = Path(args.check)
         current = path.read_text(encoding="utf-8") if path.exists() else ""
-        if orders.splice(current, block) == current:
+        try:
+            fresh = orders.splice(current, block)
+        except ValueError as exc:
+            return 1, str(exc)
+        if fresh == current:
             return 0, f"{path} 是最新的"
-        return 1, f"{path} 和設定不一致，請執行 secretary orders --write {path}"
+        return 1, f'{path} 和設定不一致，請用同一份設定執行 secretary orders --write "{path}"'
     if args.write:
         path = Path(args.write)
         current = path.read_text(encoding="utf-8") if path.exists() else ""
-        path.write_text(orders.splice(current, block), encoding="utf-8")
+        try:
+            fresh = orders.splice(current, block)
+        except ValueError as exc:
+            return 1, str(exc)
+        path.write_text(fresh, encoding="utf-8")
         return 0, f"已更新 {path}"
     return 0, block
 

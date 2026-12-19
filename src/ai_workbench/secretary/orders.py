@@ -113,8 +113,14 @@ def render(cfg: SecretaryConfig) -> str:
 
 
 def splice(agents_md: str, block: str) -> str:
-    """Replace the generated block in AGENTS.md, or append it if missing."""
-    if BEGIN in agents_md and END in agents_md:
+    """Replace the generated block in AGENTS.md, or append it if missing. Raises
+    ValueError when the markers are not exactly one BEGIN followed by one END."""
+    begins, ends = agents_md.count(BEGIN), agents_md.count(END)
+    if (begins, ends) != (0, 0) and (
+        (begins, ends) != (1, 1) or agents_md.index(BEGIN) > agents_md.index(END)
+    ):
+        raise ValueError("AGENTS.md 的規則區塊標記不完整或重複，請手動整理成一段後再執行")
+    if begins:
         head, rest = agents_md.split(BEGIN, 1)
         _, tail = rest.split(END, 1)
         return head + block + tail

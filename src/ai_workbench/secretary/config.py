@@ -88,6 +88,7 @@ class SecretaryConfig:
     theme: str = ""  # default | manor | office
     owner_title: str = ""  # how the team addresses the owner (empty: 老闆)
     names: dict[str, str] = field(default_factory=dict)  # role id -> own name
+    persona_section_ok: bool = True  # False: [persona] was not a table (falls back)
 
 
 _SECTIONS = {
@@ -143,6 +144,9 @@ def load_config(path: str | Path | None) -> SecretaryConfig:
         allowed = _SECTIONS.get(section)
         if allowed is None:
             raise ValueError(f"unknown section [{section}]")
+        if section == "persona" and not isinstance(values, dict):
+            cfg.persona_section_ok = False  # ADR 0020: an invalid persona falls back
+            continue
         if not isinstance(values, dict):
             raise ValueError(f"[{section}] must be a table, not {type(values).__name__}")
         for key, value in values.items():

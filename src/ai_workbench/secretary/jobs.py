@@ -99,13 +99,27 @@ def list_jobs(system: System, cfg: SecretaryConfig) -> list[dict] | None:
     return found
 
 
+def _cron(job: dict) -> str | None:
+    """The job's cron expression if the listing shows one (field name unverified on
+    OpenClaw 2026.12; None means unknown and the name alone is used)."""
+    for key in ("cron", "schedule", "expr"):
+        value = job.get(key)
+        if isinstance(value, str):
+            return value.strip()
+        if isinstance(value, dict):
+            found = _cron(value)
+            if found is not None:
+                return found
+    return None
+
+
 def sync(system: System, cfg: SecretaryConfig, recreate: bool = False) -> tuple[int, list[str]]:
     jobs = list_jobs(system, cfg)
     if jobs is None:
         return 1, ["讀不到現有排程（openclaw automations list 失敗），什麼都沒建立"]
-    by_name: dict[str, list[str]] = {}
+    by_name: dict[str, list[tuple[str, str | None]]] = {}
     for j in jobs:
-        by_name.setdefault(_norm(str(j["name"])), []).append(str(j["id"]))
+        by_name.setdefault(_norm(str(j["name"])), []).append((str(j["id"]), _cron(j)))
     log = [f"現有排程 {len(jobs)} 個"]
     code = 0
 
@@ -121,13 +135,16 @@ def sync(system: System, cfg: SecretaryConfig, recreate: bool = False) -> tuple[
         return ok
 
     for old in OLD_NAMES:
-        remove(by_name.get(_norm(old), []), f"舊的 {old}")
+        remove([jid for jid, _ in by_name.get(_norm(old), [])], f"舊的 {old}")
 
     for name, cron, message in wanted(cfg):
-        ids = by_name.get(_norm(name), [])
-        if ids and not recreate:
-            if len(ids) > 1:
-                remove(ids[1:], f"重複的 {name}")
+        found = by_name.get(_norm(name), [])
+        ids = [jid for jid, _ in found]
+        # keep one whose schedule matches (unknown counts as matching); the rest go
+        keep = next((jid for jid, c in found if c is None or c == cron), None)
+        if keep and not recreate:
+            if not remove([jid for jid in ids if jid != keep], f"重複的 {name}"):
+                continue
             log.append(f"已存在，略過：{name}")
             continue
         if not remove(ids, f" {name}"):
