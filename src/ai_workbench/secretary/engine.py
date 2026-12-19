@@ -23,6 +23,8 @@ from ai_workbench.secretary.model import Item, Urgency
 TOLD_KEEP_DAYS = 14
 
 SOURCE_TITLES = {
+    "decision": "等你決定（已準備好）",
+    "prep": "準備中",
     "calendar": "行程",
     "commitment": "答應過的事",
     "github": "GitHub",
