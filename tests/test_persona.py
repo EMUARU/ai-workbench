@@ -669,7 +669,7 @@ def _run_day(base, fields):
     checkin = json.loads(cli_run(["checkin"], Sys(), cfg)[1])
     brief = cli_run(["brief", "--kind", "morning"], Sys(), cfg)[1]
     text = json.dumps(checkin, ensure_ascii=False) + "\n" + brief
-    return re.sub(r"(checkin|brief)-[0-9A-Za-z_-]+", "<batch>", text)
+    return re.sub(r"\b[a-z]+-\d{8}-\d{6}-[0-9a-f]{6}\b", "<batch>", text)  # random batch ids
 
 
 @pytest.mark.parametrize(
