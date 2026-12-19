@@ -32,7 +32,7 @@ from zoneinfo import ZoneInfo
 
 from ai_workbench.doctor.system import RealSystem, System
 from ai_workbench.router import usage
-from ai_workbench.secretary import claude_login, jobs, orders, push
+from ai_workbench.secretary import claude_login, jobs, orders, persona, push
 from ai_workbench.secretary.commitments import CommitmentStore, parse_when
 from ai_workbench.secretary.config import SecretaryConfig, load_config
 from ai_workbench.secretary.engine import Secretary, State
@@ -304,7 +304,10 @@ def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[in
                     sec.state.pending.pop(result["batch"], None)
                 else:
                     title, prio = push.checkin_title(
-                        result["count"], result["urgent"], result["critical"]
+                        result["count"],
+                        result["urgent"],
+                        result["critical"],
+                        persona.from_config(cfg),
                     )
                     result["pushed"] = push.send(cfg, title, prio)
             out = json.dumps(result, ensure_ascii=False)
@@ -313,7 +316,7 @@ def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[in
             out = res["markdown"]
             if res["total"]:
                 # The agent replies in the main chat a few seconds later.
-                push.send(cfg, push.BRIEF_TITLES[args.kind], 3)
+                push.send(cfg, push.brief_title(args.kind, persona.from_config(cfg)), 3)
         else:
             n = sec.ack(args.batch, now)
             out = (
@@ -347,6 +350,9 @@ def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[in
         return 0, f"{c.id} → {c.status}" + (f"，期限 {c.due}" if c.status == "open" else "")
 
     block = orders.render(cfg)  # orders
+    for problem in persona.from_config(cfg).problems:
+        # the block above already fell back to 祕書/老闆; say why
+        print(f"persona 設定沒套用：{problem}", file=sys.stderr, flush=True)
     if args.write:
         path = Path(args.write)
         current = path.read_text(encoding="utf-8") if path.exists() else ""

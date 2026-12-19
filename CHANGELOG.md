@@ -6,6 +6,7 @@
 
 ### Added
 
+- 服侍團隊的名字與主題：`secretary.toml` 新增 `[persona]`（主題 default／manor／office、自訂名字、怎麼稱呼老闆），推播標題、晨報標題與常設規則的身分改用它；不寫就和以前一樣，寫錯整段不套用，名字不能夾帶指令，換主題不改權限、分派、排程（ADR 0020）。
 - 祕書背景程式可以在 Claude Code 登入到期前先換新，並等它寫完（`[quota] claude_login_renew`，預設關）。說明見 `docs/usage.md`。
 - 架構決策紀錄 0007–0012：私密用雲端模型、對話不是記憶與記憶範圍、付費通道主人開關、強模型配速與保留、廠商是設定、自製介面與北極星指標；README 圖與 `docs/architecture.md` 同步。
 - 以日本數位廳《AI 駆動開発実践ガイドブック》v1.0（2026-12-17）為流程依據：逐章對照表 `docs/dg-guidebook-mapping.md` 與 ADR 0015（#71）。

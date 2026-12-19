@@ -84,6 +84,11 @@ class SecretaryConfig:
     # [quota]
     claude_login_renew: bool = False  # renew the Claude Code sign-in before it expires
 
+    # [persona]  display names only (ADR 0020); empty = today's 祕書/老闆 text
+    theme: str = ""  # default | manor | office
+    owner_title: str = ""  # how the team addresses the owner (empty: 老闆)
+    names: dict[str, str] = field(default_factory=dict)  # role id -> own name
+
 
 _SECTIONS = {
     "paths": {
@@ -124,6 +129,7 @@ _SECTIONS = {
         "ntfy_message",
     },
     "rules": {"auto", "ask", "never"},
+    "persona": {"theme", "owner_title", "names"},
 }
 
 

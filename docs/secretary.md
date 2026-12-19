@@ -91,3 +91,18 @@ OpenClaw 2026.12.8 的事件推播只送給「已配對」裝置，但用 Tailsc
 3. `secretary push "測試"`，手機應該會響。
 
 推播只含標題（例如「祕書：3 件新事，1 件急」），細節留在 OpenClaw。頻道名稱等於密碼，別放進公開 repo。
+
+## 名字與主題（`[persona]`）
+
+祕書是服侍團隊的總管（[ADR 0020](adr/0020-service-team-not-a-secretary.md)）。想換叫法就在 `secretary.toml` 加 `[persona]`：
+
+| `theme` | 總管 | 資源 | 專員 | 驗收 | 權限 | 維運 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `default` | 總管 | 資源 | 專員 | 驗收 | 權限 | 維運 |
+| `manor` | 執事 | 管家 | 女僕 | 侍從長 | 門房 | 工匠 |
+| `office` | 幕僚長 | 財務 | 專員 | 品管 | 權限 | 資訊 |
+
+- `owner_title` 是團隊怎麼稱呼你；`[persona.names]` 可以只改某個職責的名字（例如 `chief_of_staff = "阿福"`）。
+- 會變的只有：推播標題（「執事：3 件新事」）、晨報等標題、`secretary orders` 產生的身分那一段。權限、預算、分派、驗收、記憶範圍、排程名稱都不讀它。
+- 不寫 `[persona]` 就跟以前一樣叫「祕書」。名字只能是 1–12 個文字或數字；寫錯（不認得的主題、職責或含符號、換行的名字）整段不套用，`secretary orders` 會在錯誤輸出說原因。
+- 改完重跑 `secretary orders --write <AGENTS.md>`。
