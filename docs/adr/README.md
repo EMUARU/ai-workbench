@@ -21,3 +21,4 @@ Short records of decisions that shaped this project: the context, what was decid
 | [0015](0015-digital-agency-guide-as-process-baseline.md) | Japan Digital Agency's AI-driven development guidebook is the process baseline | Accepted |
 | [0016](0016-vendor-personal-agents-are-peers.md) | Vendor personal agents are peers; we are the cross-vendor control plane | Accepted |
 | [0017](0017-zero-based-2027-strategy.md) | Zero-based 2027 strategy: evidence-backed work across vendors within subscription limits | Accepted |
+| [0018](0018-boss-layer-above-orca.md) | Be the owner's boss layer above Orca, not a rebuild of it | Accepted |

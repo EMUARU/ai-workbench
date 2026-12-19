@@ -6,6 +6,7 @@
 
 ### Added
 
+- ADR 0018：做 Orca 上面的「老闆層」，不重做 Orca；列出可量測的超越標準與 Orca 使用設定。
 - 架構決策紀錄 0017：從零重訂 2027 策略，主打跨廠商、有證據的交付；三位獨立評審（含 GPT）的會議紀錄。
 - 架構決策紀錄 0016：廠商個人代理（ChatGPT dots、Claude Duet、Gemini agent）是同儕，我們定位為跨廠商控制台；設計會議紀錄與 `docs/data-boundary.md`「廠商 app 不在邊界內」一節。
 - 祕書背景程式可以在 Claude Code 登入到期前先換新，並等它寫完（`[quota] claude_login_renew`，預設關）。說明見 `docs/usage.md`。
