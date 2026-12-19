@@ -49,7 +49,12 @@ The team agrees the word is wrong, for three reasons beyond taste:
 
 8. **Operational identifiers do not change.** The package `ai_workbench.secretary`, the `secretary` command, `secretary.toml` and the scheduled job names stay. Only text the owner reads changes. If OpenClaw ever shows a display label separate from the job name, the label may follow the theme; the job name still does not.
 
-9. **Implementation is separate pull requests, test first.** First: a `[persona]` config section read by push titles, brief titles and the standing-order identity, defaulting to the neutral names. Its tests: a config without `[persona]` renders as today with the new default names; an invalid persona falls back to defaults; a custom name cannot inject instructions into standing orders; a theme switch leaves routing, approvals and scopes byte-identical; reinstalling leaves exactly one job per schedule. The standing orders are on the AGENTS.md "confirm before change" list, so that pull request shows the rendered text before and after. Initiative levels and the four work states follow in their own pull requests.
+9. **Build order follows the goal, not the names.** Separate pull requests, test first:
+   1. **Prepared work:** before a deadline, the head of staff gathers inputs and drafts what it is allowed to, then asks the owner one decision. Starts with commitments the secretary already tracks; draft only, no outward action.
+   2. **Verification gate:** work is not reported "done" until evidence passes (#59); the four work states above.
+   3. **Persona and themes, last:** a `[persona]` config section read by push titles, brief titles and the standing-order identity. Its tests: a config without `[persona]` renders as today; an invalid persona falls back to defaults; a custom name cannot inject instructions into standing orders; a theme switch leaves routing, approvals and scopes byte-identical; reinstalling leaves exactly one job per schedule.
+
+   Names are configuration and change nothing the owner gets done, so they wait. Steps 1 and 3 touch the standing orders, which are on the AGENTS.md "confirm before change" list, so those pull requests show the rendered text before and after.
 
 ## Consequences
 
