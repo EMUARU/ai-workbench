@@ -15,7 +15,8 @@
       "Read(~/.config/gh/**)",
       "Bash(git push --force *)",
       "Bash(git push -f *)",
-      "Bash(python -m ai_workbench.router.lane on*)"
+      "Bash(python -m ai_workbench.router.lane on*)",
+      "Bash(python -m ai_workbench.router.lane * on*)"
     ],
     "ask": [
       "Bash(gh pr merge *)",
