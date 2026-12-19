@@ -316,34 +316,41 @@ def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[in
             time.sleep(cfg.interval_min * 60)
 
     if args.cmd in ("checkin", "brief", "ack"):
-        state = State.load(state_path)
-        sec = Secretary(cfg, state)
+        # The watcher, the agent's ack and the briefs are separate processes: each
+        # load-decide-save holds the lock. Slow work (sources, OpenClaw) stays outside it.
+        items = collect(system, cfg, now) if args.cmd != "ack" else []
+        with prep.locked(state_path):
+            sec = Secretary(cfg, State.load(state_path))
+            if args.cmd == "checkin":
+                result = sec.checkin(items, now)
+            elif args.cmd == "brief":
+                res = sec.brief(items, now, args.kind)
+            else:
+                n = sec.ack(args.batch, now)
+            sec.state.save(state_path)
         if args.cmd == "checkin":
-            result = sec.checkin(collect(system, cfg, now), now)
             if args.notify and result["fire"]:
                 result["notified"] = hand_to_agent(system, cfg, result["message"])
                 if not result["notified"]:
-                    # OpenClaw is down: forget the batch so the next round offers it again.
-                    sec.state.pending.pop(result["batch"], None)
+                    # OpenClaw is down: nobody was told, so the next round offers it again.
+                    with prep.locked(state_path):
+                        sec = Secretary(cfg, State.load(state_path))
+                        sec.withdraw(result["batch"], now)
+                        sec.state.save(state_path)
                 else:
                     title, prio = push.checkin_title(
                         result["count"], result["urgent"], result["critical"]
                     )
                     result["pushed"] = push.send(cfg, title, prio)
-            out = json.dumps(result, ensure_ascii=False)
-        elif args.cmd == "brief":
-            res = sec.brief(collect(system, cfg, now), now, args.kind)
-            out = res["markdown"]
+            return 0, json.dumps(result, ensure_ascii=False)
+        if args.cmd == "brief":
             if res["total"]:
                 # The agent replies in the main chat a few seconds later.
                 push.send(cfg, push.BRIEF_TITLES[args.kind], 3)
-        else:
-            n = sec.ack(args.batch, now)
-            out = (
-                f"已記錄 {n} 件為已告知" if n else f"找不到批次 {args.batch}（可能已記錄或已過期）"
-            )
-        state.save(state_path)
-        return 0, out
+            return 0, res["markdown"]
+        return 0, (
+            f"已記錄 {n} 件為已告知" if n else f"找不到批次 {args.batch}（可能已記錄或已過期）"
+        )
 
     if args.cmd == "commit":
         store = CommitmentStore(cfg.commitments_file)
