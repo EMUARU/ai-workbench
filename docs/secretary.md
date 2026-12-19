@@ -77,15 +77,20 @@ new → running → executed → verified → delivered → accepted
                    └── 沒過退回 ┘
 ```
 
-- 驗收條件在動工前寫好（可以跑的指令，不經過 shell，不能含 `; & | < > $`），動工後不能改；有人改了紀錄檔，驗收直接不過。
-- `work verify` 自己跑每個條件，記下跑了什麼、結束碼和輸出的雜湊；沒有其他方法把工作標成通過。
-- 做好、送到的工作會出現在晨報「交辦的工作：做好了，等你確認」；退回 3 次還沒過也會點名。
-- 「接受」是老闆的話。現在由代理照老闆的回覆執行 `work accept`，還沒有只限老闆本人的通道（手機面板之後補）。
+- 驗收條件在動工前寫好（可以跑的指令，最多 10 個，不經過 shell，不能含 `; & | < > ` $`）。反斜線照寫，`C:\Tools\check.exe` 不會被吃掉；也可以寫成 JSON 陣列 `["C:\\a b\\c.exe","x"]`。
+- 驗收條件是**老闆的指令**，用老闆的權限執行，等於你自己跑它；不要把密碼或 token 寫在參數裡。
+- `work start` 把條件凍結。之後紀錄檔若出現改條件、跳狀態、對不上的驗收結果，這件工作就標成「紀錄有問題」停下，晨報會點名，等你看過。
+- 每次狀態變化都由同一套規則檢查，寫入和重讀紀錄時都一樣；沒有任何一筆紀錄能直接把狀態設成通過。
+- `work verify` 先登記「我在驗收第 N 次回報」，再自己跑每個條件（全部共 30 分鐘上限，單一條件 10 分鐘），記下跑了什麼、結束碼、狀態（ok／failed／timeout／error／skipped）、stdout 與 stderr 各自的 SHA-256、開始與結束時間，最後**一筆**寫入。驗收中途又有人回報新版本，舊的結果不會被記到新版本上。
+- `work add --output <檔案>`：驗收時記下產出檔的 SHA-256；交付時位置必須是同一個檔、內容沒被改過，不然要重新驗收。
+- 做好、送到的工作會出現在晨報「交辦的工作：做好了，等你確認」（只寫幾項驗收全過，不顯示指令參數）；退回 3 次還沒過也會點名。
+- 「接受」是老闆的話。現在由代理照老闆的回覆執行 `work accept --ref "<老闆在哪裡說的>"`，紀錄會標成「代理轉述」；還沒有只限老闆本人的通道（手機面板之後補）。
+- 限制：紀錄檔放在老闆的私有資料夾，前提是做事的模型**沒有寫入權**（證明的假設 A1）。上面的檢查擋得住錯誤、競爭和粗糙的竄改，擋不住能直接寫檔的人偽造一整套前後一致的紀錄。
 
 ```text
-secretary work add "<目標>" --check "<指令>" [--check ...]
-secretary work start <ID> --executor <誰> | executed <ID> | verify <ID>
-secretary work deliver <ID> --where <位置> | accept <ID> | list | show <ID>
+secretary work add "<目標>" --check "<指令>" [--check ...] [--output <檔案>]
+secretary work start <ID> --executor <誰> | executed <ID> [--note ...] | verify <ID>
+secretary work deliver <ID> [--where <位置>] | accept <ID> [--ref <出處>] | list | show <ID>
 ```
 
 ## 安裝（筆電）

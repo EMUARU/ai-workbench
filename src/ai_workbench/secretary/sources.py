@@ -433,17 +433,24 @@ RETURNS_TO_NAME = 3  # a task sent back this often is named in the brief
 def delegated_work(system: System, cfg: SecretaryConfig, now: datetime) -> list[Item]:
     """Verified-and-delivered work waiting for the owner's OK, and work that keeps failing."""
     items = []
-    for t in WorkStore(cfg.work_file).all().values():
-        if t.state == "delivered":
+    store = WorkStore(cfg.work_file)
+    for t in store.all().values():
+        if t.problems:
+            title = f"工作紀錄有問題，先停下：{t.goal}"
+            items.append(Item("work", f"{t.id}:problem", title, Urgency.INFO, detail=f"ID {t.id}"))
+        elif t.state == "delivered":
             ev = t.evidence[-1] if t.evidence else {}
-            ran = "、".join(" ".join(c["argv"]) for c in ev.get("checks", []))
-            detail = f"在 {t.where}；驗收跑過：{ran}；ID {t.id}"
+            # Counts only: argv can hold paths or tokens (review F13).
+            detail = f"在 {t.where}；{len(ev.get('checks', []))} 項驗收全過；ID {t.id}"
             items.append(
                 Item("work", t.id, f"做好了，等你確認：{t.goal}", Urgency.INFO, detail=detail)
             )
         elif t.state in ("running", "executed") and t.returns >= RETURNS_TO_NAME:
             title = f"退回 {t.returns} 次還沒過：{t.goal}"
             items.append(Item("work", f"{t.id}:returns", title, Urgency.INFO, detail=f"ID {t.id}"))
+    if store.broken_lines or store.orphans:
+        n = store.broken_lines + len(store.orphans)
+        items.append(Item("work", "work:broken", f"工作紀錄有 {n} 筆看不懂", Urgency.INFO))
     return items
 
 

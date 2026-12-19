@@ -97,6 +97,7 @@ def _parser() -> argparse.ArgumentParser:
     wa = wsub.add_parser("add")
     wa.add_argument("goal")
     wa.add_argument("--check", action="append", default=[])
+    wa.add_argument("--output", default="", help="the file the work produces (hashed)")
     wc = wsub.add_parser("check")
     wc.add_argument("id")
     wc.add_argument("check")
@@ -109,8 +110,10 @@ def _parser() -> argparse.ArgumentParser:
     wsub.add_parser("verify").add_argument("id")
     wd = wsub.add_parser("deliver")
     wd.add_argument("id")
-    wd.add_argument("--where", required=True)
-    wsub.add_parser("accept").add_argument("id")
+    wd.add_argument("--where", default="")
+    wac = wsub.add_parser("accept")
+    wac.add_argument("id")
+    wac.add_argument("--ref", default="", help="where the owner said yes")
     wsub.add_parser("list")
     wsub.add_parser("show").add_argument("id")
     w = sub.add_parser("orders")
@@ -458,7 +461,7 @@ def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[in
         try:
             if args.action == "add":
                 checks = [work.parse_check(c) for c in args.check]
-                t = store.add(args.goal, checks, local_now)
+                t = store.add(args.goal, checks, local_now, output=args.output)
                 return 0, f"已建立 {t.id}：{t.goal}（{len(t.checks)} 個驗收條件）"
             if args.action == "check":
                 t = store.add_check(args.id, work.parse_check(args.check), local_now)
@@ -475,11 +478,13 @@ def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[in
             elif args.action == "deliver":
                 t = store.deliver(args.id, args.where, local_now)
             elif args.action == "accept":
-                t = store.accept(args.id, local_now)
+                t = store.accept(args.id, local_now, ref=args.ref)
             elif args.action == "list":
                 rows = store.all().values()
                 return 0, "\n".join(
-                    f"{t.id}  {t.state:9} {t.goal}" for t in rows if t.state != "accepted"
+                    f"{t.id}  {t.state:9} {'紀錄有問題 ' if t.problems else ''}{t.goal}"
+                    for t in rows
+                    if t.state != "accepted"
                 ) or "（沒有進行中的工作）"
             else:
                 t = store.get(args.id)

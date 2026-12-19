@@ -30,10 +30,13 @@ def _decisions(cfg: SecretaryConfig) -> str:
 ### 交辦的工作要有證據
 
 - 交給子代理或其他模型的工作，動工前先建立並寫好驗收條件（可以跑的指令）：
-  `{cmd} work add "<目標>" --check "<指令>"`，再 `{cmd} work start <ID> --executor <誰>`。
+  `{cmd} work add "<目標>" --check "<指令>"`（有產出檔就加 `--output <檔案>`），
+  再 `{cmd} work start <ID> --executor <誰>`。驗收條件由你寫，不讓做事的模型自己定。
 - 做完執行 `{cmd} work executed <ID>`，再由你執行 `{cmd} work verify <ID>`：
   它自己跑驗收條件，沒有通過 verify 不能說完成，沒過就退回重做。
-- 通過後 `{cmd} work deliver <ID> --where <位置>`；老闆說可以才 `{cmd} work accept <ID>`。
+- 通過後 `{cmd} work deliver <ID> --where <位置>`；老闆說可以才
+  `{cmd} work accept <ID> --ref "<老闆在哪裡說的>"`。
+- 標成「紀錄有問題」的工作不要再動，報給老闆。
 
 """
 

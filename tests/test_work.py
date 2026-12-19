@@ -5,6 +5,8 @@ before the work started and every one passed. Nothing a worker says moves it the
 """
 
 import json
+import random
+import threading
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -122,14 +124,17 @@ def test_a_task_needs_at_least_one_check(cfg):
 
 
 def test_tampered_checks_in_the_log_fail_verification(cfg):
+    """A check appended after start is an integrity failure, never a pass (review F1/F2)."""
     store = _store(cfg)
     t = store.add("改履歷", [["pytest"]], NOW)
     store.start(t.id, "codex", NOW)
     store.executed(t.id, NOW)
     with open(cfg.work_file, "a", encoding="utf-8") as fh:  # a worker edits the log
-        fh.write(json.dumps({"op": "check", "id": t.id, "check": ["true"]}) + "\n")
-    t = work.verify(store, t.id, FakeSystem(), NOW)
-    assert t.state == "running" and "條件在動工後被改過" in t.evidence[-1]["why"]
+        fh.write(json.dumps({"op": "check", "id": t.id, "check": ["true"], "at": "x"}) + "\n")
+    with pytest.raises(work.TransitionError, match="紀錄有問題"):
+        work.verify(store, t.id, FakeSystem(), NOW)
+    t = store.get(t.id)
+    assert t.state == "executed" and t.problems
 
 
 def test_a_missing_or_timed_out_command_is_a_failure(cfg):
@@ -217,3 +222,393 @@ def test_standing_orders_say_done_means_verified(cfg):
     text = orders.render(cfg)
     assert "secretary work add" in text and "secretary work verify" in text
     assert "沒有通過 verify 不能說完成" in text
+
+
+# --- GPT review of #101 (F1–F15) ---------------------------------------------
+
+
+def _forge(cfg, **event):
+    with open(cfg.work_file, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(event, ensure_ascii=False) + "\n")
+
+
+def _executed(store, checks=(("pytest",),), output=""):
+    t = store.add("改履歷", [list(c) for c in checks], NOW, output=output)
+    store.start(t.id, "codex", NOW)
+    return store.executed(t.id, NOW)
+
+
+@pytest.mark.parametrize("to", ["verified", "delivered", "accepted"])
+def test_forged_move_never_reaches_a_protected_state(cfg, to):
+    """F1: the old generic "move" event is not a way in."""
+    store = _store(cfg)
+    t = store.add("改履歷", [["pytest"]], NOW)
+    _forge(cfg, op="move", id=t.id, to=to, at=NOW.isoformat())
+    t = store.get(t.id)
+    assert t.state == "new" and t.problems
+    with pytest.raises(work.TransitionError):
+        store.start(t.id, "codex", NOW)  # a broken task is frozen for the owner to look at
+
+
+@pytest.mark.parametrize("op", ["deliver", "accept"])
+def test_forged_deliver_or_accept_out_of_order_is_rejected(cfg, op):
+    store = _store(cfg)
+    t = _executed(store)
+    _forge(cfg, op=op, id=t.id, where="x", at=NOW.isoformat())
+    assert store.get(t.id).state == "executed" and store.get(t.id).problems
+
+
+def test_forged_verification_without_a_claim_is_rejected(cfg):
+    store = _store(cfg)
+    t = _executed(store)
+    _forge(
+        cfg,
+        op="verification",
+        id=t.id,
+        run="r1",
+        attempt=1,
+        results=[{"argv": ["pytest"], "rc": 0}],
+        passed=True,
+        at=NOW.isoformat(),
+    )
+    assert store.get(t.id).state == "executed" and store.get(t.id).problems
+
+
+def test_verification_outcome_is_derived_not_read(cfg):
+    """A verification event saying passed=true with a failing rc still fails."""
+    t = work.Task("W1", "g", [["a"]])
+    tasks = {"W1": t}
+    for ev in (
+        {"op": "start", "id": "W1", "executor": "x", "at": "t"},
+        {"op": "executed", "id": "W1", "attempt": 1, "at": "t"},
+        {"op": "claim", "id": "W1", "run": "r", "attempt": 1, "at": NOW.isoformat()},
+        {
+            "op": "verification",
+            "id": "W1",
+            "run": "r",
+            "attempt": 1,
+            "results": [{"argv": ["a"], "rc": 1}],
+            "passed": True,
+            "at": "t",
+        },
+    ):
+        work.apply(tasks, ev)
+    assert t.state == "running" and t.returns == 1
+
+
+@pytest.mark.parametrize(
+    "results",
+    [[], [{"argv": ["other"], "rc": 0}], [{"argv": ["a"], "rc": 0}, {"argv": ["b"], "rc": 0}]],
+)
+def test_results_must_match_the_frozen_checks_exactly(results):
+    """F2: zero results (all([]) is True) or the wrong commands are an integrity failure."""
+    t = work.Task("W1", "g", [["a"]])
+    tasks = {"W1": t}
+    for ev in (
+        {"op": "start", "id": "W1", "executor": "x", "at": "t"},
+        {"op": "executed", "id": "W1", "attempt": 1, "at": "t"},
+        {"op": "claim", "id": "W1", "run": "r", "attempt": 1, "at": NOW.isoformat()},
+    ):
+        work.apply(tasks, ev)
+    work.apply(
+        tasks,
+        {"op": "verification", "id": "W1", "run": "r", "attempt": 1, "results": results, "at": "t"},
+    )
+    assert t.state == "executed" and t.problems
+
+
+def test_empty_checks_in_the_log_cannot_verify(cfg):
+    _forge(cfg, op="add", id="W1221-1", goal="g", checks=[], at=NOW.isoformat())
+    store = _store(cfg)
+    assert store.get("W1221-1").problems
+    with pytest.raises(work.TransitionError):
+        store.start("W1221-1", "codex", NOW)
+
+
+class BlockingSystem(FakeSystem):
+    def __init__(self, results=None):
+        super().__init__(results)
+        self.entered, self.release = threading.Event(), threading.Event()
+
+    def run(self, cmd, timeout_s):
+        self.entered.set()
+        self.release.wait(5)
+        return super().run(cmd, timeout_s)
+
+
+def test_a_stale_verifier_cannot_certify_a_later_attempt(cfg):
+    """F3: A runs checks on attempt 1; meanwhile attempt 1 fails and attempt 2 is reported."""
+    store = _store(cfg)
+    t = _executed(store)
+    slow, out = BlockingSystem(), {}
+    th = threading.Thread(target=lambda: out.setdefault("r", _try(store, t.id, slow)))
+    th.start()
+    assert slow.entered.wait(5)
+    # the claim blocks a second verifier while A is running
+    with pytest.raises(work.TransitionError, match="正在驗收"):
+        work.verify(store, t.id, FakeSystem({"pytest": 1}), NOW)
+    slow.release.set()
+    th.join(5)
+    assert out["r"].state == "verified"  # A finished on the attempt it claimed
+
+    # Abandoned claim + resubmission: an old run id cannot commit.
+    t2 = _executed(store)
+    claim = store.claim(t2.id, NOW)
+    later = NOW + timedelta(seconds=work.CLAIM_STALE_S + 1)
+    second = store.claim(t2.id, later)  # the stale claim is taken over
+    store.finish(t2.id, second, [{"argv": ["pytest"], "rc": 1}], later)  # fails, back to running
+    store.executed(t2.id, later)  # attempt 2
+    with pytest.raises(work.TransitionError, match="過期"):
+        store.finish(t2.id, claim, [{"argv": ["pytest"], "rc": 0}], later)
+    assert store.get(t2.id).state == "executed"
+
+
+def _try(store, tid, system):
+    return work.verify(store, tid, system, NOW)
+
+
+def test_verification_is_one_event(cfg):
+    """F6: evidence and the state change are written together."""
+    store = _store(cfg)
+    t = _executed(store)
+    work.verify(store, t.id, FakeSystem(), NOW)
+    with open(cfg.work_file, encoding="utf-8") as fh:
+        ops = [json.loads(x)["op"] for x in fh.read().split("\n") if x]
+    assert ops.count("verification") == 1 and "evidence" not in ops and "move" not in ops
+
+
+def test_a_truncated_last_line_does_not_glue_onto_the_next_event(cfg):
+    store = _store(cfg)
+    t = store.add("改履歷", [["pytest"]], NOW)
+    with open(cfg.work_file, "a", encoding="utf-8") as fh:
+        fh.write('{"op": "start", "id": "' + t.id)  # crash mid-write
+    store = _store(cfg)
+    store.start(t.id, "codex", NOW)
+    assert store.get(t.id).state == "running"
+    assert store.broken_lines == 1
+
+
+def test_start_freezes_checks_inside_the_lock(cfg):
+    """F7: the frozen list is whatever the log holds when start commits."""
+    store = _store(cfg)
+    t = store.add("改履歷", [["a"]], NOW)
+    store.add_check(t.id, ["b"], NOW)
+    t = store.start(t.id, "codex", NOW)
+    assert t.frozen == [["a"], ["b"]]
+    store.executed(t.id, NOW)
+    assert work.verify(store, t.id, FakeSystem(), NOW).state == "verified"
+
+
+def test_ids_never_collide_after_a_gap(cfg):
+    """F8: W1221-1 and W1221-3 exist; the next one is -4, not a second -3."""
+    _forge(cfg, op="add", id="W1221-1", goal="a", checks=[["x"]], at=NOW.isoformat())
+    _forge(cfg, op="add", id="W1221-3", goal="b", checks=[["x"]], at=NOW.isoformat())
+    t = _store(cfg).add("新的", [["pytest"]], NOW)
+    assert t.id == "W1221-4" and t.goal == "新的"
+
+
+def test_duplicate_add_is_an_integrity_problem(cfg):
+    _forge(cfg, op="add", id="W1221-1", goal="a", checks=[["x"]], at=NOW.isoformat())
+    _forge(cfg, op="add", id="W1221-1", goal="b", checks=[["y"]], at=NOW.isoformat())
+    t = _store(cfg).get("W1221-1")
+    assert t.goal == "a" and t.problems
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [[], [""], ["py", 3], ["py\x00"], ["py", "a;b"], "pytest", [["nested"]], ["a"] * 65],
+)
+def test_store_validates_checks_like_the_cli(cfg, bad):
+    """F9: the same rule at add, add_check and replay."""
+    store = _store(cfg)
+    with pytest.raises(ValueError):
+        store.add("g", [bad], NOW)
+    t = store.add("g", [["ok"]], NOW)
+    with pytest.raises(ValueError):
+        store.add_check(t.id, bad, NOW)
+
+
+def test_too_many_checks_are_refused(cfg):
+    with pytest.raises(ValueError):
+        _store(cfg).add("g", [["ok"]] * (work.MAX_CHECKS + 1), NOW)
+
+
+def test_quoted_empty_command_is_refused():
+    with pytest.raises(ValueError):
+        work.parse_check('""')
+
+
+@pytest.mark.parametrize(
+    ("text", "argv"),
+    [
+        (r"C:\Tools\check.exe C:\work\result.txt", [r"C:\Tools\check.exe", r"C:\work\result.txt"]),
+        (r'"C:\Program Files\x.exe" -q', [r"C:\Program Files\x.exe", "-q"]),
+        (r"\\server\share\t.exe", [r"\\server\share\t.exe"]),
+        (r"check.exe C:\dir\ ", ["check.exe", "C:\\dir\\"]),
+        ('["C:\\\\a b\\\\c.exe", "x y"]', [r"C:\a b\c.exe", "x y"]),
+    ],
+)
+def test_windows_paths_keep_their_backslashes(text, argv):
+    """F10."""
+    assert work.parse_check(text) == argv
+
+
+class RaisingSystem(FakeSystem):
+    def run(self, cmd, timeout_s):
+        self.calls.append(cmd)
+        if cmd[0] == "boom":
+            raise PermissionError("denied")
+        return CmdResult(-2 if cmd[0] == "slow" else 0, err="timed out", elapsed_s=0.1)
+
+
+def test_runner_errors_fail_and_the_other_checks_still_run(cfg):
+    """F11."""
+    store = _store(cfg)
+    t = _executed(store, checks=(("boom",), ("slow",), ("ok",)))
+    sys = RaisingSystem()
+    t = work.verify(store, t.id, sys, NOW)
+    assert t.state == "running"
+    assert sys.calls == [["boom"], ["slow"], ["ok"]]
+    statuses = [r["status"] for r in t.evidence[-1]["checks"]]
+    assert statuses == ["error", "timeout", "ok"]
+
+
+def test_the_whole_run_has_one_time_budget(cfg, monkeypatch):
+    store = _store(cfg)
+    t = _executed(store, checks=(("a",), ("b",)))
+    seen = []
+
+    class Clocked(FakeSystem):
+        def run(self, cmd, timeout_s):
+            seen.append(timeout_s)
+            return CmdResult(0, elapsed_s=work.TOTAL_BUDGET_S)
+
+    t = work.verify(store, t.id, Clocked(), NOW)
+    assert seen == [work.CHECK_TIMEOUT_S]  # b never started: no time left
+    assert [r["status"] for r in t.evidence[-1]["checks"]] == ["ok", "skipped"]
+    assert t.state == "running"
+
+
+def test_the_delivered_file_must_be_the_verified_file(cfg, tmp_path):
+    """F5."""
+    out = tmp_path / "cv.md"
+    out.write_text("v1", encoding="utf-8")
+    store = _store(cfg)
+    t = _executed(store, output=str(out))
+    t = work.verify(store, t.id, FakeSystem(), NOW)
+    assert t.state == "verified" and t.digest
+    with pytest.raises(work.TransitionError, match="別的位置"):
+        store.deliver(t.id, str(tmp_path / "other.md"), NOW)
+    out.write_text("v2 changed after verification", encoding="utf-8")
+    with pytest.raises(work.TransitionError, match="改過"):
+        store.deliver(t.id, str(out), NOW)
+    out.write_text("v1", encoding="utf-8")
+    assert store.deliver(t.id, "", NOW).where == str(out)
+
+
+def test_a_missing_output_file_fails_verification(cfg, tmp_path):
+    store = _store(cfg)
+    t = _executed(store, output=str(tmp_path / "nothing.md"))
+    t = work.verify(store, t.id, FakeSystem(), NOW)
+    assert t.state == "running" and "產出" in t.evidence[-1]["why"]
+
+
+def test_acceptance_records_the_owner_reply_reference(cfg):
+    """F12: agent-attested, with a pointer to the owner's words."""
+    store = _store(cfg)
+    t = _executed(store)
+    work.verify(store, t.id, FakeSystem(), NOW)
+    store.deliver(t.id, "drafts/cv.md", NOW)
+    t = store.accept(t.id, NOW, ref="聊天 2026-12-21 10:02「可以」")
+    assert t.accepted_ref == "聊天 2026-12-21 10:02『可以』"
+    assert t.history[-1]["by"] == "agent-attested"
+
+
+def test_the_brief_does_not_show_command_arguments(cfg):
+    """F13: argv can hold paths or tokens; the brief names counts only."""
+    store = _store(cfg)
+    t = _executed(store, checks=(("tool", "--token", "sk-secret"),))
+    work.verify(store, t.id, FakeSystem(), NOW)
+    store.deliver(t.id, "drafts/cv.md", NOW)
+    items = [i for i in collect(FakeSystem(), cfg, NOW) if i.source == "work"]
+    assert "sk-secret" not in items[0].detail and "1 項驗收" in items[0].detail
+
+
+def test_a_broken_task_is_named_in_the_brief(cfg):
+    store = _store(cfg)
+    t = store.add("改履歷", [["pytest"]], NOW)
+    _forge(cfg, op="move", id=t.id, to="verified", at=NOW.isoformat())
+    items = [i for i in collect(FakeSystem(), cfg, NOW) if i.source == "work"]
+    assert any("紀錄有問題" in i.title for i in items)
+
+
+def test_the_worker_note_survives_reload_and_counts_for_nothing(cfg):
+    """F14."""
+    store = _store(cfg)
+    t = store.add("改履歷", [["lint"]], NOW)
+    store.start(t.id, "codex", NOW)
+    store.executed(t.id, NOW, note="全部通過了")
+    t = work.WorkStore(cfg.work_file).get(t.id)
+    assert t.history[-1]["note"] == "全部通過了"
+    assert work.verify(store, t.id, FakeSystem({"lint": 1}), NOW).state == "running"
+
+
+def test_evidence_has_full_separate_digests_and_both_times(cfg):
+    """F15."""
+    store = _store(cfg)
+    t = _executed(store)
+    later = NOW + timedelta(minutes=3)
+
+    class Slow(FakeSystem):
+        def now(self):
+            return later
+
+    t = work.verify(store, t.id, Slow(), NOW)
+    ev = t.evidence[-1]
+    r = ev["checks"][0]
+    assert len(r["out_sha256"]) == 64 and len(r["err_sha256"]) == 64
+    assert ev["started_at"] == NOW.isoformat(timespec="seconds")
+    assert ev["at"] == later.isoformat(timespec="seconds")
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_random_event_sequences_keep_the_invariant(cfg, seed):
+    """Live writes and replay of any (also forged) sequence: a task in verified, delivered
+    or accepted always has passing evidence for its current attempt and frozen checks."""
+    rng = random.Random(seed)
+    store = _store(cfg)
+    ids = [store.add("g", [["a"], ["b"]], NOW).id for _ in range(2)]
+    ops = ["start", "executed", "verify", "deliver", "accept", "forge"]
+    for _ in range(25):
+        tid, op = rng.choice(ids), rng.choice(ops)
+        try:
+            if op == "start":
+                store.start(tid, "x", NOW)
+            elif op == "executed":
+                store.executed(tid, NOW)
+            elif op == "verify":
+                work.verify(store, tid, FakeSystem({"b": rng.choice([0, 1])}), NOW)
+            elif op == "deliver":
+                store.deliver(tid, "d", NOW)
+            elif op == "accept":
+                store.accept(tid, NOW)
+            else:
+                ev = rng.choice(
+                    [
+                        {"op": "move", "to": "verified"},
+                        {"op": "verification", "run": "r", "attempt": 1, "results": []},
+                        {"op": "deliver", "where": "d"},
+                        {"op": "accept"},
+                        {"op": "check", "check": ["true"]},
+                        {"op": "executed", "attempt": 9},
+                    ]
+                )
+                _forge(cfg, id=tid, at=NOW.isoformat(), **ev)
+        except (work.TransitionError, ValueError):
+            pass
+        for t in work.WorkStore(cfg.work_file).all().values():
+            if t.state in ("verified", "delivered", "accepted"):
+                ev = t.evidence[-1]
+                assert ev["attempt"] == t.attempt
+                assert [r["argv"] for r in ev["checks"]] == t.frozen == [["a"], ["b"]]
+                assert all(r["rc"] == 0 for r in ev["checks"])
