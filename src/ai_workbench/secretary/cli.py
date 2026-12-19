@@ -10,7 +10,7 @@
     commit add|list|done|drop|snooze
     prep tick|done KEY  prepared work: start what is due (drafts only), or report one finished
     decide add|list|answer|drop   decisions prepared for the owner (shown in briefs)
-    work add|check|start|executed|verify|deliver|accept|list|show   tasks done on evidence
+    work add|check|start|executed|verify|reopen|deliver|accept|list|show   done on evidence
     orders [--write AGENTS.md]   standing orders for the OpenClaw workspace
     usage [--refresh]  whole-service usage and spend in plain language
     usage quota PROVIDER WINDOW PCT [--reset ISO] [--source S]   add a reading
@@ -113,7 +113,10 @@ def _parser() -> argparse.ArgumentParser:
     wd.add_argument("--where", default="")
     wac = wsub.add_parser("accept")
     wac.add_argument("id")
-    wac.add_argument("--ref", default="", help="where the owner said yes")
+    wac.add_argument("--ref", required=True, help="where the owner said yes")
+    wr = wsub.add_parser("reopen")
+    wr.add_argument("id")
+    wr.add_argument("--why", default="")
     wsub.add_parser("list")
     wsub.add_parser("show").add_argument("id")
     w = sub.add_parser("orders")
@@ -477,6 +480,8 @@ def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[in
                 ), f"{t.id} 驗收{'通過' if ev['passed'] else '沒過，退回'}：{ev['why']}"
             elif args.action == "deliver":
                 t = store.deliver(args.id, args.where, local_now)
+            elif args.action == "reopen":
+                t = store.reopen(args.id, local_now, args.why)
             elif args.action == "accept":
                 t = store.accept(args.id, local_now, ref=args.ref)
             elif args.action == "list":
