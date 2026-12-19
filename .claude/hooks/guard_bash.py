@@ -226,6 +226,10 @@ def _check_simple(words: list[str], cwd: str | None, depth: int) -> str | None:
                 if reason:
                     return reason
                 break
+    if prog == "eval" and depth < 3:  # eval runs its arguments as one command line
+        reason = check(" ".join(args), cwd, depth + 1)
+        if reason:
+            return reason
     # git anywhere in the command line, also behind wrappers like `attribution run ... --`
     for k, word in enumerate(words):
         if _program(word) == "git":
@@ -242,7 +246,8 @@ def _check_simple(words: list[str], cwd: str | None, depth: int) -> str | None:
         return BLOCK_RM
     if "ai_workbench.router.lane" in words:
         after = words[words.index("ai_workbench.router.lane") + 1 :]
-        if after[:1] == ["on"]:
+        # argparse accepts options before the action: "--config r.toml on" is "on" too
+        if "on" in after:
             return BLOCK_LANE
     if _touches_secret(args):
         return BLOCK_SECRET
