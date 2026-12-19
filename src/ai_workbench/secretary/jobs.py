@@ -99,27 +99,38 @@ def list_jobs(system: System, cfg: SecretaryConfig) -> list[dict] | None:
     return found
 
 
-def _cron(job: dict) -> str | None:
-    """The job's cron expression if the listing shows one (field name unverified on
-    OpenClaw 2026.12; None means unknown and the name alone is used)."""
-    for key in ("cron", "schedule", "expr"):
-        value = job.get(key)
-        if isinstance(value, str):
-            return value.strip()
-        if isinstance(value, dict):
-            found = _cron(value)
-            if found is not None:
-                return found
-    return None
+def _schedule(job: dict) -> tuple[str | None, str | None]:
+    """(cron expression, time zone) as the listing shows them, or (None, None) when the
+    format is not recognised. The laptop's `automations add` printed
+    {"schedule": {"kind": "cron", "expr": "30 8 * * *", "tz": "Asia/Taipei"}};
+    that `list` uses the same shape is not verified yet."""
+    sch = job.get("schedule")
+    if isinstance(sch, dict):
+        expr, tz = sch.get("expr", sch.get("cron")), sch.get("tz", job.get("tz"))
+    elif isinstance(sch, str):
+        expr, tz = sch, job.get("tz")
+    else:
+        expr, tz = job.get("cron"), job.get("tz")
+    if not isinstance(expr, str):
+        return None, None
+    return " ".join(expr.split()), tz if isinstance(tz, str) else None
+
+
+def _matches(job: dict, cron: str, tz: str) -> bool | None:
+    """True or False, or None when the job's schedule cannot be read."""
+    expr, jtz = _schedule(job)
+    if expr is None:
+        return None
+    return expr == " ".join(cron.split()) and (jtz is None or jtz == tz)
 
 
 def sync(system: System, cfg: SecretaryConfig, recreate: bool = False) -> tuple[int, list[str]]:
     jobs = list_jobs(system, cfg)
     if jobs is None:
         return 1, ["讀不到現有排程（openclaw automations list 失敗），什麼都沒建立"]
-    by_name: dict[str, list[tuple[str, str | None]]] = {}
+    by_name: dict[str, list[dict]] = {}
     for j in jobs:
-        by_name.setdefault(_norm(str(j["name"])), []).append((str(j["id"]), _cron(j)))
+        by_name.setdefault(_norm(str(j["name"])), []).append(j)
     log = [f"現有排程 {len(jobs)} 個"]
     code = 0
 
@@ -135,20 +146,21 @@ def sync(system: System, cfg: SecretaryConfig, recreate: bool = False) -> tuple[
         return ok
 
     for old in OLD_NAMES:
-        remove([jid for jid, _ in by_name.get(_norm(old), [])], f"舊的 {old}")
+        remove([str(j["id"]) for j in by_name.get(_norm(old), [])], f"舊的 {old}")
 
     for name, cron, message in wanted(cfg):
         found = by_name.get(_norm(name), [])
-        ids = [jid for jid, _ in found]
-        # keep one whose schedule matches (unknown counts as matching); the rest go
-        keep = next((jid for jid, c in found if c is None or c == cron), None)
+        exact = [str(j["id"]) for j in found if _matches(j, cron, cfg.timezone) is True]
+        unknown = [str(j["id"]) for j in found if _matches(j, cron, cfg.timezone) is None]
+        ids = [str(j["id"]) for j in found]
+        # Keep an exact match first; a job whose schedule cannot be read only when no
+        # exact one exists (it may be right; deleting it could lose a working job).
+        keep = (exact or unknown or [None])[0]
         if keep and not recreate:
-            if not remove([jid for jid in ids if jid != keep], f"重複的 {name}"):
-                continue
-            log.append(f"已存在，略過：{name}")
+            remove([jid for jid in ids if jid != keep], f"重複的 {name}")
+            log.append(f"已存在，略過：{name}" + ("" if exact else "（排程格式看不懂，保留）"))
             continue
-        if not remove(ids, f" {name}"):
-            continue  # adding now would leave two of the same schedule
+        # Add the replacement first, so a failed add never leaves the schedule missing.
         res = system.run(
             [
                 cfg.openclaw, "automations", "add", "--name", name,
@@ -157,9 +169,14 @@ def sync(system: System, cfg: SecretaryConfig, recreate: bool = False) -> tuple[
             ],
             180,
         )  # fmt: skip
-        if res.rc == 0:
-            log.append(f"已建立：{name}")
-        else:
+        if res.rc != 0:
             code = 1
-            log.append(f"建立失敗：{name}")
+            log.append(f"建立失敗，舊的保留：{name}")
+            continue
+        log.append(f"已建立：{name}")
+        if not remove(ids, f"舊的 {name}"):
+            # Old one could not go: take the new one back so there are never two.
+            now = list_jobs(system, cfg) or []
+            new = [str(j["id"]) for j in now if _norm(str(j["name"])) == _norm(name)]
+            remove([jid for jid in new if jid not in ids], f"剛建立的 {name}（復原）")
     return code, log

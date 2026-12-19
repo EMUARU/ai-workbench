@@ -381,9 +381,9 @@ def test_persona_changes_no_other_setting(fields):
 class OpenClawJobs:
     """A fake OpenClaw that remembers its automations."""
 
-    def __init__(self, jobs=(), fail_remove=False, fail_list=False):
+    def __init__(self, jobs=(), fail_remove=False, fail_list=False, fail_add=False):
         self.jobs = [dict(j) for j in jobs]
-        self.fail_remove, self.fail_list = fail_remove, fail_list
+        self.fail_remove, self.fail_list, self.fail_add = fail_remove, fail_list, fail_add
         self.n = 100
 
     def run(self, cmd, timeout_s):
@@ -395,21 +395,40 @@ class OpenClawJobs:
                 return CmdResult(1, err="busy")
             return CmdResult(0, json.dumps({"jobs": self.jobs}, ensure_ascii=False))
         if verb == "remove":
-            if self.fail_remove:
+            if self.fail_remove is True or (
+                isinstance(self.fail_remove, set) and cmd[3] in self.fail_remove
+            ):
                 return CmdResult(1, err="nope")
             self.jobs = [j for j in self.jobs if j["id"] != cmd[3]]
             return CmdResult(0)
         if verb == "add":
+            if self.fail_add:
+                return CmdResult(1, err="nope")
             self.n += 1
             name, cron = cmd[cmd.index("--name") + 1], cmd[cmd.index("--cron") + 1]
-            self.jobs.append({"id": f"j{self.n}", "name": name, "cron": cron})
+            tz = cmd[cmd.index("--tz") + 1]
+            # shape seen on the laptop's `automations add` output (list unverified)
+            sched = {"kind": "cron", "expr": cron, "tz": tz}
+            self.jobs.append({"id": f"j{self.n}", "name": name, "schedule": sched})
             return CmdResult(0)
         raise AssertionError(cmd)
 
 
+# Written out, not derived from jobs.wanted (re-review): the schedules the owner relies on.
+SCHEDULES = [
+    ("祕書：晨報", "30 8 * * *"),
+    ("祕書：晚間收尾", "0 21 * * *"),
+    ("祕書：週回顧", "0 20 * * 0"),
+]
+
+
+def _cron_of(job):
+    sch = job.get("schedule")
+    return " ".join(sch["expr"].split()) if isinstance(sch, dict) else job.get("cron")
+
+
 def _one_per_schedule(oc: OpenClawJobs) -> None:
-    wanted = {(n, c) for n, c, _ in jobs.wanted(SecretaryConfig())}
-    assert sorted((j["name"], j["cron"]) for j in oc.jobs) == sorted(wanted)
+    assert sorted((j["name"], _cron_of(j)) for j in oc.jobs) == sorted(SCHEDULES)
 
 
 def test_fresh_install_and_reinstall_after_theme_switch_keep_one_job_each():
@@ -434,35 +453,79 @@ def test_existing_duplicates_are_cleaned():
 
 
 def test_failed_remove_is_reported_and_adds_no_duplicate():
-    """Review F07 (pre-existing): remove() ignored its exit code."""
+    """Review F07 + re-review R1: the replacement is added first; if the old job cannot be
+    removed, the new one is taken back, so there is still exactly one."""
     oc = OpenClawJobs()
     jobs.sync(oc, SecretaryConfig())
     before = list(oc.jobs)
-    oc.fail_remove = True
+    oc.fail_remove = {j["id"] for j in before}
     code, log = jobs.sync(oc, SecretaryConfig(), recreate=True)
     assert code == 1 and any("移除失敗" in x for x in log)
-    assert oc.jobs == before  # nothing added on top of what could not be removed
+    assert oc.jobs == before
+
+
+def test_when_nothing_can_be_removed_the_log_says_so():
+    oc = OpenClawJobs()
+    jobs.sync(oc, SecretaryConfig())
+    oc.fail_remove = True
+    code, log = jobs.sync(oc, SecretaryConfig(), recreate=True)
+    assert code == 1 and any("復原" in x and "移除失敗" in x for x in log)
+
+
+def _job(jid, name, expr, tz="Asia/Taipei"):
+    return {"id": jid, "name": name, "schedule": {"kind": "cron", "expr": expr, "tz": tz}}
 
 
 def test_reinstall_keeps_the_job_whose_schedule_matches():
     """Re-review F06: two jobs with the same name; the wrong schedule is listed first."""
-    name, cron, _ = jobs.wanted(SecretaryConfig())[0]
-    oc = OpenClawJobs(
-        [
-            {"id": "wrong", "name": name, "cron": "0 21 * * *"},
-            {"id": "right", "name": name, "cron": cron},
-        ]
-    )
+    name, cron = SCHEDULES[0]
+    oc = OpenClawJobs([_job("wrong", name, "0 21 * * *"), _job("right", name, cron)])
     assert jobs.sync(oc, SecretaryConfig())[0] == 0
     _one_per_schedule(oc)
     assert "right" in [j["id"] for j in oc.jobs]
 
 
 def test_a_lone_job_on_the_wrong_schedule_is_replaced():
-    name, cron, _ = jobs.wanted(SecretaryConfig())[0]
-    oc = OpenClawJobs([{"id": "wrong", "name": name, "cron": "0 21 * * *"}])
+    name, _ = SCHEDULES[0]
+    oc = OpenClawJobs([_job("wrong", name, "0 21 * * *")])
     assert jobs.sync(oc, SecretaryConfig())[0] == 0
     _one_per_schedule(oc)
+
+
+def test_an_unknown_schedule_format_never_wins_over_a_matching_one():
+    name, cron = SCHEDULES[0]
+    oc = OpenClawJobs([{"id": "odd", "name": name, "when": "?"}, _job("right", name, cron)])
+    assert jobs.sync(oc, SecretaryConfig())[0] == 0
+    assert [j["id"] for j in oc.jobs if j["name"] == name] == ["right"]
+
+
+def test_a_job_in_another_time_zone_is_replaced():
+    name, cron = SCHEDULES[0]
+    oc = OpenClawJobs([_job("utc", name, cron, tz="UTC")])
+    assert jobs.sync(oc, SecretaryConfig())[0] == 0
+    _one_per_schedule(oc)
+    assert all(j["id"] != "utc" for j in oc.jobs)
+
+
+def test_spacing_differences_cause_no_churn():
+    """R1: `30  8 * * *` is the same schedule; nothing is removed or re-added."""
+    oc = OpenClawJobs(
+        [_job(f"k{i}", n, c.replace(" ", "  ", 1)) for i, (n, c) in enumerate(SCHEDULES)]
+    )
+    before = [j["id"] for j in oc.jobs]
+    assert jobs.sync(oc, SecretaryConfig())[0] == 0
+    assert [j["id"] for j in oc.jobs] == before
+
+
+def test_a_failed_add_keeps_the_old_job():
+    """R1: the replacement is added before the old one is removed."""
+    name, cron = SCHEDULES[0]
+    oc = OpenClawJobs([_job("old", name, "0 9 * * *")], fail_add=True)
+    code, log = jobs.sync(oc, SecretaryConfig())
+    assert code == 1 and [j["id"] for j in oc.jobs] == ["old"]
+    oc = OpenClawJobs([_job("old", name, cron)], fail_add=True)
+    assert jobs.sync(oc, SecretaryConfig(), recreate=True)[0] == 1
+    assert [j["id"] for j in oc.jobs] == ["old"]
 
 
 def test_unreadable_list_creates_nothing():
@@ -566,7 +629,63 @@ def test_wrong_types_do_not_break_checkin_or_brief(tmp_path, monkeypatch, bad):
     cli_run(["commit", "add", "x", "--due", "+30m"], Sys(), cfg)
     assert cli_run(["brief", "--kind", "morning"], Sys(), cfg)[0] == 0
     assert cli_run(["checkin", "--notify"], Sys(), cfg)[0] == 0
-    assert all(m["title"].startswith("祕書：") for m in sent)
+    assert sent and all(m["title"].startswith("祕書：") for m in sent)
+
+
+def test_valid_and_invalid_fields_together_fall_back_as_a_whole():
+    """R2: a valid theme and owner title do not survive an invalid name."""
+    cfg = SecretaryConfig()
+    cfg.theme, cfg.owner_title = "manor", "主人"
+    cfg.names = {"chief_of_staff": "阿福<b>"}
+    p = persona.from_config(cfg)
+    assert not p.themed and p.chief == "祕書" and p.owner == "老闆"
+
+
+def _run_day(base, fields):
+    """Two commitments, one check-in, one morning brief; what the engine decided."""
+    from datetime import UTC, datetime
+
+    from ai_workbench.doctor.system import CmdResult
+    from ai_workbench.secretary.cli import run as cli_run
+
+    cfg = SecretaryConfig(
+        state_dir=str(base / "s"),
+        commitments_file=str(base / "c.jsonl"),
+        quota_ledger=str(base / "q.csv"),
+        github_enabled=False,
+    )
+    for k, v in fields.items():
+        setattr(cfg, k, v)
+
+    class Sys:
+        def now(self):
+            return datetime(2026, 12, 21, 3, 0, tzinfo=UTC)
+
+        def run(self, cmd, timeout_s):
+            return CmdResult(0)
+
+    cli_run(["commit", "add", "回覆面試", "--due", "+30m"], Sys(), cfg)
+    cli_run(["commit", "add", "繳費", "--due", "+3h"], Sys(), cfg)
+    checkin = json.loads(cli_run(["checkin"], Sys(), cfg)[1])
+    brief = cli_run(["brief", "--kind", "morning"], Sys(), cfg)[1]
+    text = json.dumps(checkin, ensure_ascii=False) + "\n" + brief
+    return re.sub(r"(checkin|brief)-[0-9A-Za-z_-]+", "<batch>", text)
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"theme": "manor"},
+        {"theme": "office", "owner_title": "主人", "names": {"chief_of_staff": "阿福"}},
+        {"theme": "castle"},
+    ],
+)
+def test_checkin_and_brief_decisions_do_not_depend_on_the_theme(tmp_path, fields):
+    """F05/A4 on behaviour: the same inputs give the same items, urgencies, batches and
+    interrupt decisions under every theme (only push titles may differ, tested above)."""
+    plain = _run_day(tmp_path / "plain", {})
+    assert "回覆面試" in plain
+    assert _run_day(tmp_path / "themed", fields) == plain
 
 
 def test_router_and_scopes_do_not_import_the_secretary():
