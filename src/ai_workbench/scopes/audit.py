@@ -177,6 +177,20 @@ def audit(
             )
         )
 
+    # The other direction: the private agent writing into general memory. Its file
+    # tools must stay in its own workspace, or a private note can be saved to the
+    # general MEMORY.md, where the general agent finds it.
+    p_tools = _merge(tools, p.get("tools") or {})
+    if _get(p_tools, "fs", "workspaceOnly", default=False) is not True:
+        out.append(
+            Finding(
+                "error",
+                "private-writes",
+                "private agent file tools can write into general memory: "
+                "set agents.entries.<private>.tools.fs.workspaceOnly = true",
+            )
+        )
+
     if local_only:
         model = p.get("model") or {}
         primary = model if isinstance(model, str) else model.get("primary", "")
