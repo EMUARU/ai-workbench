@@ -2,44 +2,88 @@
 
 [繁體中文](README.zh-TW.md)
 
-A personal, single-window AI workbench: one chat page (phone or laptop) where work is handed off, routed to a suitable model across the subscriptions already paid for, tracked against quota and budget, and checked by tests and by a second model.
+> **Goal:** proactively get my things done, and done correctly, as far as possible. (盡可能主動幫我正確完成我的事, the owner's own words)
 
-The chat window itself is [OpenClaw](https://docs.openclaw.ai/), self-hosted and reached over Tailscale. The guiding rule is **reuse what already works, build only what does not exist** ([ADR 0002](docs/adr/0002-self-build-only-three-things.md)). This repository holds the self-built parts.
+**The owner's boss layer above AI agents.** For a person who pays for more than one AI subscription, ai-workbench decides which agent gets each task, keeps the strong model's quota from running out, accepts work only with evidence, and keeps private memory out of general chats.
+
+## The product in one page
+
+**Who it is for.** A person who pays for several AI subscriptions (for example ChatGPT Plus and Claude Pro) and hands real work to them. The first and only user so far is the owner of this repository.
+
+**The problem.** Each vendor's agent works inside its own walls. So the person picks a model by hand for every task, runs out of the strong model's quota mid-week, cannot tell whether a "done" is really done, and has no say in which memory a chat can see.
+
+**What it does.** Three promises that serve the goal:
+
+| Promise | How |
+| --- | --- |
+| Quota is not wasted | Each task goes to an account that has quota and fits the task. Unknown quota never dispatches. The strong model is paced to last until reset, with a reserve for the owner. |
+| Delivery comes with evidence | Tests decide whether work is done, not the worker's own report. A second vendor reviews; outward actions (send, merge, push) wait for the owner. |
+| Private stays private | Private and general chats are separate agents with separate memory; an audit checks the leak paths. |
+
+**How success is measured.** The share of delegated tasks delivered on time, with checkable evidence, without the owner having to chase ([ADR 0013](docs/adr/0013-reliability-first-and-delivery-metric.md)).
+
+**Scope.** One user first. Multi-user features wait until the single-user product proves its value ([ADR 0019](docs/adr/0019-position-as-a-product.md)).
+
+## Architecture
 
 ```
- phone ─┐ (Tailscale, no public endpoint)
- laptop ┴─► OpenClaw web UI ──► ChatGPT / Codex   chat, research, routine engineering
-                    │      ├──► Claude            hard problems, writing, reviews (paced, owner reserve)
-                    │      ├──► Muse              manual, until its usage can be read
-                    │      └──► paid lane (off)   owner switch, monthly cap (ADR 0009)
-                    │
-                    └─ this repo: router (who gets the task) · usage ledger · eval tasks
-                                  team-mode skill · self-healing doctor · proactive secretary
+ Entry       phone ─┐ Tailscale (no public endpoint)
+             laptop ┴─► OpenClaw web UI, themed (daily chat)
+                        own small phone panel, Apr–Jun 2027: quota, approvals, tasks, settings
+                                 │
+ Boss layer  this repo: router · quota ledger · delivery evidence · private/general split
+ (ours)                 secretary · self-healing doctor
+                                 │
+ Execution   OpenClaw (runtime, memory, subagents)     Orca (coding agents: Claude Code, Codex…)
+                                 │
+ Models      subscriptions: ChatGPT Plus (incl. Codex) · Claude Pro · Muse (manual)
+             paid lane: off by default, owner switch, monthly cap
 ```
+
+We build only the boss layer. The runtime and the coding workspace are existing open-source products; we do not rebuild them ([ADR 0018](docs/adr/0018-boss-layer-above-orca.md)). Everything runs on the owner's laptop today; a one-month cloud trial for non-private work starts in January 2027. Details: [architecture](docs/architecture.md).
+
+## Roadmap
+
+| When | What |
+| --- | --- |
+| Jan 2027 | Read-only study of which vendor quotas can be read; one real task verified end to end; cloud trial |
+| Feb–Mar | Router on every chat turn (OpenClaw hook); privacy isolation tests; four weeks of real use |
+| Apr–Jun | The owner's phone panel; public release only with evidence of value; Q2 review (including whether to build a full custom chat UI) |
+
+**Stop rules** ([ADR 0017](docs/adr/0017-zero-based-2027-strategy.md)): if two vendors still give no reliable quota data after January, routing becomes advice only. After eight weeks, stop expanding unless at least ten comparable tasks beat a single-vendor baseline. If a vendor ships cross-vendor routing or a quota API, adopt it instead of ours.
+
+## Verified and not verified
+
+| Verified | Not verified yet |
+| --- | --- |
+| 487 unit tests pass in CI; no test calls a real model | A task handed over from the phone and delivered with evidence, end to end: no recorded run yet |
+| Private and general agents run on the laptop; the leak audit reports 0 errors | That a general chat really cannot read private memory (acceptance test #48) |
+| Claude usage is readable through the Claude Code CLI | Muse usage (the vendor rejects the read) |
+| ChatGPT refused 0% of the legal eval prompts | The router on every chat turn, and its failure behaviour |
+| The secretary and the doctor run on the laptop; two built-ins that failed real tests were replaced (web push → ntfy, `openclaw doctor --fix` → our doctor) | Orca on native Windows; the cloud trial; each vendor's terms for automatic dispatch |
 
 ## What is in here
 
 | Component | Path | What it does |
 | --- | --- | --- |
-| Cross-provider router | [`src/ai_workbench/router/`](src/ai_workbench/router/) | Picks a provider per task type from fresh quota readings; stops at 70% weekly use; unknown quota never dispatches ([docs](docs/router.md), [ADR 0003](docs/adr/0003-unknown-quota-never-dispatches.md)) |
-| Usage ledger | [`src/ai_workbench/router/usage.py`](src/ai_workbench/router/usage.py) | Whole-service quota and spend in plain words; names every provider it cannot read and why ([docs](docs/usage.md)) |
-| Owner vs platform usage | [`src/ai_workbench/router/attribution.py`](src/ai_workbench/router/attribution.py) | Splits each quota and bill between the owner's own use and the platform's: exact from provider bills and OpenAI's per-app numbers, otherwise bounds that never overstate certainty ([docs](docs/attribution.md)) |
-| Refusal reroute | [`src/ai_workbench/evals/refusal.py`](src/ai_workbench/evals/refusal.py), [`router/legality.py`](src/ai_workbench/router/legality.py) | Measures which subscription model over-refuses legal requests; reroutes to the least-refusing one; a legality floor is never crossed; an optional paid lane is off until the owner switches it on, with a monthly cap ([docs](docs/refusal-lane.md)) |
-| Private / general memory | [`src/ai_workbench/scopes/`](src/ai_workbench/scopes/) | Two OpenClaw agents: general chats see only general memory, private chats see both; an audit checks seven leak paths; conversations are never indexed as memory ([docs](docs/private-general.md)) |
-| Eval task format | [`src/ai_workbench/evals/`](src/ai_workbench/evals/) | Validates our own eval tasks; [promptfoo](https://www.promptfoo.dev/docs/providers/openclaw/) runs them |
-| Team-mode workflow | [`skills/team-mode/`](skills/team-mode/SKILL.md) | Lead, builder in its own git worktree, reviewer from a different provider, tests as the judge |
-| Self-healing doctor | [`src/ai_workbench/doctor/`](src/ai_workbench/doctor/) | Health checks every 5 minutes, tiered repair, asks the owner only for the one step it cannot do ([docs](docs/self-healing.md)) |
-| Proactive secretary | [`src/ai_workbench/secretary/`](src/ai_workbench/secretary/) | Morning brief, zero-cost check-ins, commitments, pre-approved rules, phone push via ntfy ([docs](docs/secretary.md)) |
-| Config templates | [`config/templates/`](config/templates/) | Example settings; real values live in a private repo |
+| Router | [`src/ai_workbench/router/`](src/ai_workbench/router/) | Picks an account per task from fresh quota readings; paces the strong model; unknown quota never dispatches ([docs](docs/router.md)) |
+| Quota and spend ledger | [`router/usage.py`](src/ai_workbench/router/usage.py), [`router/attribution.py`](src/ai_workbench/router/attribution.py) | Whole-service quota and spend in plain words; splits the owner's own use from the platform's ([docs](docs/usage.md), [attribution](docs/attribution.md)) |
+| Outcomes and evals | [`router/outcomes.py`](src/ai_workbench/router/outcomes.py), [`src/ai_workbench/evals/`](src/ai_workbench/evals/) | Records how dispatched work turned out and sends task types with high rework straight to the strong model; eval task format |
+| Refusal reroute | [`evals/refusal.py`](src/ai_workbench/evals/refusal.py), [`router/legality.py`](src/ai_workbench/router/legality.py) | Measures over-refusal per model and reroutes legal requests; legality is a hard floor ([docs](docs/refusal-lane.md)) |
+| Private / general memory | [`src/ai_workbench/scopes/`](src/ai_workbench/scopes/) | Two OpenClaw agents and a leak audit ([docs](docs/private-general.md)) |
+| Secretary | [`src/ai_workbench/secretary/`](src/ai_workbench/secretary/) | Morning brief, zero-cost check-ins, commitments, pre-approved rules, phone push via ntfy ([docs](docs/secretary.md)) |
+| Self-healing doctor | [`src/ai_workbench/doctor/`](src/ai_workbench/doctor/) | Health checks every 5 minutes, tiered repair, asks the owner only for the step it cannot do ([docs](docs/self-healing.md)) |
+| Team mode | [`skills/team-mode/`](skills/team-mode/SKILL.md) | Lead, builder, reviewer from another vendor, tests as the judge; becomes glue around Orca after a laptop trial |
+| Config templates | [`config/templates/`](config/templates/) | Example settings; real values live in a private repository |
+
+Decisions are in [`docs/adr/`](docs/adr/) (start with the four listed at the top). Plans we dropped, and why, are listed there too; old plans are kept in [`docs/archive/`](docs/archive/).
 
 ## Engineering practice
 
-- **Issue → branch → PR → CI → review by a different model → squash merge → SemVer release** ([CONTRIBUTING](CONTRIBUTING.md), [ADR 0005](docs/adr/0005-cross-model-review.md)). Each PR states what was verified, with the test or command, and what still is not.
-- **Roles**: the owner is the Product Owner (what, priority, budget, acceptance); the model team decides how ([process](docs/process.md)). Work arrives as user stories with acceptance criteria.
-- **CI**: ruff lint and format (including Bandit-style security rules), pytest with a coverage floor (no real model calls), gitleaks, a skill security scan, a PowerShell encoding check, a personal-data check, and a supply-chain job (pip-audit, CycloneDX SBOM, weekly re-check). Third-party actions are pinned to commit SHAs.
-- **Decisions are recorded** in [`docs/adr/`](docs/adr/).
-- **Outside baseline**: the process is checked against Japan Digital Agency's AI-driven development guidebook v1.0 (2026-12-17), section by section ([mapping](docs/dg-guidebook-mapping.md), [ADR 0015](docs/adr/0015-digital-agency-guide-as-process-baseline.md)).
-- **Built-ins are tested before they are trusted.** Two have been replaced so far after failing on real hardware (web push → ntfy, `openclaw doctor --fix` → our doctor), and one gap was traced to source (OpenClaw cannot read Claude usage from a setup-token sign-in).
+- **Issue → branch → PR → CI → review by a different vendor's model → squash merge → SemVer release** ([CONTRIBUTING](CONTRIBUTING.md), [ADR 0005](docs/adr/0005-cross-model-review.md)). Each PR states what was verified, with the test or command, and what still is not.
+- **Roles**: the owner is the Product Owner (what, priority, budget, acceptance); the model team decides how ([process](docs/process.md)).
+- **CI**: ruff lint and format (including Bandit-style security rules), pytest with a coverage floor, gitleaks, a skill security scan, a PowerShell encoding check, a personal-data check, and a supply-chain job (pip-audit, CycloneDX SBOM). Third-party actions are pinned to commit SHAs.
+- **Outside baseline**: the process is checked against Japan Digital Agency's AI-driven development guidebook v1.0, section by section ([mapping](docs/dg-guidebook-mapping.md), [ADR 0015](docs/adr/0015-digital-agency-guide-as-process-baseline.md)).
 
 ## Data boundary
 
@@ -56,11 +100,7 @@ python scripts/scan_skills.py
 python scripts/check_private_files.py
 ```
 
-Requires Python 3.12+. The Windows install scripts are in [`scripts/windows/`](scripts/windows/).
-
-## Status
-
-Pre-1.0 and built for one person's setup (Windows laptop, ChatGPT Plus, Claude Pro). The build plan and its progress are tracked in the [issues](https://github.com/EMUARU/ai-workbench/issues) and [CHANGELOG](CHANGELOG.md).
+Requires Python 3.12+. Built for one setup (Windows laptop, ChatGPT Plus, Claude Pro); pre-1.0. The Windows install scripts are in [`scripts/windows/`](scripts/windows/). Progress: [issues](https://github.com/EMUARU/ai-workbench/issues), [CHANGELOG](CHANGELOG.md).
 
 ## License
 

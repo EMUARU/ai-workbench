@@ -35,20 +35,24 @@ OVERRIDES_FILE = "overrides.csv"  # every "現在就做" past the platform's own
 LANE_KIND = "lane"  # spend.csv rows of this kind count toward the lane's monthly cap
 
 
-def lane_spent(spend_path: Path, month: str, provider: str) -> float:
+def lane_spent(spend_path: Path, month: str) -> float:
+    """This month's platform ``kind = lane`` spend, all lane providers together.
+
+    The cap belongs to the lane, not to one provider: pointing the lane at another
+    provider mid-month must not start a fresh US$5. A negative, unreadable or
+    infinite amount reads as the cap reached (same rule as API accounts).
+    """
     total = 0.0
     for row in usage._rows(spend_path):
         if row.get("month") != month or row.get("kind") != LANE_KIND:
             continue
         if (row.get("scope") or "platform").strip() != "platform":
             continue  # the owner's own spend never counts toward the platform's lane cap
-        if provider and (row.get("item") or "").strip().lower() != provider:
-            continue
         try:
             amount = float(row.get("amount_usd") or 0)
         except ValueError:
             return float("inf")  # unreadable amount: treat the cap as reached
-        if not math.isfinite(amount):
+        if not math.isfinite(amount) or amount < 0:
             return float("inf")
         total += amount
     return total
@@ -107,7 +111,7 @@ def main(argv: list[str] | None = None) -> int:
             profile = json.loads(Path(args.profile).read_text(encoding="utf-8"))
         lane = load_lane(Path(args.config)) if args.config else Lane()
         month = now.astimezone(ZoneInfo(args.tz)).strftime("%Y-%m")
-        spent = lane_spent(spend, month, lane.provider)
+        spent = lane_spent(spend, month)
         quotas = latest_quota(usage._rows(ledger), now, cfg.stale_hours)
         d = reroute_after_refusal(
             args.task_type,

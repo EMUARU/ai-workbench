@@ -39,6 +39,7 @@ python -m ai_workbench.scopes audit --openclaw D:\AI_Workbench\runtime\node\open
 | `transcripts` | 任一代理（或全域）把對話紀錄放進記憶搜尋（`experimental.sessionMemory` 加 `sources` 含 `"sessions"`）：違反「對話不是記憶」 | `reference/memory-config.md`：兩個都設才會索引對話 |
 | `sessions` | 預設 `tools.sessions.visibility = "all"` 且代理互通開著：一般對話能用 `sessions_history`／`sessions_search` 讀私密對話紀錄 | `gateway/config-tools/sessions-and-subagents.md`：「Cross-agent access is on by default」 |
 | `files` | 一般代理的檔案工具能開工作區外的檔案 | `tools.fs.workspaceOnly` |
+| `private-writes` | 私密代理的檔案工具能寫到自己工作區外，例如把私密內容存進一般的 `MEMORY.md`，一般代理就讀得到（反方向的洩漏，2026-12-19 補上） | `tools.fs.workspaceOnly` |
 | `commands`（警告） | 一般代理能跑指令，指令能讀任何檔案 | 同一個 Windows 使用者下沒有作業系統層級的隔離 |
 | `model`、`embeddings`（只在 `--local-only`） | 私密代理用雲端模型，或向量用預設的 OpenAI | `concepts/memory-search.md`：未設定時向量送 OpenAI |
 
@@ -59,6 +60,7 @@ python -m ai_workbench.scopes audit --openclaw D:\AI_Workbench\runtime\node\open
 | `render` 的設定 OpenClaw 接受 | 已實跑 | 同上，設定通過 OpenClaw 載入檢查 |
 | `audit --openclaw` 讀得到真實設定 | 已實跑 | 對同一個安裝跑，只回報 `commands` 警告 |
 | 每條洩漏路徑都會被抓到（含上層資料夾、相對路徑、`agents.defaults`） | 已測 | `tests/test_scopes.py` |
+| 不變量「私密不會流到一般」：一般讀不到私密（extraPaths、sessions、檔案工具）＋私密寫不到一般（`private-writes`）＋程式只有 `move` 會寫記憶且只從一般搬到私密 | 已測（性質測試） | `tests/test_scopes_invariant.py`：隨機產生 Windows／POSIX 工作區，`render` 的設定一律零錯誤；一般或全域記憶路徑指到私密（本身、子資料夾、上層、`..` 相對路徑）一律報錯 |
 | 獨立審查 | 已做 | 不帶脈絡的 code-review 代理找到 10 項，全部修正並加測試（見 PR） |
 | 向量搜尋（embeddings）也隔離 | 未實跑 | 雲端沒有向量服務，只驗證了關鍵字搜尋；索引是每個代理各一份，私密選擇關鍵字搜尋所以不受影響 |
 | 一般對話真的無法用 session 工具讀私密對話 | 未實跑 | 依官方文件設定 `visibility: "agent"`；要在筆電開兩個對話實測 |
@@ -68,4 +70,6 @@ python -m ai_workbench.scopes audit --openclaw D:\AI_Workbench\runtime\node\open
 
 - 私密對話用雲端模型，內容會送到 OpenAI 或 Anthropic（草的選擇）。
 - 一般代理如果能跑指令、或叫 Claude Code／Codex 做工程，它們在作業系統上讀得到私密工作區。真正的隔離要另一個 Windows 使用者或加密，目前不做，audit 會一直提醒。
+- 私密代理能跑指令時，指令也能寫進一般工作區（和上一條對稱）；`private-writes` 只管檔案工具。
+- 捷徑（symlink／junction）audit 看不到：把私密資料夾連到一般工作區裡就繞過。不要建這種捷徑。
 - 私密記憶備份到私有 repo 時要加密（git-crypt，#6）。
