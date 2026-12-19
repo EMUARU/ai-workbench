@@ -174,7 +174,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     spend = Path(args.spend) if args.spend else default_spend(path)
     month = datetime.now(UTC).astimezone(ZoneInfo(args.tz)).strftime("%Y-%m")
-    print(describe(lane, lane_spent(spend, month, lane.provider)))
+    print(describe(lane, lane_spent(spend, month)))
     return 0
 
 
