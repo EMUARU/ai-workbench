@@ -40,13 +40,19 @@ SOURCE_ORDER = list(SOURCE_TITLES)
 class State:
     told: dict[str, str] = field(default_factory=dict)  # fingerprint -> ISO time told
     pending: dict[str, dict] = field(default_factory=dict)  # batch -> {"at": iso, "fps": [...]}
+    # local date -> {"normal": n, "critical": n}: delivered check-ins (interruption cap)
+    fired: dict[str, dict[str, int]] = field(default_factory=dict)
 
     @classmethod
     def load(cls, path: Path) -> State:
         if not path.exists():
             return cls()
         data = json.loads(path.read_text(encoding="utf-8"))
-        return cls(told=data.get("told", {}), pending=data.get("pending", {}))
+        return cls(
+            told=data.get("told", {}),
+            pending=data.get("pending", {}),
+            fired=data.get("fired", {}),
+        )
 
     def save(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -68,6 +74,32 @@ def in_quiet_hours(cfg: SecretaryConfig, now: datetime) -> bool:
     if start < end:
         return start <= local < end
     return local >= start or local < end  # overnight window
+
+
+def next_brief(cfg: SecretaryConfig, now: datetime) -> datetime:
+    """The next scheduled brief (``brief_times``, local time) at or after ``now``."""
+    tz = ZoneInfo(cfg.timezone)
+    local = now.astimezone(tz)
+    for days in (0, 1):
+        day = (local + timedelta(days=days)).date()
+        for t in sorted(cfg.brief_times):
+            at = datetime.combine(day, _hhmm(t), tz)
+            if at >= local:
+                return at
+    raise ValueError("brief_times is empty")
+
+
+def _too_late_for_brief(item: Item, cfg: SecretaryConfig, now: datetime) -> bool:
+    """True when the thing the item is about happens before the next brief."""
+    if not item.when:
+        return False
+    try:
+        when = datetime.fromisoformat(item.when)
+    except ValueError:
+        return False
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=ZoneInfo(cfg.timezone))
+    return now <= when < next_brief(cfg, now)
 
 
 class Secretary:
@@ -92,13 +124,28 @@ class Secretary:
     def _pending_fps(self) -> set[str]:
         return {fp for info in self.state.pending.values() for fp in info["fps"]}
 
-    def _open_batch(self, prefix: str, items: list[Item], now: datetime) -> str:
+    def _open_batch(self, prefix: str, items: list[Item], now: datetime, kind: str = "") -> str:
         batch = f"{prefix}-{now.strftime('%Y%m%d-%H%M%S')}"
         self.state.pending[batch] = {
             "at": now.isoformat(timespec="seconds"),
             "fps": [i.fingerprint for i in items],
         }
+        if kind:  # an unasked check-in: counts toward the daily interruption cap
+            self.state.pending[batch]["kind"] = kind
+            self.state.pending[batch]["day"] = self._day(now)
         return batch
+
+    def _day(self, now: datetime) -> str:
+        return now.astimezone(ZoneInfo(self.cfg.timezone)).date().isoformat()
+
+    def _used(self, now: datetime) -> dict[str, int]:
+        """Check-ins today: delivered ones plus those still waiting for their ack."""
+        day = self._day(now)
+        used = dict(self.state.fired.get(day, {}))
+        for info in self.state.pending.values():
+            if info.get("day") == day and info.get("kind"):
+                used[info["kind"]] = used.get(info["kind"], 0) + 1
+        return used
 
     def ack(self, batch: str, now: datetime) -> int:
         info = self.state.pending.pop(batch, None)
@@ -107,7 +154,37 @@ class Secretary:
         stamp = now.isoformat(timespec="seconds")
         for fp in info["fps"]:
             self.state.told[fp] = stamp
+        if info.get("kind"):
+            counts = self.state.fired.setdefault(info["day"], {})
+            counts[info["kind"]] = counts.get(info["kind"], 0) + 1
         return len(info["fps"])
+
+    def _budget(self, fresh: list[Item], now: datetime) -> tuple[list[Item], str]:
+        """(items this check-in may show, which budget it spends). Theorem 3 of
+        docs/proofs/service-team.md: at most D + C a day, quiet hours at most C.
+        Anything held back stays untold, so the next brief carries it. Something that
+        cannot wait for the next brief (an interview in an hour) spends the C budget."""
+        d, c = self.cfg.max_interrupts_per_day, self.cfg.max_critical_per_day
+        if not d and not c:
+            return fresh, ""
+        used = self._used(now)
+        crit_left = c - used.get("critical", 0) > 0
+        norm_left = d - used.get("normal", 0) > 0
+        quiet = in_quiet_hours(self.cfg, now)
+        # Critical, or would be too late if it waited for the next brief.
+        critical = [
+            i
+            for i in fresh
+            if i.urgency == Urgency.CRITICAL or _too_late_for_brief(i, self.cfg, now)
+        ]
+        if critical and crit_left:
+            return (critical if quiet else fresh), "critical"
+        if quiet:
+            return [], ""
+        # A plain NORMAL item never interrupts on its own; it rides along or waits.
+        if norm_left and (critical or any(i.urgency >= Urgency.URGENT for i in fresh)):
+            return fresh, "normal"
+        return [], ""
 
     # -- check-in ------------------------------------------------------------
 
@@ -121,8 +198,11 @@ class Secretary:
         if not fresh:
             return {"fire": False, "quiet": quiet}
         fresh.sort(key=lambda i: (-i.urgency, i.when or "~"))
-        shown = fresh[: self.cfg.max_items_per_push]
-        batch = self._open_batch("checkin", shown, now)
+        allowed, kind = self._budget(fresh, now)
+        if not allowed:
+            return {"fire": False, "quiet": quiet, "held": len(fresh)}
+        shown = allowed[: self.cfg.max_items_per_push]
+        batch = self._open_batch("checkin", shown, now, kind or "normal")
         return {
             "fire": True,
             "quiet": quiet,
@@ -131,6 +211,7 @@ class Secretary:
             "urgent": sum(1 for i in shown if i.urgency == Urgency.URGENT),
             "critical": sum(1 for i in shown if i.urgency == Urgency.CRITICAL),
             "more": len(fresh) - len(shown),
+            "held": len(fresh) - len(allowed),
             "message": checkin_message(
                 shown, batch, len(fresh) - len(shown), quiet, self.cfg.self_command
             ),

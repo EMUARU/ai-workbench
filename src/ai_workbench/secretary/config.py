@@ -68,6 +68,10 @@ class SecretaryConfig:
     session_key: str = ""  # empty: the agent's main session
     max_items_per_push: int = 5
     ack_timeout_min: float = 90.0
+    # Interruption cap (ADR 0020, proof theorem 3): unasked check-ins per local day.
+    # Batches with a critical item spend max_critical_per_day first. 0 and 0 = no cap.
+    max_interrupts_per_day: int = 3
+    max_critical_per_day: int = 2
 
     # [push]  phone push through ntfy (OpenClaw only pushes to paired devices)
     ntfy_enabled: bool = False
@@ -122,7 +126,14 @@ _SECTIONS = {
     "commitments": {"due_soon_hours", "due_now_hours"},
     "mail": {"mail_enabled", "mail_command", "vip_senders", "urgent_keywords", "mute_senders"},
     "calendar": {"calendar_enabled", "calendar_command", "remind_before_min"},
-    "checkin": {"interval_min", "session_key", "max_items_per_push", "ack_timeout_min"},
+    "checkin": {
+        "interval_min",
+        "session_key",
+        "max_items_per_push",
+        "ack_timeout_min",
+        "max_interrupts_per_day",
+        "max_critical_per_day",
+    },
     "push": {
         "ntfy_enabled",
         "ntfy_server",

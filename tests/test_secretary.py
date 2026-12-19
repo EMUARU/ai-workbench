@@ -86,6 +86,7 @@ def test_unacked_batch_is_offered_again(cfg):
 
 
 def test_more_urgent_is_new(cfg):
+    cfg.max_interrupts_per_day = cfg.max_critical_per_day = 0  # uncapped: pre-ADR 0020 mode
     sec = Secretary(cfg, State())
     sec.ack(sec.checkin([Item("commitment", "x", "t", Urgency.NORMAL)], NOON)["batch"], NOON)
     worse = sec.checkin([Item("commitment", "x", "t", Urgency.URGENT)], NOON)
@@ -102,6 +103,7 @@ def test_quiet_hours_only_critical(cfg):
 
 
 def test_max_items_and_untrusted_warning(cfg):
+    cfg.max_interrupts_per_day = cfg.max_critical_per_day = 0  # uncapped: pre-ADR 0020 mode
     cfg.max_items_per_push = 2
     items = [Item("mail", str(n), f"m{n}", Urgency.NORMAL, untrusted=True) for n in range(5)]
     res = Secretary(cfg, State()).checkin(items, NOON)
