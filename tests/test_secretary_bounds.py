@@ -16,6 +16,7 @@ from ai_workbench.secretary.engine import Secretary, State, in_quiet_hours
 from ai_workbench.secretary.model import Item, Urgency
 
 CFG = SecretaryConfig()  # 23:00-08:00 Asia/Taipei, every 30 min, ack 90 min, 5 per push
+UNCAPPED = SecretaryConfig(max_interrupts_per_day=0, max_critical_per_day=0)
 DAY = datetime(2026, 12, 18, 16, 0, tzinfo=UTC)  # 00:00 Taipei
 
 items = st.lists(
@@ -96,8 +97,9 @@ def _fps(sec: Secretary, batch: str) -> set[str]:
 def test_worst_night_for_one_unacked_critical_item():
     """Agent never acks: the same critical alert repeats every ceil(A/I)*I minutes.
     Default: 9 h quiet, re-offered after > 90 min, check-ins every 30 -> every 120 min,
-    so at most 5 pushes in one night (23:00, 01:00, 03:00, 05:00, 07:00)."""
-    sec = Secretary(CFG, State())
+    so at most 5 pushes in one night (23:00, 01:00, 03:00, 05:00, 07:00).
+    This is the repeat bound alone, so the daily cap (#100) is off here (0 and 0)."""
+    sec = Secretary(UNCAPPED, State())
     alert = [Item("platform", "gateway-down", "Gateway 停了", Urgency.CRITICAL)]
     start = DAY - timedelta(hours=1)  # 23:00 Taipei
     fires = [
@@ -107,3 +109,19 @@ def test_worst_night_for_one_unacked_critical_item():
     ]
     assert len(fires) == 5
     assert all(b - a == 4 for a, b in zip(fires, fires[1:], strict=False))
+
+
+def test_worst_night_with_the_default_daily_cap():
+    """With the default cap (#100, C = 2 critical check-ins per local day) the same
+    never-acked alert fires at 23:00 (day 1 budget), then 01:00 and 03:00 (day 2),
+    and stays held after that: at most C + 1 pushes across one night."""
+    sec = Secretary(CFG, State())
+    alert = [Item("platform", "gateway-down", "Gateway 停了", Urgency.CRITICAL)]
+    start = DAY - timedelta(hours=1)  # 23:00 Taipei
+    fires = [
+        k
+        for k in range(18)  # 23:00 .. 07:30
+        if sec.checkin(alert, start + timedelta(minutes=30 * k))["fire"]
+    ]
+    assert fires == [0, 4, 8]
+    assert len(fires) <= CFG.max_critical_per_day + 1
