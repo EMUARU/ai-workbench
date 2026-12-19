@@ -6,6 +6,7 @@
 
 ### Added
 
+- `docs/usage.md` 新增「OpenUsage 的讀法能不能搬」（#79）：Claude、ChatGPT 不搬，Muse 值得搬但要先在筆電確認 token；搬的時候金鑰不落地、缺的窗口記成不明；Claude 用量端點每小時約 30 次的讀取上限與設定下限。
 - 祕書打擾次數寫成上限並加性質測試（`docs/secretary.md`「打擾的上限」）：一天最多 48 次、安靜時段只推非常緊急、沒確認的事每 120 分鐘才重推（一晚最多 5 次）。修正：同一件事重複出現時會推兩行並擠掉別的事，現在只佔一格。
 - 「私密不會流到一般」寫成不變量並加性質測試（`tests/test_scopes_invariant.py`）。`scopes audit` 新增 `private-writes` 規則：私密代理的檔案工具能寫到自己工作區外（例如存進一般的 `MEMORY.md`）就報錯，之前只檢查一般讀私密這個方向。
 - 守門 hook 用性質測試驗證：已知要擋的指令包進 13 種 shell 寫法仍會擋（`tests/test_guard_bypass.py`）。修正兩個繞過：`eval '…'` 沒拆開檢查；`python -m ai_workbench.router.lane --config r.toml on`（選項放在 `on` 前面）可以打開付費通道，hook 和權限規則都沒擋。

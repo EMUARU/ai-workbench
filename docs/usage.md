@@ -46,4 +46,31 @@ Claude Code 的存取憑證約 8 小時到期。OpenClaw 只拿來讀用量，�
 | 做法 A 之後 OpenClaw 真的讀得到 Claude 用量 | **已在筆電實跑**（2026-12-13，OpenClaw 2026.12.10、Claude Code 2.1.346）：`status --usage --json` 回報 Claude 5 小時與每週兩個窗口，帳本已自動寫入 |
 | 舊版 Claude Code 讀不到、Gateway 執行中不能用 `--method cli` 登入 | 筆電實測發現 |
 
+## OpenUsage 的讀法能不能搬（#79）
+
+[OpenUsage](https://github.com/robinebers/openusage)（MIT，macOS 的 Swift 程式）讀很多家的用量。2026-12-19 讀了它 `70dead3`（2026-12-18）的原始碼，只看我們有訂閱的三家。只讀原始碼，沒有登入、沒有實際呼叫。
+
+| 家 | OpenUsage 怎麼讀 | 結論 | 理由 |
+| --- | --- | --- | --- |
+| Claude | 自己做一次瀏覽器 OAuth 登入，用的是 **Claude Code 的 client ID**，User-Agent 也假裝成 Claude Code，再讀 `api.anthropic.com/api/oauth/usage` | **不搬** | 我們用做法 A（OpenClaw 經 Claude Code 登入）已經在筆電讀到（2026-12-13）。冒用別家程式的身分很脆弱，被擋時連 Claude Code 也可能一起受影響 |
+| ChatGPT／Codex | 用 Codex 的 OAuth 登入，讀 `chatgpt.com/backend-api/wham/usage`（帶 `ChatGPT-Account-Id`） | **不搬** | OpenClaw 已經每小時讀到；只記下端點，OpenClaw 失效時當備案 |
+| Muse | 用 Muse CLI 的公開 client 做裝置登入（拿到 `dca:` token，沒有 refresh token），`POST api.meta.ai/muse-code/key`，讀回應裡的 `subs_usage.window` 與 `subs_usage.weekly`（`used_percent`、`resets_at`） | **值得搬，但要先在筆電確認**（#65） | 這是純 HTTPS，Windows 也能做。我們的 `muse usage` 是 `credential_rejected`，這條路可能繞過去。要先確認 Muse CLI 的 token 存在筆電哪裡、能不能直接用 |
+
+### 搬 Muse 時一定要守的兩件事
+
+1. **回應裡有整組 Model API 金鑰。** OpenUsage 的解碼結構故意沒有金鑰欄位。我們的讀取也只能取出 `is_subs_active`、`subs_tier_name`、`subs_usage`，原始回應不得寫進 log、帳本或錯誤訊息（AGENTS.md「安全」）。
+2. **沒有讀數不是 0%。** OpenUsage 在 Muse 沒回 `subs_usage`（方案還沒用過、5 小時窗口閒置）時，沿用上次的值，沒見過的窗口就當 0%。這違反 ADR 0003（不明就不派）和 ADR 0018「沒有讀數是不可用，不是零」。我們搬的時候，缺的窗口要記成不明，分派規則就不會把工作派給 Muse。
+
+### 讀取次數的上限
+
+OpenUsage 的註解寫：Anthropic 的用量端點每個帳號大約**每小時 30 次**，和 Claude Code 自己以及其他監看程式共用；被 429 擋時會罰最多一小時。這是 OpenUsage 作者的觀察，Anthropic 沒有公開文件，所以列為未驗證。
+
+設每小時讀取次數：我們 r₁ = 60 / `usage_refresh_min`，Claude Code 自己 r₂，其他監看程式 r₃。不被擋的條件是 r₁ + r₂ + r₃ ≤ 30。預設 `usage_refresh_min = 60`，所以 r₁ = 1，只要 Claude Code 和其他程式合計 ≤ 29 次就不會因為我們被擋。換算成設定的下限：`usage_refresh_min ≥ 60 / (30 − r₂ − r₃)` 分鐘。例如 Orca 的用量追蹤也開著、每 5 分鐘讀一次（r₃ = 12），r₂ 未知，取 10，則 `usage_refresh_min` 不能小於 60 / 8 = 7.5 分鐘。所以 ADR 0018 規定用 Orca 時關掉它的 OAuth 輪詢。
+
+### 未驗證
+
+- Muse CLI 在筆電的 token 位置與格式，以及 `muse-code/key` 是否接受它（#65，要筆電）。
+- 每小時 30 次的上限與 429 罰時（只有 OpenUsage 的註解）。
+- `wham/usage` 回應格式在 Plus 方案下是否與 OpenUsage 的解析一致。
+
 參考：[OpenClaw usage tracking](https://docs.openclaw.ai/concepts/usage-tracking)、[CLI backends](https://docs.openclaw.ai/gateway/cli-backends)。
