@@ -1,7 +1,7 @@
 # 0017. Zero-based 2027 strategy: evidence-backed work across vendors within subscription limits
 
-- Status: Proposed (2026-12-18). The technical parts take effect under the owner's 48-hour rule. The "one window" scope waits for the owner's decision.
-- Amends: [0012](0012-own-ui-and-north-star.md) (UI scope, pending), [0013](0013-reliability-first-and-delivery-metric.md) (Hermes A/B timing), [0016](0016-vendor-personal-agents-are-peers.md) (headline positioning)
+- Status: Accepted (2026-12-19). The owner chose the one-window option, and the technical parts follow the owner's 48-hour rule.
+- Amends: [0012](0012-own-ui-and-north-star.md) (UI scope), [0013](0013-reliability-first-and-delivery-metric.md) (Hermes A/B timing), [0016](0016-vendor-personal-agents-are-peers.md) (headline positioning)
 
 ## Context
 
@@ -51,9 +51,9 @@ The full write-up is in Traditional Chinese, in the private project files: `revi
    - Each vendor needs a terms check before `auto_dispatch` is switched on.
 9. **Budget.** Unchanged. Base subscriptions are ChatGPT Plus and Claude Pro. The January cloud trial was already approved. Anything else (Hermes Cloud, paid APIs, more hosting) needs the owner's yes. ChatGPT's "let apps use credits" option stays off.
 
-## Pending owner decision
+## Owner decision (2026-12-19)
 
-**How to build the one window.** The team recommends a themed OpenClaw chat UI plus our own small, cute phone panel in April to June. The full custom chat UI would be reconsidered at the Q2 review. The alternative is to build the full custom chat UI first, which delays verified delivery and quota routing by about one to two months.
+**One window:** a themed OpenClaw chat UI plus our own small, cute phone panel (quota, approvals, tasks, settings, theme) in April to June. The full custom chat UI is reconsidered at the Q2 review. The owner chose this on the decision card; the alternative was to build the full custom chat UI first.
 
 ## Consequences
 
