@@ -1,6 +1,7 @@
 # 0012. Build our own UI over the OpenClaw gateway; one north-star metric
 
-- Status: Accepted (2026-12-13); metric and first-slice order amended by [0013](0013-reliability-first-and-delivery-metric.md)
+- Status: **Superseded** (2026-12-19). The metric was replaced by [0013](0013-reliability-first-and-delivery-metric.md); the UI scope was replaced by [0017](0017-zero-based-2027-strategy.md): a themed OpenClaw chat UI plus our own small phone panel (April to June), and the full custom chat UI is reconsidered at the Q2 review.
+- Kept for history. The plan below is not current.
 
 ## Context
 
