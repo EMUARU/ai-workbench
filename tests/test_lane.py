@@ -199,7 +199,7 @@ def test_personal_lane_spend_not_counted(tmp_path):
         "2026-12,x,lane,4,personal\n2026-12,x,lane,1,platform\n2026-12,x,lane,0.5,\n",
         encoding="utf-8",
     )
-    assert lane_spent(spend, "2026-12", "x") == 1.5
+    assert lane_spent(spend, "2026-12") == 1.5
 
 
 def test_default_spend_path_independent_of_cwd(tmp_path, monkeypatch):

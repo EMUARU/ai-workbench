@@ -2,6 +2,7 @@
 
 - Status: Accepted (2026-12-18; owner approved the strategy, design meeting notes in [docs/meetings/2026-12-18-vendor-native-first.md](../meetings/2026-12-18-vendor-native-first.md))
 - Refines: [0002](0002-self-build-only-three-things.md) (scope of the three self-built parts)
+- Refined by: [0016](0016-vendor-personal-agents-are-peers.md) (secretary scope, ledger), [0018](0018-boss-layer-above-orca.md) (team mode)
 
 ## Context
 
