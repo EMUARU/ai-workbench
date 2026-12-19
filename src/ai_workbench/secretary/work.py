@@ -44,7 +44,10 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import math
+import ntpath
 import os
+import posixpath
 import re
 import shlex
 import sqlite3
@@ -58,7 +61,7 @@ from datetime import datetime
 from pathlib import Path
 
 from ai_workbench.doctor.system import System
-from ai_workbench.secretary.prep import LOCK_WAIT_S, _data
+from ai_workbench.secretary.prep import LOCK_WAIT_S, _data, locked
 
 STATES = ("new", "running", "executed", "verified", "delivered", "accepted")
 CHECK_TIMEOUT_S = 600
@@ -176,6 +179,14 @@ def _int(value: object) -> bool:
     return type(value) is int  # bool is not a count
 
 
+def _hex(value: object) -> bool:
+    return isinstance(value, str) and _HEX64.fullmatch(value) is not None
+
+
+def _absolute(path: object) -> bool:
+    return isinstance(path, str) and (posixpath.isabs(path) or ntpath.isabs(path))
+
+
 def _aware(text: object) -> bool:
     try:
         return isinstance(text, str) and datetime.fromisoformat(text).tzinfo is not None
@@ -201,11 +212,9 @@ def _row_ok(r: object) -> bool:
     if not (_int(rc) and rules[status]()):
         return False
     secs = r.get("seconds")
-    if type(secs) not in (int, float) or secs < 0:
+    if type(secs) not in (int, float) or not math.isfinite(secs) or secs < 0:
         return False
-    return all(
-        isinstance(r.get(k), str) and bool(_HEX64.match(r[k])) for k in ("out_sha256", "err_sha256")
-    )
+    return all(_hex(r.get(k)) for k in ("out_sha256", "err_sha256"))
 
 
 def _step(tasks: dict[str, Task], ev: dict) -> None:
@@ -222,7 +231,7 @@ def _step(tasks: dict[str, Task], ev: dict) -> None:
         except ValueError as exc:
             raise _Bad(str(exc)) from exc
         output, cwd = ev.get("output", ""), ev.get("cwd", "")
-        _need(isinstance(output, str) and isinstance(cwd, str), "產出或工作資料夾格式不對")
+        _need(isinstance(output, str) and _absolute(cwd), "產出或工作資料夾格式不對")
         t = Task(tid, goal, checks, output, cwd)
         t.history.append({"to": "new", "at": at})
         tasks[tid] = t
@@ -281,10 +290,11 @@ def _step(tasks: dict[str, Task], ev: dict) -> None:
             t.claim is not None
             and ev.get("run") == t.claim["run"]
             and _int(attempt)
-            and attempt == t.attempt,
+            and attempt == t.attempt
+            and bool(ev.get("run")),
             "驗收結果過期或沒有登記",
         )
-        _need(_aware(at), "時間要帶時區")
+        _need(_aware(at) and _aware(ev.get("started_at")), "時間要帶時區")
         results = ev.get("results")
         _need(
             isinstance(results, list)
@@ -394,31 +404,74 @@ def _reduce(rows: list[str]) -> Snapshot:
     return snap
 
 
+APP_ID = 0x57424B31  # "WBK1": marks a database as this work log
+FORMAT = 1
+
+
 class WorkStore:
     """Append-only events in SQLite; every write is check + insert in one transaction."""
 
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path)
 
-    def _connect(self) -> sqlite3.Connection:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+    def _open(self, create: bool) -> sqlite3.Connection | None:
+        """A connection to this work log, or None when reading a log that does not
+        exist yet. Refuses (and closes) anything that is not one of ours (Q2, Q3, N2)."""
+        if not create and not self.path.exists():
+            return None
+        if create:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(self.path, timeout=LOCK_WAIT_S, isolation_level=None)
-        conn.execute("PRAGMA synchronous=FULL")
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS events ("
-            "seq INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT NOT NULL)"
-        )
-        return conn
+        try:
+            conn.execute("PRAGMA synchronous=FULL")
+            if self._ours(conn):
+                return conn
+            if create:
+                conn.execute("BEGIN IMMEDIATE")
+                if (
+                    not self._tables(conn)
+                    and conn.execute("PRAGMA application_id").fetchone()[0] == 0
+                ):
+                    conn.execute(f"PRAGMA application_id={APP_ID}")
+                    conn.execute(f"PRAGMA user_version={FORMAT}")
+                    conn.execute(
+                        "CREATE TABLE events ("
+                        "seq INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT NOT NULL)"
+                    )
+                conn.execute("COMMIT")
+                if self._ours(conn):
+                    return conn
+            raise ValueError(
+                f"{self.path} 不是工作紀錄（舊版 work.jsonl 不再使用；請另指定 work_file）"
+            )
+        except sqlite3.DatabaseError as exc:
+            conn.close()
+            raise ValueError(f"{self.path} 不是工作紀錄（{exc}）") from exc
+        except BaseException:
+            conn.close()
+            raise
+
+    @staticmethod
+    def _tables(conn: sqlite3.Connection) -> set[str]:
+        return {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+
+    @classmethod
+    def _ours(cls, conn: sqlite3.Connection) -> bool:
+        app = conn.execute("PRAGMA application_id").fetchone()[0]
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+        return app == APP_ID and version == FORMAT and "events" in cls._tables(conn)
 
     @contextmanager
     def _tx(self) -> Iterator[sqlite3.Connection]:
-        conn = self._connect()
+        conn = self._open(create=True)
+        assert conn is not None
         try:
             conn.execute("BEGIN IMMEDIATE")  # one writer at a time, readers unaffected
             try:
                 yield conn
             except BaseException:
-                conn.execute("ROLLBACK")
+                with contextlib_suppress(sqlite3.Error):  # never hide the original error
+                    conn.execute("ROLLBACK")
                 raise
             conn.execute("COMMIT")
         finally:
@@ -429,7 +482,9 @@ class WorkStore:
         return _reduce([r[0] for r in conn.execute("SELECT body FROM events ORDER BY seq")])
 
     def snapshot(self) -> Snapshot:
-        conn = self._connect()
+        conn = self._open(create=False)
+        if conn is None:
+            return Snapshot({})
         try:
             return self._snap(conn)
         finally:
@@ -555,6 +610,9 @@ class WorkStore:
         try:
             self._write(tid, lambda t: {"op": "renew", "id": tid, "run": run, "at": self._at(now)})
         except TransitionError:
+            snap = self.snapshot()
+            if snap.broken or snap.orphans:
+                raise  # a damaged log is reported as such, not as a takeover (Q5)
             return False
         return True
 
@@ -585,7 +643,7 @@ class WorkStore:
                 "id": tid,
                 "run": run,
                 "attempt": attempt,
-                "started_at": started_at,
+                "started_at": started_at or at,
                 "results": results,
                 "digest": digest,
                 "why": why,
@@ -663,7 +721,24 @@ def verify(
     the output file before and after, and record it all as one event. Raises
     TransitionError when the task is not ready, being verified, taken over, or broken."""
     started = WorkStore._at(now)  # also refuses a naive time
+    # One verifier per task for the whole run, however long a check hangs or the laptop
+    # sleeps; the OS drops the lock if this process dies (N4).
+    gate = store.path.with_name(f"{store.path.name}.{tid}.verify")
+    try:
+        with locked(gate, wait_s=0):
+            return _verify_locked(store, tid, system, now, clock, started)
+    except TimeoutError:
+        raise TransitionError(f"{tid}：正在驗收中") from None
 
+
+def _verify_locked(
+    store: WorkStore,
+    tid: str,
+    system: System,
+    now: datetime,
+    clock: Callable[[], float],
+    started: str,
+) -> Task:
     def wall() -> datetime:
         return max(system.now().astimezone(now.tzinfo), now)
 
@@ -674,8 +749,8 @@ def verify(
         deadline = clock() + TOTAL_BUDGET_S
         results = []
         for argv in t.frozen:
-            # renewing keeps a slow but live verifier from being taken over (N4) and
-            # stops this one before its next command once someone else holds the claim
+            # renewing keeps the claim fresh and stops this verifier before its next
+            # command if the claim was taken over (N4)
             if not store._renew(tid, run, wall()):
                 raise TransitionError(f"{tid}：驗收登記已被接手，這次驗收不算")
             left = deadline - clock()
@@ -699,5 +774,10 @@ def verify(
             why = f"{len(bad)} 項驗收沒過"
         return store._finish(tid, run, results, wall(), digest=digest, why=why, started_at=started)
     except BaseException:
-        store._release(tid, run, wall())  # no-op when the claim is no longer ours (P5)
+        try:
+            when = wall()
+        except Exception:  # noqa: BLE001 - a broken clock must not keep the claim (Q5)
+            when = now
+        with contextlib_suppress(Exception):
+            store._release(tid, run, when)  # no-op when the claim is no longer ours (P5)
         raise

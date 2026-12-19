@@ -75,7 +75,12 @@ class RealSystem:
 
     def run(self, cmd: list[str], timeout_s: float, cwd: str | None = None) -> CmdResult:
         local = Path(cwd or ".") / cmd[0]
-        exe = shutil.which(cmd[0]) or (str(local) if local.exists() else None)
+        if cwd and not Path(cmd[0]).is_absolute() and ("/" in cmd[0] or "\\" in cmd[0]):
+            # a relative path with a folder means the task folder's program, never the
+            # one next to wherever this process was started (GPT review Q1)
+            exe = str(local.resolve()) if local.exists() else None
+        else:
+            exe = shutil.which(cmd[0]) or (str(local) if local.exists() else None)
         if exe is None:
             return CmdResult(-1, err=f"not found: {cmd[0]}")
         start = time.monotonic()

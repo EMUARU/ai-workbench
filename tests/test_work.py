@@ -235,13 +235,15 @@ def _row(argv, rc, status):
 
 def _raw(cfg, body):
     """Write a row straight into the database, as a forger with file access could."""
-    work.WorkStore(cfg.work_file)._connect().close()
+    work.WorkStore(cfg.work_file)._open(create=True).close()
     conn = sqlite3.connect(cfg.work_file, isolation_level=None)
     conn.execute("INSERT INTO events (body) VALUES (?)", (body,))
     conn.close()
 
 
 def _forge(cfg, **event):
+    if event.get("op") == "add":
+        event.setdefault("cwd", "/")
     _raw(cfg, json.dumps(event, ensure_ascii=False))
 
 
@@ -308,6 +310,7 @@ def test_verification_outcome_is_derived_not_read(cfg):
             "run": "r",
             "attempt": 1,
             "results": [_row(["a"], 1, "failed")],
+            "started_at": NOW.isoformat(),
             "passed": True,
             "at": NOW.isoformat(),
         },
@@ -409,16 +412,18 @@ def test_verification_is_one_event(cfg):
 
 
 def test_a_failed_write_leaves_nothing_behind(cfg, monkeypatch):
-    """F6: check and insert are one transaction; an error between them rolls back."""
+    """F6/Q7: an error after the insert, inside the transaction, rolls the insert back."""
     store = _store(cfg)
     t = store.add("改履歷", [["pytest"]], NOW)
     before = _ops(cfg)
+    real = work.WorkStore._commit
 
-    def boom(*a, **k):
-        raise OSError("disk full")
+    def commit_then_fail(self, conn, snap, ev):
+        real(self, conn, snap, ev)  # the row is inserted ...
+        raise OSError("disk full")  # ... and then the write fails
 
-    monkeypatch.setattr(work, "_step", lambda tasks, ev: (_ for _ in ()).throw(OSError("x")))
-    with pytest.raises(OSError):
+    monkeypatch.setattr(work.WorkStore, "_commit", commit_then_fail)
+    with pytest.raises(OSError, match="disk full"):
         store.start(t.id, "codex", NOW)
     assert _ops(cfg) == before
 
@@ -947,20 +952,31 @@ def test_delivery_is_bound_to_the_verification_it_saw(cfg):
 
 
 def test_a_slow_live_verifier_keeps_its_claim(cfg):
-    """Re-review N4: each check renews the claim, so a verifier whose checks together take
-    longer than the claim's life is not taken over while it is still working."""
+    """Re-review N4/Q7: each check renews the claim. Checks 15 minutes apart: during the
+    third (35+ minutes after the first claim) nobody may take over, which only holds if
+    the renewals really moved the claim forward."""
     store = _store(cfg)
     t = _executed(store, checks=(("a",), ("b",), ("c",)))
-    times = iter(NOW + timedelta(seconds=work.CHECK_TIMEOUT_S * i) for i in range(20))
+    step = timedelta(minutes=15)
+    times = iter(NOW + step * i for i in range(20))
+    stolen = []
 
     class Slow(FakeSystem):
         def now(self):
             return next(times)
 
+        def run(self, cmd, timeout_s, cwd=None):
+            if cmd == ["c"]:
+                late = NOW + timedelta(seconds=work.CLAIM_STALE_S + 60)
+                try:
+                    store._claim(t.id, late)
+                    stolen.append(True)
+                except work.TransitionError:
+                    stolen.append(False)
+            return super().run(cmd, timeout_s, cwd)
+
     t = work.verify(store, t.id, Slow(), NOW)
-    assert t.state == "verified"
-    with pytest.raises(work.TransitionError):  # nobody could have claimed in between
-        store._claim(t.id, NOW + timedelta(seconds=work.CHECK_TIMEOUT_S * 3))
+    assert stolen == [False] and t.state == "verified"
 
 
 def test_two_verifiers_at_once_run_the_checks_once(cfg):
@@ -1069,3 +1085,153 @@ def test_start_and_add_check_race_consistently(cfg):
     for _ in range(10):
         got = _race_once(store)
         assert got.frozen == got.checks and not got.problems
+
+
+# --- GPT re-review 3 (Q1–Q8, N4) ---------------------------------------------------
+
+
+@pytest.mark.parametrize("exe", ["./check.sh", "tools/check.sh"])
+def test_relative_programs_resolve_in_the_task_folder(tmp_path, monkeypatch, exe):
+    """Q1: a check written as a relative path runs the task folder's program, not the one
+    in whatever folder `secretary` happens to be started from."""
+    import os as _os
+    import stat
+
+    from ai_workbench.doctor.system import RealSystem
+
+    if _os.name == "nt":
+        pytest.skip("shell scripts")
+    a, b = tmp_path / "a", tmp_path / "b"
+    for folder, word in ((a, "A"), (b, "B")):
+        target = folder / exe
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(f"#!/bin/sh\necho {word}\n", encoding="utf-8")
+        target.chmod(target.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.chdir(b)
+    res = RealSystem().run([exe], 30, cwd=str(a))
+    assert res.rc == 0 and res.out.strip() == "A"
+
+
+def test_a_second_verifier_waits_out_even_a_very_long_check(cfg):
+    """N4: the whole verification holds a per-task lock, so even a check stuck past the
+    claim's life (laptop asleep) is not run a second time by another verifier."""
+    store = _store(cfg)
+    t = _executed(store)
+    slow = BlockingSystem()
+    th = threading.Thread(target=lambda: work.verify(store, t.id, slow, NOW))
+    th.start()
+    assert slow.entered.wait(5)
+    other = FakeSystem()
+    later = NOW + timedelta(seconds=work.CLAIM_STALE_S * 3)
+    with pytest.raises(work.TransitionError, match="正在驗收"):
+        work.verify(work.WorkStore(cfg.work_file), t.id, other, later)
+    slow.release.set()
+    th.join(5)
+    assert other.calls == []
+
+
+def test_a_file_that_is_not_a_database_is_closed_and_named(cfg):
+    """Q2 + N2: an old work.jsonl (or any non-database) gives a clear error and leaves
+    the file free to rename."""
+    import os as _os
+
+    with open(cfg.work_file, "w", encoding="utf-8") as fh:
+        fh.write('{"op": "add"}\n')
+    store = _store(cfg)
+    with pytest.raises(ValueError, match="不是工作紀錄"):
+        store.all()
+    with pytest.raises(ValueError, match="不是工作紀錄"):
+        store.add("g", [["a"]], NOW)
+    _os.replace(cfg.work_file, cfg.work_file + ".old")
+
+
+def test_reading_never_changes_another_database(cfg):
+    """Q3: pointing work_file at some other SQLite file only reads, and says so."""
+    other = sqlite3.connect(cfg.work_file)
+    other.execute("CREATE TABLE notes (x)")
+    other.commit()
+    other.close()
+    with pytest.raises(ValueError, match="不是工作紀錄"):
+        _store(cfg).all()
+    conn = sqlite3.connect(cfg.work_file)
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    conn.close()
+    assert tables == {"notes"}
+
+
+def test_reading_a_missing_log_creates_nothing(cfg):
+    import os as _os
+
+    assert _store(cfg).all() == {}
+    assert not _os.path.exists(cfg.work_file)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"seconds": float("nan")},
+        {"seconds": float("inf")},
+        {"out_sha256": "0" * 64 + "\n"},
+    ],
+)
+def test_evidence_values_must_be_real(cfg, change):
+    """Q4."""
+    store = _store(cfg)
+    t = _executed(store)
+    run_id = store._claim(t.id, NOW)
+    row = {**_row(["pytest"], 0, "ok"), **change}
+    _forge(cfg, op="verification", id=t.id, run=run_id, attempt=1, results=[row],
+           started_at=NOW.isoformat(), at=NOW.isoformat())  # fmt: skip
+    assert store.get(t.id).problems
+
+
+@pytest.mark.parametrize(
+    "change", [{"run": ""}, {"started_at": ""}, {"started_at": "2026-12-21T02:00"}]
+)
+def test_a_verification_needs_its_run_and_an_aware_start(cfg, change):
+    """Q4."""
+    store = _store(cfg)
+    t = _executed(store)
+    run_id = store._claim(t.id, NOW)
+    ev = {"op": "verification", "id": t.id, "run": run_id, "attempt": 1,
+          "results": [_row(["pytest"], 0, "ok")], "started_at": NOW.isoformat(),
+          "at": NOW.isoformat(), **change}  # fmt: skip
+    _forge(cfg, **ev)
+    assert store.get(t.id).problems
+
+
+def test_a_broken_log_is_not_reported_as_a_takeover(cfg):
+    """Q5: corruption mid-verify surfaces as corruption."""
+    store = _store(cfg)
+    t = _executed(store, checks=(("a",), ("b",)))
+
+    class Corrupting(FakeSystem):
+        def run(self, cmd, timeout_s, cwd=None):
+            if cmd == ["a"]:
+                _raw(cfg, "not json")
+            return super().run(cmd, timeout_s, cwd)
+
+    with pytest.raises(work.TransitionError, match="讀不懂"):
+        work.verify(store, t.id, Corrupting(), NOW)
+
+
+def test_a_clock_failure_still_releases_the_claim(cfg):
+    """Q5: if reading the time fails, the claim is released with the start time."""
+    store = _store(cfg)
+    t = _executed(store)
+
+    class NoClock(FakeSystem):
+        def now(self):
+            raise RuntimeError("no clock")
+
+    with pytest.raises(RuntimeError):
+        work.verify(store, t.id, NoClock(), NOW)
+    assert store.get(t.id).claim is None
+
+
+@pytest.mark.parametrize("cwd", ["", "relative/dir"])
+def test_replay_needs_an_absolute_working_folder(cfg, cwd):
+    """Q8."""
+    ev = {"op": "add", "id": "W1221-1", "goal": "g", "checks": [["a"]], "cwd": cwd}
+    _forge(cfg, at=NOW.isoformat(), **ev)
+    assert _store(cfg).get("W1221-1").problems
