@@ -49,6 +49,22 @@ secretary commit done C1211-1
 secretary commit snooze C1211-1 --due +2d
 ```
 
+## 主動準備（預設關）
+
+不只提醒，期限前先把事情準備好（ADR 0020 第一步）。`secretary.toml` 的 `[prep]` 打開後：
+
+- **有期限的承諾**：在期限前「最長回報間隔（預設 12.5 小時）＋準備時間（預設 4 小時）」開始準備，所以結果一定趕得上期限前的某一則晨報或晚間收尾，不用另外打擾你。
+- **固定的準備工作**（`[[prep.prep_routines]]`）：例如每週一、四 10:00 用 `tw-job-scout` 找新職缺、寫履歷草稿。
+- 準備只做**草稿**，不寄出、不投遞、不合併、不付款。做完留下一個**決定**（問題、至少兩個選項、一個推薦），放進下一則晨報或晚間收尾的「等你決定」。不需要你決定就記成完成。
+- 準備超過時間沒有回報，晨報會寫「沒有回報」，不會默默消失。
+
+```text
+secretary prep tick                 背景程序會自動跑；開始該準備的事
+secretary prep done <KEY>           準備完成、不需要老闆決定
+secretary decide add "<問題>" --option "<選項1>" --option "<選項2>" --recommend 1 [--prep <KEY>]
+secretary decide list | answer <ID> <選項> | drop <ID>
+```
+
 ## 安裝（筆電）
 
 1. 複製範本到私有 repo 並修改：`config/templates/secretary.example.toml` → `ai-workbench-data/config/secretary.toml`

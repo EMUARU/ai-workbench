@@ -8,6 +8,8 @@
     push TITLE         send one short phone push through ntfy (also a test)
     jobs [--recreate]  create the OpenClaw automations (brief jobs) if missing
     commit add|list|done|drop|snooze
+    prep tick|done KEY  prepared work: start what is due (drafts only), or report one finished
+    decide add|list|answer|drop   decisions prepared for the owner (shown in briefs)
     orders [--write AGENTS.md]   standing orders for the OpenClaw workspace
     usage [--refresh]  whole-service usage and spend in plain language
     usage quota PROVIDER WINDOW PCT [--reset ISO] [--source S]   add a reading
@@ -32,7 +34,7 @@ from zoneinfo import ZoneInfo
 
 from ai_workbench.doctor.system import RealSystem, System
 from ai_workbench.router import usage
-from ai_workbench.secretary import claude_login, jobs, orders, push
+from ai_workbench.secretary import claude_login, jobs, orders, prep, push
 from ai_workbench.secretary.commitments import CommitmentStore, parse_when
 from ai_workbench.secretary.config import SecretaryConfig, load_config
 from ai_workbench.secretary.engine import Secretary, State
@@ -73,6 +75,22 @@ def _parser() -> argparse.ArgumentParser:
     sn = csub.add_parser("snooze")
     sn.add_argument("id")
     sn.add_argument("--due", required=True)
+    pr = sub.add_parser("prep")
+    psub = pr.add_subparsers(dest="action", required=True)
+    psub.add_parser("tick")
+    psub.add_parser("done").add_argument("key")
+    dc = sub.add_parser("decide")
+    dsub = dc.add_subparsers(dest="action", required=True)
+    da = dsub.add_parser("add")
+    da.add_argument("question")
+    da.add_argument("--option", action="append", default=[])
+    da.add_argument("--recommend", type=int, default=1)
+    da.add_argument("--prep", default="")
+    dsub.add_parser("list")
+    an = dsub.add_parser("answer")
+    an.add_argument("id")
+    an.add_argument("choice", type=int)
+    dsub.add_parser("drop").add_argument("id")
     w = sub.add_parser("orders")
     w.add_argument("--write", metavar="AGENTS_MD")
     u = sub.add_parser("usage")
@@ -273,6 +291,11 @@ def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[in
                     print(out, flush=True)
             except Exception as exc:  # noqa: BLE001 - the watcher itself must never die
                 print(f"secretary checkin failed: {exc!r}", file=sys.stderr, flush=True)
+            if cfg.prep_enabled:
+                try:
+                    run(["prep", "tick"], system, cfg)
+                except Exception as exc:  # noqa: BLE001
+                    print(f"prep tick failed: {exc!r}", file=sys.stderr, flush=True)
             if cfg.platform_activity_poll:
                 try:
                     poll_platform_activity(system, cfg)
@@ -345,6 +368,44 @@ def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[in
         except KeyError as exc:
             return 1, str(exc.args[0])
         return 0, f"{c.id} → {c.status}" + (f"，期限 {c.due}" if c.status == "open" else "")
+
+    if args.cmd == "prep":
+        state = prep.PrepState(cfg)
+        if args.action == "done":
+            state.mark_done(args.key, now)
+            return 0, f"已記錄 {args.key} 準備完成"
+        if not cfg.prep_enabled:
+            return 0, json.dumps({"enabled": False, "started": []})
+        started = []
+        for job in prep.due_jobs(cfg, now, state.load()["started"]):
+            # Not recorded when OpenClaw is down, so the next tick tries again.
+            if hand_to_agent(system, cfg, prep.prep_message(job, cfg.self_command)):
+                state.mark_started(job.key, now)
+                started.append(job.key)
+        return 0, json.dumps({"enabled": True, "started": started}, ensure_ascii=False)
+
+    if args.cmd == "decide":
+        store = prep.DecisionStore(cfg.decisions_file)
+        local_now = now.astimezone(tz)
+        try:
+            if args.action == "add":
+                d = store.add(args.question, args.option, args.recommend, local_now, args.prep)
+                if args.prep:
+                    prep.PrepState(cfg).mark_done(args.prep, now)
+                return 0, f"已記下 {d.id}，會放進下一則晨報或晚間收尾"
+            if args.action == "list":
+                rows = store.open()
+                return 0, "\n".join(
+                    f"{d.id}  {d.question}  推薦 {d.recommend}. {d.options[d.recommend - 1]}"
+                    for d in rows
+                ) or "（沒有等你決定的事）"
+            if args.action == "answer":
+                d = store.answer(args.id, args.choice, local_now)
+                return 0, f"{d.id} → 選 {d.answer}. {d.options[d.answer - 1]}"
+            store.drop(args.id)
+            return 0, f"{args.id} → 不用決定了"
+        except (KeyError, ValueError) as exc:
+            return 1, str(exc.args[0])
 
     block = orders.render(cfg)  # orders
     if args.write:
