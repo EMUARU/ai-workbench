@@ -6,6 +6,7 @@
 
 ### Added
 
+- 架構決策紀錄 0016：廠商個人代理（ChatGPT dots、Claude Duet、Gemini agent）是同儕，我們定位為跨廠商控制台；設計會議紀錄與 `docs/data-boundary.md`「廠商 app 不在邊界內」一節。
 - 服侍團隊的名字與主題：`secretary.toml` 新增 `[persona]`（主題 default／manor／office、從固定清單選怎麼稱呼老闆、自訂名字只用在推播與晨報標題），常設規則的身分只用主題職稱；不寫就和以前一樣，寫錯整段不套用；`secretary orders --check` 檢查已安裝的規則；`secretary jobs` 比對排程時間與時區、先建新的再刪舊的，移除失敗時收回新的，不會疊出重複或弄丟排程（ADR 0020）。
 - 祕書背景程式可以在 Claude Code 登入到期前先換新，並等它寫完（`[quota] claude_login_renew`，預設關）。說明見 `docs/usage.md`。
 - 架構決策紀錄 0007–0012：私密用雲端模型、對話不是記憶與記憶範圍、付費通道主人開關、強模型配速與保留、廠商是設定、自製介面與北極星指標；README 圖與 `docs/architecture.md` 同步。
