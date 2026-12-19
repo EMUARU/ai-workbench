@@ -35,7 +35,7 @@ from zoneinfo import ZoneInfo
 
 from ai_workbench.doctor.system import RealSystem, System
 from ai_workbench.router import usage
-from ai_workbench.secretary import claude_login, jobs, orders, prep, push, work
+from ai_workbench.secretary import claude_login, jobs, orders, persona, prep, push, work
 from ai_workbench.secretary.commitments import CommitmentStore, parse_when
 from ai_workbench.secretary.config import SecretaryConfig, load_config
 from ai_workbench.secretary.engine import Secretary, State
@@ -120,7 +120,9 @@ def _parser() -> argparse.ArgumentParser:
     wsub.add_parser("list")
     wsub.add_parser("show").add_argument("id")
     w = sub.add_parser("orders")
-    w.add_argument("--write", metavar="AGENTS_MD")
+    wg = w.add_mutually_exclusive_group()
+    wg.add_argument("--write", metavar="AGENTS_MD")
+    wg.add_argument("--check", metavar="AGENTS_MD", help="exit 1 if the file is out of date")
     u = sub.add_parser("usage")
     u.add_argument("--refresh", action="store_true", help="read OpenClaw first (about 3 min)")
     usub = u.add_subparsers(dest="action")
@@ -367,14 +369,17 @@ def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[in
                         sec.state.save(state_path)
                 else:
                     title, prio = push.checkin_title(
-                        result["count"], result["urgent"], result["critical"]
+                        result["count"],
+                        result["urgent"],
+                        result["critical"],
+                        persona.from_config(cfg),
                     )
                     result["pushed"] = push.send(cfg, title, prio)
             return 0, json.dumps(result, ensure_ascii=False)
         if args.cmd == "brief":
             if res["total"]:
                 # The agent replies in the main chat a few seconds later.
-                push.send(cfg, push.BRIEF_TITLES[args.kind], 3)
+                push.send(cfg, push.brief_title(args.kind, persona.from_config(cfg)), 3)
             return 0, res["markdown"]
         return 0, (
             f"已記錄 {n} 件為已告知" if n else f"找不到批次 {args.batch}（可能已記錄或已過期）"
@@ -506,10 +511,27 @@ def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[in
         return 0, f"{t.id} → {t.state}"
 
     block = orders.render(cfg)  # orders
+    for problem in persona.from_config(cfg).problems:
+        # the block above already fell back to 祕書/老闆; say why
+        print(f"persona 設定沒套用：{problem}", file=sys.stderr, flush=True)
+    if args.check:
+        path = Path(args.check)
+        current = path.read_text(encoding="utf-8") if path.exists() else ""
+        try:
+            fresh = orders.splice(current, block)
+        except ValueError as exc:
+            return 1, str(exc)
+        if fresh == current:
+            return 0, f"{path} 是最新的"
+        return 1, f'{path} 和設定不一致，請用同一份設定執行 secretary orders --write "{path}"'
     if args.write:
         path = Path(args.write)
         current = path.read_text(encoding="utf-8") if path.exists() else ""
-        path.write_text(orders.splice(current, block), encoding="utf-8")
+        try:
+            fresh = orders.splice(current, block)
+        except ValueError as exc:
+            return 1, str(exc)
+        path.write_text(fresh, encoding="utf-8")
         return 0, f"已更新 {path}"
     return 0, block
 
