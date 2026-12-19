@@ -1,6 +1,6 @@
 # 0001. Use OpenClaw as the single chat window
 
-- Status: Accepted (2026-12-10)
+- Status: Accepted (2026-12-10). Confirmed by [0017](0017-zero-based-2027-strategy.md): OpenClaw stays the runtime and the daily chat window (themed); Hermes is deferred.
 
 ## Context
 
