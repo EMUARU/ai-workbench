@@ -1,6 +1,6 @@
 # 0002. Self-build only three things; built-ins must pass a real test first
 
-- Status: Accepted (2026-12-11)
+- Status: Accepted (2026-12-11). Refined by [0014](0014-vendor-native-first.md) (what the three parts are) and [0018](0018-boss-layer-above-orca.md) (team mode becomes glue around Orca).
 
 ## Context
 
