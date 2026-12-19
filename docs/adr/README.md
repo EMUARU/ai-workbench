@@ -19,3 +19,4 @@ Short records of decisions that shaped this project: the context, what was decid
 | [0013](0013-reliability-first-and-delivery-metric.md) | Reliability before UI breadth; on-time delivery with evidence is the primary metric | Accepted |
 | [0014](0014-vendor-native-first.md) | Use vendor-native agent features first; self-build only the cross-vendor layer | Accepted |
 | [0015](0015-digital-agency-guide-as-process-baseline.md) | Japan Digital Agency's AI-driven development guidebook is the process baseline | Accepted |
+| [0020](0020-service-team-not-a-secretary.md) | A service team for the owner (one head of staff who owns outcomes, six responsibilities, themes are cosmetic), not a secretary | Proposed |
