@@ -169,6 +169,9 @@ def _rule(name: str, raw: dict, base: ProviderRule, stop: float) -> ProviderRule
         if not (math.isfinite(value) and value >= 0):
             raise ValueError(f"[accounts.{name}] {key} must be a finite number >= 0")
         nums[key] = value
+    if nums["stop_at_weekly_pct"] > 100:
+        # A line past 100% would let the platform use the owner's reserve.
+        raise ValueError(f"[accounts.{name}] stop_at_weekly_pct must be at most 100")
     if "reserve_pct" not in raw:
         # An inherited default reserve never takes more than half of the stop threshold,
         # so a low stop set by the owner still leaves the platform something to use.
