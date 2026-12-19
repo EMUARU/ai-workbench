@@ -6,6 +6,7 @@
 
 ### Added
 
+- 「私密不會流到一般」寫成不變量並加性質測試（`tests/test_scopes_invariant.py`）。`scopes audit` 新增 `private-writes` 規則：私密代理的檔案工具能寫到自己工作區外（例如存進一般的 `MEMORY.md`）就報錯，之前只檢查一般讀私密這個方向。
 - 祕書背景程式可以在 Claude Code 登入到期前先換新，並等它寫完（`[quota] claude_login_renew`，預設關）。說明見 `docs/usage.md`。
 - 架構決策紀錄 0007–0012：私密用雲端模型、對話不是記憶與記憶範圍、付費通道主人開關、強模型配速與保留、廠商是設定、自製介面與北極星指標；README 圖與 `docs/architecture.md` 同步。
 - 以日本數位廳《AI 駆動開発実践ガイドブック》v1.0（2026-12-17）為流程依據：逐章對照表 `docs/dg-guidebook-mapping.md` 與 ADR 0015（#71）。
