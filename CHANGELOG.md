@@ -6,6 +6,7 @@
 
 ### Added
 
+- 架構決策紀錄 0016：廠商個人代理（ChatGPT dots、Claude Duet、Gemini agent）是同儕，我們定位為跨廠商控制台；設計會議紀錄與 `docs/data-boundary.md`「廠商 app 不在邊界內」一節。
 - 主動準備（ADR 0020 第一步，`[prep]`，預設關）：有期限的承諾在期限前最後一則晨報或晚間收尾之前「準備時間＋一次檢查間隔」開始準備（實際時區換算），固定工作（例如每週一、四用 `tw-job-scout` 找工作）照時間開始；只做草稿，結果是一個有選項和推薦的決定，放進晨報或晚間收尾，不另外推播；沒回報的準備會在晨報點名；多個程序同時寫也不會重複開工或弄丟紀錄。新指令 `secretary prep`、`secretary decide`。
 - 祕書背景程式可以在 Claude Code 登入到期前先換新，並等它寫完（`[quota] claude_login_renew`，預設關）。說明見 `docs/usage.md`。
 - 架構決策紀錄 0007–0012：私密用雲端模型、對話不是記憶與記憶範圍、付費通道主人開關、強模型配速與保留、廠商是設定、自製介面與北極星指標；README 圖與 `docs/architecture.md` 同步。
