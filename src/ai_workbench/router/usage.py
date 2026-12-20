@@ -253,6 +253,62 @@ def openclaw_gaps(data: dict, expected: tuple[str, ...] = LIVE_PROVIDERS) -> dic
     return gaps
 
 
+MUSE_WINDOW = {"window": "5h", "weekly": "weekly"}
+
+
+def muse_readings(text: str, now: datetime) -> tuple[list[dict], str]:
+    """Ledger rows from ``muse usage --json`` (schemaVersion 1, CLI 1.5.1) and what is missing.
+
+    Before the first use in a new 5-hour window the server sends no numbers at all.
+    That stays "unknown", never 0% (ADR 0003). The same goes for an old reading and
+    for a window whose reset time has passed.
+    """
+    try:
+        data = parse_openclaw(text)
+    except ValueError:
+        return [], "輸出看不懂"
+    allowance = data.get("allowance")
+    if not isinstance(allowance, dict):
+        if data.get("reason") == "server_sent_no_usage":
+            return [], "Muse 沒給數字（新的 5 小時視窗還沒用過時會這樣）"
+        return [], f"Muse 沒給數字：{_one_line(data.get('reason') or '沒寫原因')}"
+    as_of = _from_ms(allowance.get("asOfMs"))
+    if as_of is None or now - as_of > timedelta(hours=STALE_HOURS):
+        return [], "Muse 給的是舊讀數"
+    rows = []
+    for key, window in MUSE_WINDOW.items():
+        win = allowance.get(key)
+        win = win if isinstance(win, dict) else {}
+        pct, reset = win.get("usedPercent"), _from_ms(win.get("resetsAtMs"))
+        if isinstance(pct, bool) or not isinstance(pct, int | float) or not 0 <= pct < 1000:
+            continue
+        if reset is None or reset <= now:
+            continue
+        rows.append(
+            {
+                "date": min(as_of, now).isoformat(timespec="seconds"),
+                "provider": "muse",
+                "window": window,
+                "purpose": "daily",
+                "used_pct": f"{pct:g}",
+                "reset_at": reset.isoformat(timespec="minutes"),
+                "source": "muse usage",
+                "note": f"plan={_one_line(allowance.get('tier') or '')}",
+            }
+        )
+    missing = [w for w in MUSE_WINDOW.values() if w not in {r["window"] for r in rows}]
+    return rows, f"Muse 沒給這些視窗的有效數字：{'、'.join(missing)}" if missing else ""
+
+
+def _from_ms(value: object) -> datetime | None:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    try:
+        return datetime.fromtimestamp(value / 1000, UTC)
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
 def record_readings(path: Path, rows: list[dict]) -> None:
     _append(path, QUOTA_FIELDS, rows)
 
@@ -285,7 +341,13 @@ def ensure_monthly_fixed(path: Path, month: str, fixed: dict[str, float]) -> Non
             )
 
 
-def failed_reading(path: Path, provider: str, now: datetime, reason: str) -> None:
+def failed_reading(
+    path: Path,
+    provider: str,
+    now: datetime,
+    reason: str,
+    windows: tuple[str, ...] = ("5h", "weekly"),
+) -> None:
     _append(
         path,
         QUOTA_FIELDS,
@@ -298,7 +360,7 @@ def failed_reading(path: Path, provider: str, now: datetime, reason: str) -> Non
                 used_pct="unverified",
                 source=reason,
             )
-            for w in ("5h", "weekly")
+            for w in windows
         ],
     )
 
