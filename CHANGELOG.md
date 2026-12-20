@@ -6,7 +6,7 @@
 
 ### Added
 
-- 談心與查資料的驗收項目 `docs/acceptance/chat-and-research-quality.md` 與 ADR 0021（Proposed）：長期個性契合（4 週移動平均）、不漏掉能改變結論的證據；比較 Orca、Hermes、手機面板等窗口時，除了工程成果，也比談心、查資料，以及主人實際打開哪個窗口。`ai_workbench.evals.bounds` 算「連續 n 次沒出錯」能證明的失敗率上限（有性質測試）。
+- 談心與查資料的驗收項目 `docs/acceptance/chat-and-research-quality.md` 與 ADR 0021（Proposed）：長期個性契合（從對話紀錄看更正次數與主動聊天次數的 4 週趨勢，不要求每次打分）、不漏掉能改變結論的證據；比較 Orca、Hermes、手機面板等窗口時，除了工程成果（主人付出的力氣算成本），也比談心、查資料，以及主人主動想打開哪個（被通知才開不算、追進度算成本），最後由主人決定留哪個。`ai_workbench.evals.bounds` 算「連續 n 次沒出錯」能證明的失敗率上限（有性質測試）。
 - `docs/router-per-turn.md`（#88）：每輪對話經 OpenClaw `before_model_resolve` 走分派規則的研究。結論是自己寫薄外掛、讀 `router` 先寫好的檔案；證明不用過期讀數、延遲有上限（要設 hook 逾時，預設沒有）、出錯回到原模型、不進付費通道；列出筆電要確認的四件事。
 - `docs/usage.md` 新增「OpenUsage 的讀法能不能搬」（#79）：Claude、ChatGPT 不搬，Muse 值得搬但要先在筆電確認 token；搬的時候金鑰不落地、缺的窗口記成不明；Claude 用量端點每小時約 30 次的讀取上限與設定下限。
 - 祕書打擾次數寫成上限並加性質測試（`docs/secretary.md`「打擾的上限」）：一天最多 48 次、安靜時段只推非常緊急、沒確認的事每 120 分鐘才重推（一晚最多 5 次）。修正：同一件事重複出現時會推兩行並擠掉別的事，現在只佔一格。
