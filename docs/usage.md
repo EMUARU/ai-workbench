@@ -32,7 +32,9 @@
 
 Claude Code 的存取憑證約 8 小時到期。OpenClaw 只拿來讀用量，不會換新；它每 6 小時更新模型清單時會短暫啟動 `claude` 再關掉，如果剛好在換新途中，登入可能整個失效（2026-12-13 筆電上留下了沒有釋放的換新鎖，時間和這個動作只差 2 秒；這是推論，不是直接證據）。和重開機無關。
 
-設 `[quota] claude_login_renew = true` 後，祕書背景程式會在到期前約 4 分鐘自己啟動 `claude` 換新，等它寫完才結束，不呼叫模型；讀用量會等換新做完。關機剛好碰上換新的那幾秒仍可能中斷。結果記在 `state_dir/claude-login.log`，不含憑證內容。已經失效的登入救不回來，要先跑一次 `claude auth login`。
+設 `[quota] claude_login_renew = true` 後，祕書背景程式會在到期前約 4 分鐘自己啟動 `claude` 換新，等它寫完才結束，不呼叫模型；讀用量會等換新做完。關機剛好碰上換新的那幾秒仍可能中斷。結果記在 `state_dir/claude-login.log`，不含憑證內容。已經失效的登入救不回來，要先跑一次 `claude auth login`。Claude Code 2.1.352 起修正了「別的程式在換新途中關掉它就被登出」的錯誤，請更新到這版以後。
+
+登入本身大約一個月到期，換新延長不了（[官方文件](https://code.claude.com/docs/en/authentication)）。祕書會在最早可能到期日的前 3 天開始，每天推播一次（避開安靜時段，需要開 ntfy）；登入已失效時也會每天提醒一次。在筆電跑一次 `scripts\windows\claude-relogin.ps1 -Install`，桌面就有「重新登入 Claude」捷徑，點兩下、在瀏覽器按同意即可。
 
 不論哪種，跨家分派規則（`python -m ai_workbench.router`，`docs/router.md`）在 Claude 每週讀數超過 24 小時、已過重置時間或不明時，都**不會自動派工給 Claude**。
 

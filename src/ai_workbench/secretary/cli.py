@@ -35,10 +35,19 @@ from zoneinfo import ZoneInfo
 
 from ai_workbench.doctor.system import RealSystem, System
 from ai_workbench.router import usage
-from ai_workbench.secretary import claude_login, jobs, orders, persona, prep, push, work
+from ai_workbench.secretary import (
+    claude_login,
+    claude_reminder,
+    jobs,
+    orders,
+    persona,
+    prep,
+    push,
+    work,
+)
 from ai_workbench.secretary.commitments import CommitmentStore, parse_when
 from ai_workbench.secretary.config import SecretaryConfig, load_config
-from ai_workbench.secretary.engine import Secretary, State
+from ai_workbench.secretary.engine import Secretary, State, in_quiet_hours
 from ai_workbench.secretary.notify import hand_to_agent
 from ai_workbench.secretary.sources import collect
 
@@ -279,6 +288,21 @@ def _usage(args: argparse.Namespace, system: System, cfg: SecretaryConfig) -> tu
     return 0, text + (f"\n{last}" if last else "")
 
 
+def _remind_claude_login(system: System, cfg: SecretaryConfig) -> bool:
+    now = system.now().astimezone(ZoneInfo(cfg.timezone))
+    if not push.enabled(cfg):
+        return False
+
+    def send(title: str, how: str) -> bool:
+        return push.send(cfg, title, 4, how)
+
+    return claude_reminder.remind(
+        Path(cfg.state_dir) / "claude-login-reminder.json",
+        now,
+        None if in_quiet_hours(cfg, now) else send,
+    )
+
+
 def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[int, str]:
     args = _parser().parse_args(argv)
     now = system.now()
@@ -343,6 +367,11 @@ def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[in
                         refresh_usage(system, cfg)
                 except Exception as exc:  # noqa: BLE001
                     print(f"usage refresh failed: {exc!r}", file=sys.stderr, flush=True)
+            if cfg.claude_login_renew:
+                try:
+                    _remind_claude_login(system, cfg)
+                except Exception as exc:  # noqa: BLE001
+                    print(f"sign-in reminder failed: {exc!r}", file=sys.stderr, flush=True)
             time.sleep(cfg.interval_min * 60)
 
     if args.cmd in ("checkin", "brief", "ack"):

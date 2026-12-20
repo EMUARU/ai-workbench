@@ -35,12 +35,12 @@ def enabled(cfg: SecretaryConfig) -> bool:
     return bool(cfg.ntfy_enabled and cfg.ntfy_topic)
 
 
-def payload(cfg: SecretaryConfig, title: str, priority: int = 3) -> dict:
+def payload(cfg: SecretaryConfig, title: str, priority: int = 3, message: str = "") -> dict:
     """ntfy JSON publish (JSON keeps Chinese titles out of HTTP headers)."""
     body = {
         "topic": cfg.ntfy_topic,
         "title": title[:120],
-        "message": cfg.ntfy_message,
+        "message": message or cfg.ntfy_message,
         "priority": max(1, min(5, priority)),
         "tags": ["bell"],
     }
@@ -49,14 +49,14 @@ def payload(cfg: SecretaryConfig, title: str, priority: int = 3) -> dict:
     return body
 
 
-def send(cfg: SecretaryConfig, title: str, priority: int = 3) -> bool:
+def send(cfg: SecretaryConfig, title: str, priority: int = 3, message: str = "") -> bool:
     """Push one title; False (never an exception) when off or unreachable."""
     if not enabled(cfg):
         return False
     headers = {"Content-Type": "application/json"}
     if cfg.ntfy_token:
         headers["Authorization"] = f"Bearer {cfg.ntfy_token}"
-    data = json.dumps(payload(cfg, title, priority), ensure_ascii=False).encode("utf-8")
+    data = json.dumps(payload(cfg, title, priority, message), ensure_ascii=False).encode("utf-8")
     try:
         status = SEND(cfg.ntfy_server.rstrip("/"), data, headers, 15.0)
     except Exception:  # noqa: BLE001 - a lost push must not break the check-in
