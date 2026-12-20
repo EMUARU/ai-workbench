@@ -35,10 +35,20 @@ from zoneinfo import ZoneInfo
 
 from ai_workbench.doctor.system import RealSystem, System
 from ai_workbench.router import usage
-from ai_workbench.secretary import claude_login, jobs, orders, persona, prep, push, work
+from ai_workbench.secretary import (
+    claude_login,
+    claude_reminder,
+    jobs,
+    orders,
+    persona,
+    prep,
+    push,
+    sign_ins,
+    work,
+)
 from ai_workbench.secretary.commitments import CommitmentStore, parse_when
 from ai_workbench.secretary.config import SecretaryConfig, load_config
-from ai_workbench.secretary.engine import Secretary, State
+from ai_workbench.secretary.engine import Secretary, State, in_quiet_hours
 from ai_workbench.secretary.notify import hand_to_agent
 from ai_workbench.secretary.sources import collect
 
@@ -157,25 +167,35 @@ def _ledgers(cfg: SecretaryConfig) -> tuple[Path, Path]:
 REFRESH_TIMEOUT_S = 600  # `openclaw status --usage` took 3-4 minutes on the laptop (2026-12-11)
 
 
-def _muse_gap(system: System) -> str:
-    """Why there is no Muse reading. ``muse usage`` reads the plan without a model turn."""
+def _read_muse(system: System) -> tuple[list[dict], str, str]:
+    """Ledger rows, why something is missing ("" when nothing is), and the sign-in status.
+
+    ``muse usage`` reads the plan without a model turn.
+    """
     muse = shutil.which("muse")
     if not muse:
-        return "muse CLI 不存在"
-    res = system.run([muse, "usage"], 45)
-    if res.rc == 0:
-        # No percentage is guessed from unstructured output.
-        return "muse usage 成功，但輸出格式尚未有驗證解析器；不得分派"
+        return [], "muse CLI 不存在", sign_ins.UNKNOWN
+    try:
+        res = system.run([muse, "usage", "--json"], 45)
+    except OSError as exc:
+        return [], f"muse usage 無法啟動：{type(exc).__name__}", sign_ins.UNKNOWN
     if "credential_rejected" in res.out + res.err:
-        return "muse usage: credential_rejected"
-    return "muse usage 逾時" if res.timed_out else f"muse usage 結束碼 {res.rc}"
+        return [], "muse usage: credential_rejected", sign_ins.FAILED
+    if res.rc != 0:
+        why = "muse usage 逾時" if res.timed_out else f"muse usage 結束碼 {res.rc}"
+        return [], why, sign_ins.UNKNOWN
+    rows, why = usage.muse_readings(res.out, system.now())
+    return rows, why, sign_ins.OK
 
 
-def refresh_usage(system: System, cfg: SecretaryConfig) -> str:
+def refresh_usage(system: System, cfg: SecretaryConfig, *, scheduled: bool = False) -> str:
     """Append OpenClaw's live quota readings to the ledger. Returns a short note.
 
     The note is also kept in ``state_dir/usage-refresh.txt``: the background
     watcher has no console, so a failure would otherwise go unseen.
+
+    Only the watcher passes ``scheduled``: it alone counts sign-in failures, so manual
+    refreshes neither speed up a reminder nor write its state file.
     """
     quota_path = _ledgers(cfg)[0]
     notes: list[str] = []
@@ -207,9 +227,23 @@ def refresh_usage(system: System, cfg: SecretaryConfig) -> str:
     # A failed read is recorded as unverified, so an old number is never reused as current.
     for provider, why in gaps.items():
         usage.failed_reading(quota_path, provider, system.now(), why)
-    why = _muse_gap(system)
-    usage.failed_reading(quota_path, "muse", system.now(), why)
-    notes.append(why)
+    muse_rows, why, muse_sign_in = _read_muse(system)
+    if scheduled:
+        checks = {"codex": sign_ins.codex_status(system), "muse": muse_sign_in}
+        if data is not None and "chatgpt" in expected:  # else OpenClaw itself failed
+            checks["chatgpt"] = sign_ins.FAILED if "chatgpt" in gaps else sign_ins.OK
+        try:
+            sign_ins.record(Path(cfg.state_dir) / "sign-ins.json", checks)
+        except OSError as exc:
+            print(f"sign-in checks not saved: {type(exc).__name__}", file=sys.stderr)
+    if muse_rows:
+        usage.record_readings(quota_path, muse_rows)
+        notes.append(f"已從 Muse 讀到 {len(muse_rows)} 筆額度")
+    if why:
+        got = {r["window"] for r in muse_rows}
+        missing = tuple(w for w in ("5h", "weekly") if w not in got)
+        usage.failed_reading(quota_path, "muse", system.now(), why, missing)
+        notes.append(why)
     note = "；".join(notes)
     stamp = system.now().astimezone(ZoneInfo(cfg.timezone)).strftime("%m/%d %H:%M")
     path = Path(cfg.state_dir) / "usage-refresh.txt"
@@ -279,6 +313,32 @@ def _usage(args: argparse.Namespace, system: System, cfg: SecretaryConfig) -> tu
     return 0, text + (f"\n{last}" if last else "")
 
 
+def _remind_claude_login(system: System, cfg: SecretaryConfig) -> bool:
+    now = system.now().astimezone(ZoneInfo(cfg.timezone))
+    if not cfg.claude_login_renew or not push.enabled(cfg):
+        return False
+
+    def send(title: str, how: str) -> bool:
+        return push.send(cfg, title, 4, how)
+
+    return claude_reminder.remind(
+        Path(cfg.state_dir) / "claude-login-reminder.json",
+        now,
+        None if in_quiet_hours(cfg, now) else send,
+    )
+
+
+def _remind_sign_ins(system: System, cfg: SecretaryConfig) -> list[str]:
+    now = system.now().astimezone(ZoneInfo(cfg.timezone))
+    if not push.enabled(cfg) or in_quiet_hours(cfg, now):
+        return []
+    return sign_ins.remind(
+        Path(cfg.state_dir) / "sign-ins.json",
+        now,
+        lambda title, how: push.send(cfg, title, 4, how),
+    )
+
+
 def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[int, str]:
     args = _parser().parse_args(argv)
     now = system.now()
@@ -340,9 +400,14 @@ def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[in
                     # no model call: OpenClaw reads its own usage bars
                     guard = claude_login.not_renewing if cfg.claude_login_renew else nullcontext
                     with guard():
-                        refresh_usage(system, cfg)
+                        refresh_usage(system, cfg, scheduled=True)
                 except Exception as exc:  # noqa: BLE001
                     print(f"usage refresh failed: {exc!r}", file=sys.stderr, flush=True)
+            for remind in (_remind_claude_login, _remind_sign_ins):
+                try:
+                    remind(system, cfg)
+                except Exception as exc:  # noqa: BLE001
+                    print(f"sign-in reminder failed: {exc!r}", file=sys.stderr, flush=True)
             time.sleep(cfg.interval_min * 60)
 
     if args.cmd in ("checkin", "brief", "ack"):
