@@ -40,13 +40,6 @@ def codex_status(system: System) -> str:
     return FAILED if "not logged in" in text else UNKNOWN
 
 
-def muse_status(why: str) -> str:
-    """From the reason ``muse usage`` gave; only a rejected credential means signed out."""
-    if "credential_rejected" in why:
-        return FAILED
-    return OK if why.startswith("muse usage 成功") else UNKNOWN
-
-
 def _load(state: Path) -> dict:
     try:
         data = json.loads(state.read_text(encoding="utf-8"))

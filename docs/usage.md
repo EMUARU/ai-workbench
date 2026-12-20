@@ -60,6 +60,8 @@ Claude Code 的存取憑證約 8 小時到期。OpenClaw 只拿來讀用量，�
 | ChatGPT／Codex | 用 Codex 的 OAuth 登入，讀 `chatgpt.com/backend-api/wham/usage`（帶 `ChatGPT-Account-Id`） | **不搬** | OpenClaw 已經每小時讀到；只記下端點，OpenClaw 失效時當備案 |
 | Muse | 用 Muse CLI 的公開 client 做裝置登入（拿到 `dca:` token，沒有 refresh token），`POST api.meta.ai/muse-code/key`，讀回應裡的 `subs_usage.window` 與 `subs_usage.weekly`（`used_percent`、`resets_at`） | **值得搬，但要先在筆電確認**（#65） | 這是純 HTTPS，Windows 也能做。我們的 `muse usage` 是 `credential_rejected`，這條路可能繞過去。要先確認 Muse CLI 的 token 存在筆電哪裡、能不能直接用 |
 
+**2026-12-20 更新（#65）：不用搬。** 重新登入後，官方的 `muse usage --json`（Muse CLI 1.5.1）直接給 5 小時與每週的 `usedPercent`、`resetsAtMs`，不啟動模型，也不會輸出金鑰，所以祕書每小時改讀它。新的 5 小時視窗還沒用過時，Muse 不給任何數字（`server_sent_no_usage`），帳本記為不明，不當成 0%。
+
 ### 搬 Muse 時一定要守的兩件事
 
 1. **回應裡有整組 Model API 金鑰。** OpenUsage 的解碼結構故意沒有金鑰欄位。我們的讀取也只能取出 `is_subs_active`、`subs_tier_name`、`subs_usage`，原始回應不得寫進 log、帳本或錯誤訊息（AGENTS.md「安全」）。

@@ -89,7 +89,7 @@ def test_only_the_watcher_counts_failures(tmp_path, monkeypatch):
 
     def run(cmd, t):
         ok = "usage" not in cmd[1:2]
-        out = "{}" if "--json" in cmd else "Logged in" if ok else "credential_rejected"
+        out = "credential_rejected" if not ok else "{}" if "--json" in cmd else "Logged in"
         return SimpleNamespace(rc=0 if ok else 1, out=out, err="", timed_out=False)
 
     monkeypatch.setattr(cli.shutil, "which", lambda name: name)
@@ -103,18 +103,23 @@ def test_only_the_watcher_counts_failures(tmp_path, monkeypatch):
     assert data["muse"]["fails"] == 1 and data["codex"]["seen"] and data["chatgpt"]["fails"] == 1
 
 
-def test_muse_status_matches_the_reasons_the_cli_writes():
+@pytest.mark.parametrize(
+    ("rc", "out", "want"),
+    [
+        (0, '{"allowance": null, "reason": "server_sent_no_usage"}', OK),
+        (1, "failed (credential_rejected)", FAILED),
+        (1, "network", UNKNOWN),
+    ],
+)
+def test_muse_sign_in_from_usage(monkeypatch, rc, out, want):
+    from datetime import UTC
+
     from ai_workbench.secretary import cli
 
-    def why(rc, text):
-        system = SimpleNamespace(
-            run=lambda cmd, t: SimpleNamespace(rc=rc, out=text, err="", timed_out=False)
-        )
-        return cli._muse_gap(system)
-
-    mp = pytest.MonkeyPatch()
-    with mp.context() as m:
-        m.setattr(cli.shutil, "which", lambda name: name)
-        assert sign_ins.muse_status(why(0, "No usage data")) == OK
-        assert sign_ins.muse_status(why(1, "failed (credential_rejected)")) == FAILED
-        assert sign_ins.muse_status(why(1, "network")) == UNKNOWN
+    monkeypatch.setattr(cli.shutil, "which", lambda name: name)
+    system = SimpleNamespace(
+        now=lambda: datetime(2026, 12, 20, tzinfo=UTC),
+        run=lambda cmd, t: SimpleNamespace(rc=rc, out=out, err="", timed_out=False),
+    )
+    rows, why, status = cli._read_muse(system)
+    assert rows == [] and why and status == want
