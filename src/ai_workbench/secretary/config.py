@@ -6,6 +6,8 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ai_workbench import vendors
+
 
 @dataclass
 class SecretaryConfig:
@@ -96,6 +98,9 @@ class SecretaryConfig:
     # [quota]
     claude_login_renew: bool = False  # renew the Claude Code sign-in before it expires
 
+    # [vendors.<id>]  changes to the built-in vendor table (docs/vendors.md)
+    vendors: dict[str, dict] = field(default_factory=dict)
+
     # [persona]  display names only (ADR 0020); empty = today's 祕書/老闆 text
     theme: str = ""  # default | manor | office
     owner_title: str = ""  # how the team addresses the owner (empty: 老闆)
@@ -163,6 +168,12 @@ def load_config(path: str | Path | None) -> SecretaryConfig:
         return cfg
     data = tomllib.loads(Path(path).read_text(encoding="utf-8"))
     for section, values in data.items():
+        if section == "vendors":
+            if not isinstance(values, dict):
+                raise ValueError("[vendors] must be a table")
+            vendors.resolve(values)  # a mistake is reported here, not in the watcher
+            cfg.vendors = values
+            continue
         allowed = _SECTIONS.get(section)
         if allowed is None:
             raise ValueError(f"unknown section [{section}]")
