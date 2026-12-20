@@ -34,7 +34,9 @@ Claude Code 的存取憑證約 8 小時到期。OpenClaw 只拿來讀用量，�
 
 設 `[quota] claude_login_renew = true` 後，祕書背景程式會在到期前約 4 分鐘自己啟動 `claude` 換新，等它寫完才結束，不呼叫模型；讀用量會等換新做完。關機剛好碰上換新的那幾秒仍可能中斷。結果記在 `state_dir/claude-login.log`，不含憑證內容。已經失效的登入救不回來，要先跑一次 `claude auth login`。Claude Code 2.1.352 起修正了「別的程式在換新途中關掉它就被登出」的錯誤，請更新到這版以後。
 
-登入本身大約一個月到期，換新延長不了（[官方文件](https://code.claude.com/docs/en/authentication)）。祕書會在最早可能到期日的前 3 天開始，每天推播一次（避開安靜時段，需要開 ntfy）；登入已失效時也會每天提醒一次。在筆電跑一次 `scripts\windows\claude-relogin.ps1 -Install`，桌面就有「重新登入 Claude」捷徑，點兩下、在瀏覽器按同意即可。
+登入本身大約一個月到期，換新延長不了（[官方文件](https://code.claude.com/docs/en/authentication)）。祕書會在最早可能到期日的前 3 天開始，每天推播一次（避開安靜時段，需要開 ntfy）；登入已失效時也會每天提醒一次。在筆電跑一次 `scripts\windows\ai-relogin.ps1 -Install`，桌面就有「重新登入 AI」捷徑，點兩下、選哪一家、在瀏覽器按同意即可。
+
+其他三家沒有公布到期日：OpenClaw 的 ChatGPT 登入和 Codex 會自己換新；Muse 沒有寫能撐多久。所以祕書每小時讀用量時順便檢查，原本正常的登入連續 3 次檢查失敗，就每天推播提醒一次（`state_dir/sign-ins.json`）。網路斷線、逾時不算失敗。
 
 不論哪種，跨家分派規則（`python -m ai_workbench.router`，`docs/router.md`）在 Claude 每週讀數超過 24 小時、已過重置時間或不明時，都**不會自動派工給 Claude**。
 

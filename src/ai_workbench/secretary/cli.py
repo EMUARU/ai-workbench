@@ -43,6 +43,7 @@ from ai_workbench.secretary import (
     persona,
     prep,
     push,
+    sign_ins,
     work,
 )
 from ai_workbench.secretary.commitments import CommitmentStore, parse_when
@@ -171,7 +172,10 @@ def _muse_gap(system: System) -> str:
     muse = shutil.which("muse")
     if not muse:
         return "muse CLI 不存在"
-    res = system.run([muse, "usage"], 45)
+    try:
+        res = system.run([muse, "usage"], 45)
+    except OSError as exc:
+        return f"muse usage 無法啟動：{type(exc).__name__}"
     if res.rc == 0:
         # No percentage is guessed from unstructured output.
         return "muse usage 成功，但輸出格式尚未有驗證解析器；不得分派"
@@ -180,11 +184,14 @@ def _muse_gap(system: System) -> str:
     return "muse usage 逾時" if res.timed_out else f"muse usage 結束碼 {res.rc}"
 
 
-def refresh_usage(system: System, cfg: SecretaryConfig) -> str:
+def refresh_usage(system: System, cfg: SecretaryConfig, *, scheduled: bool = False) -> str:
     """Append OpenClaw's live quota readings to the ledger. Returns a short note.
 
     The note is also kept in ``state_dir/usage-refresh.txt``: the background
     watcher has no console, so a failure would otherwise go unseen.
+
+    Only the watcher passes ``scheduled``: it alone counts sign-in failures, so manual
+    refreshes neither speed up a reminder nor write its state file.
     """
     quota_path = _ledgers(cfg)[0]
     notes: list[str] = []
@@ -217,6 +224,14 @@ def refresh_usage(system: System, cfg: SecretaryConfig) -> str:
     for provider, why in gaps.items():
         usage.failed_reading(quota_path, provider, system.now(), why)
     why = _muse_gap(system)
+    if scheduled:
+        checks = {"codex": sign_ins.codex_status(system), "muse": sign_ins.muse_status(why)}
+        if data is not None and "chatgpt" in expected:  # else OpenClaw itself failed
+            checks["chatgpt"] = sign_ins.FAILED if "chatgpt" in gaps else sign_ins.OK
+        try:
+            sign_ins.record(Path(cfg.state_dir) / "sign-ins.json", checks)
+        except OSError as exc:
+            print(f"sign-in checks not saved: {type(exc).__name__}", file=sys.stderr)
     usage.failed_reading(quota_path, "muse", system.now(), why)
     notes.append(why)
     note = "；".join(notes)
@@ -290,7 +305,7 @@ def _usage(args: argparse.Namespace, system: System, cfg: SecretaryConfig) -> tu
 
 def _remind_claude_login(system: System, cfg: SecretaryConfig) -> bool:
     now = system.now().astimezone(ZoneInfo(cfg.timezone))
-    if not push.enabled(cfg):
+    if not cfg.claude_login_renew or not push.enabled(cfg):
         return False
 
     def send(title: str, how: str) -> bool:
@@ -300,6 +315,17 @@ def _remind_claude_login(system: System, cfg: SecretaryConfig) -> bool:
         Path(cfg.state_dir) / "claude-login-reminder.json",
         now,
         None if in_quiet_hours(cfg, now) else send,
+    )
+
+
+def _remind_sign_ins(system: System, cfg: SecretaryConfig) -> list[str]:
+    now = system.now().astimezone(ZoneInfo(cfg.timezone))
+    if not push.enabled(cfg) or in_quiet_hours(cfg, now):
+        return []
+    return sign_ins.remind(
+        Path(cfg.state_dir) / "sign-ins.json",
+        now,
+        lambda title, how: push.send(cfg, title, 4, how),
     )
 
 
@@ -364,12 +390,12 @@ def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[in
                     # no model call: OpenClaw reads its own usage bars
                     guard = claude_login.not_renewing if cfg.claude_login_renew else nullcontext
                     with guard():
-                        refresh_usage(system, cfg)
+                        refresh_usage(system, cfg, scheduled=True)
                 except Exception as exc:  # noqa: BLE001
                     print(f"usage refresh failed: {exc!r}", file=sys.stderr, flush=True)
-            if cfg.claude_login_renew:
+            for remind in (_remind_claude_login, _remind_sign_ins):
                 try:
-                    _remind_claude_login(system, cfg)
+                    remind(system, cfg)
                 except Exception as exc:  # noqa: BLE001
                     print(f"sign-in reminder failed: {exc!r}", file=sys.stderr, flush=True)
             time.sleep(cfg.interval_min * 60)

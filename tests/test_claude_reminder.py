@@ -131,7 +131,9 @@ def test_watcher_pushes_outside_quiet_hours_only(creds, tmp_path, monkeypatch):
     sent = []
     monkeypatch.setattr(push, "SEND", lambda url, body, h, t: sent.append(json.loads(body)) or 200)
     monkeypatch.setattr(claude_login, "credentials_path", lambda: creds.path)
-    cfg = SecretaryConfig(state_dir=str(tmp_path / "st"), ntfy_enabled=True, ntfy_topic="t")
+    cfg = SecretaryConfig(
+        state_dir=str(tmp_path / "st"), ntfy_enabled=True, claude_login_renew=True, ntfy_topic="t"
+    )
 
     class Clock:
         hour = 3
@@ -143,4 +145,4 @@ def test_watcher_pushes_outside_quiet_hours_only(creds, tmp_path, monkeypatch):
     assert not cli._remind_claude_login(clock, cfg)
     clock.hour = 9
     assert cli._remind_claude_login(clock, cfg)
-    assert len(sent) == 1 and "重新登入 Claude" in sent[0]["message"]
+    assert len(sent) == 1 and "重新登入 AI" in sent[0]["message"]

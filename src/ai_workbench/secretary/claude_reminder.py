@@ -19,7 +19,7 @@ from ai_workbench.secretary import claude_login
 EARLY_END = timedelta(days=3)  # `claude auth status --text`: "between <end - 3 d> and <end>"
 REMIND_BEFORE = timedelta(days=3)
 _sent: dict[Path, str] = {}  # also in memory: an unwritable state file must not repeat a push
-HOW = "在筆電桌面點兩下「重新登入 Claude」，瀏覽器按同意就好"
+HOW = "在筆電桌面點兩下「重新登入 AI」選 Claude，瀏覽器按同意就好"
 
 
 def sign_in_end(path: Path) -> float | None:
