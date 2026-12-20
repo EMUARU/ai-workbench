@@ -1,43 +1,25 @@
-"""Notice when the ChatGPT, Codex or Muse sign-in stops working, and say so once a day.
+"""Notice when a vendor's sign-in stops working, and say so once a day.
 
-These vendors give no end date, so there is nothing to count down to: OpenClaw and
-Codex renew their own sign-in, Muse does not say how long one lasts. What can be
-seen is a check that used to work and now fails several times in a row. One
-failure is never enough (network, restart), and a provider that never worked here
-is never reported. Claude has an end date; see ``claude_reminder``.
+Which vendors are checked, and how, is in ``ai_workbench.vendors``. Most give no end
+date, so there is nothing to count down to: OpenClaw and Codex renew their own sign-in,
+Muse does not say how long one lasts. What can be seen is a check that used to work and
+now fails several times in a row. One failure is never enough (network, restart), and a
+vendor that never worked here is never reported. Claude has an end date; see ``claude_reminder``.
 """
 
 from __future__ import annotations
 
 import json
 import os
-import shutil
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
-from ai_workbench.doctor.system import System
+from ai_workbench.vendors import FAILED, OK
 
-OK, FAILED, UNKNOWN = "ok", "failed", "unknown"
 FAILS_NEEDED = 3  # hourly checks
-NAMES = {"chatgpt": "ChatGPT（OpenClaw）", "codex": "Codex", "muse": "Muse"}
 HOW = "在筆電桌面點兩下「重新登入 AI」，選要登入的那一家"
 _sent: dict[tuple[Path, str], str] = {}  # an unwritable state file must not repeat a push
-
-
-def codex_status(system: System) -> str:
-    """``codex login status`` reads the saved sign-in only: no network, no model."""
-    codex = shutil.which("codex")
-    if not codex:
-        return UNKNOWN
-    try:
-        res = system.run([codex, "login", "status"], 30)
-    except OSError:
-        return UNKNOWN
-    text = (res.out + res.err).lower()
-    if res.rc == 0 and "logged in" in text and "not logged in" not in text:
-        return OK
-    return FAILED if "not logged in" in text else UNKNOWN
 
 
 def _load(state: Path) -> dict:
@@ -47,7 +29,7 @@ def _load(state: Path) -> dict:
         return {}
     if not isinstance(data, dict):
         return {}
-    return {k: v for k, v in data.items() if k in NAMES and isinstance(v, dict)}
+    return {k: v for k, v in data.items() if isinstance(v, dict)}
 
 
 def _save(state: Path, data: dict) -> None:
@@ -70,23 +52,27 @@ def record(state: Path, results: dict[str, str]) -> None:
     _save(state, data)
 
 
-def remind(state: Path, now: datetime, send: Callable[[str, str], bool]) -> list[str]:
+def remind(
+    state: Path, now: datetime, names: dict[str, str], send: Callable[[str, str], bool]
+) -> list[str]:
     """Push at most once a day for each sign-in that stopped working.
 
+    ``names`` are the vendors being watched; others in the file are ignored.
     Those due together share one push; one that breaks later is told the same day.
     """
     data, today = _load(state), now.date().isoformat()
     due = [
         name
         for name, row in data.items()
-        if row.get("seen")
+        if name in names
+        and row.get("seen")
         and isinstance(row.get("fails"), int)
         and row["fails"] >= FAILS_NEEDED
         and today not in (row.get("sent_on"), _sent.get((state, name)))
     ]
     if not due:
         return []
-    if not send("可能要重新登入：" + "、".join(NAMES[n] for n in due), HOW):
+    if not send("可能要重新登入：" + "、".join(names[n] for n in due), HOW):
         return []
     for name in due:
         _sent[(state, name)] = today

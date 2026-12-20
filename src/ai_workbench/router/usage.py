@@ -43,14 +43,20 @@ SPEND_FIELDS = [
     "scope",  # platform (default, counts toward the budget) | personal (shown, not counted)
 ]
 
-# Providers the workbench uses, with what limits them. Order = report order.
+# Default report names and order; the secretary passes its own from ``ai_workbench.vendors``.
 PROVIDERS = {
     "chatgpt": "ChatGPT Plus（OpenClaw 主力）",
     "claude": "Claude Pro",
     "muse": "Muse",
     "local": "本機模型",
 }
-WINDOW_NAMES = {"5h": "5 小時", "weekly": "每週", "app": "OpenClaw 分配上限"}
+WINDOW_NAMES = {
+    "5h": "5 小時",
+    "daily": "每天",
+    "weekly": "每週",
+    "monthly": "每月",
+    "app": "OpenClaw 分配上限",
+}
 OPENCLAW_PROVIDER = {"openai": "chatgpt", "anthropic": "claude", "meta": "muse"}
 OPENCLAW_WINDOW = {"5h": "5h", "week": "weekly", "weekly": "weekly"}
 STALE_HOURS = 1.0  # owner rule (2026-12-13): an older reading is expired, not "current"
@@ -170,11 +176,17 @@ def record_spend(
     return row
 
 
-def openclaw_readings(data: dict, now: datetime) -> list[dict]:
-    """Turn ``openclaw status --usage --json`` into ledger rows."""
+def openclaw_readings(
+    data: dict, now: datetime, providers: dict[str, str] | None = None
+) -> list[dict]:
+    """Turn ``openclaw status --usage --json`` into ledger rows.
+
+    ``providers`` maps OpenClaw's provider ids to ours; others are left out.
+    """
+    providers = OPENCLAW_PROVIDER if providers is None else providers
     rows = []
     for prov in (data.get("usage") or {}).get("providers") or []:
-        provider = OPENCLAW_PROVIDER.get(str(prov.get("provider", "")).lower())
+        provider = providers.get(str(prov.get("provider", "")).lower())
         if not provider:
             continue
         for win in prov.get("windows") or []:
@@ -227,11 +239,16 @@ def _one_line(text: str) -> str:
     return flat if len(flat) <= ERROR_MAX_CHARS else flat[: ERROR_MAX_CHARS - 1] + "…"
 
 
-def openclaw_gaps(data: dict, expected: tuple[str, ...] = LIVE_PROVIDERS) -> dict[str, str]:
+def openclaw_gaps(
+    data: dict,
+    expected: tuple[str, ...] = LIVE_PROVIDERS,
+    providers: dict[str, str] | None = None,
+) -> dict[str, str]:
     """Providers OpenClaw did not give a reading for, with the reason in plain words."""
+    providers = OPENCLAW_PROVIDER if providers is None else providers
     seen: dict[str, str] = {}
     for prov in (data.get("usage") or {}).get("providers") or []:
-        provider = OPENCLAW_PROVIDER.get(str(prov.get("provider", "")).lower())
+        provider = providers.get(str(prov.get("provider", "")).lower())
         if not provider:
             continue
         # Count only windows that become ledger rows (same test as openclaw_readings).
@@ -251,62 +268,6 @@ def openclaw_gaps(data: dict, expected: tuple[str, ...] = LIVE_PROVIDERS) -> dic
         elif seen[provider]:
             gaps[provider] = f"OpenClaw 讀取出錯：{seen[provider]}"
     return gaps
-
-
-MUSE_WINDOW = {"window": "5h", "weekly": "weekly"}
-
-
-def muse_readings(text: str, now: datetime) -> tuple[list[dict], str]:
-    """Ledger rows from ``muse usage --json`` (schemaVersion 1, CLI 1.5.1) and what is missing.
-
-    Before the first use in a new 5-hour window the server sends no numbers at all.
-    That stays "unknown", never 0% (ADR 0003). The same goes for an old reading and
-    for a window whose reset time has passed.
-    """
-    try:
-        data = parse_openclaw(text)
-    except ValueError:
-        return [], "輸出看不懂"
-    allowance = data.get("allowance")
-    if not isinstance(allowance, dict):
-        if data.get("reason") == "server_sent_no_usage":
-            return [], "Muse 沒給數字（新的 5 小時視窗還沒用過時會這樣）"
-        return [], f"Muse 沒給數字：{_one_line(data.get('reason') or '沒寫原因')}"
-    as_of = _from_ms(allowance.get("asOfMs"))
-    if as_of is None or now - as_of > timedelta(hours=STALE_HOURS):
-        return [], "Muse 給的是舊讀數"
-    rows = []
-    for key, window in MUSE_WINDOW.items():
-        win = allowance.get(key)
-        win = win if isinstance(win, dict) else {}
-        pct, reset = win.get("usedPercent"), _from_ms(win.get("resetsAtMs"))
-        if isinstance(pct, bool) or not isinstance(pct, int | float) or not 0 <= pct < 1000:
-            continue
-        if reset is None or reset <= now:
-            continue
-        rows.append(
-            {
-                "date": min(as_of, now).isoformat(timespec="seconds"),
-                "provider": "muse",
-                "window": window,
-                "purpose": "daily",
-                "used_pct": f"{pct:g}",
-                "reset_at": reset.isoformat(timespec="minutes"),
-                "source": "muse usage",
-                "note": f"plan={_one_line(allowance.get('tier') or '')}",
-            }
-        )
-    missing = [w for w in MUSE_WINDOW.values() if w not in {r["window"] for r in rows}]
-    return rows, f"Muse 沒給這些視窗的有效數字：{'、'.join(missing)}" if missing else ""
-
-
-def _from_ms(value: object) -> datetime | None:
-    if isinstance(value, bool) or not isinstance(value, int | float):
-        return None
-    try:
-        return datetime.fromtimestamp(value / 1000, UTC)
-    except (OverflowError, OSError, ValueError):
-        return None
 
 
 def record_readings(path: Path, rows: list[dict]) -> None:
@@ -381,8 +342,11 @@ def _ago(t: datetime, now: datetime) -> str:
     return f"{mins // 1440} 天前"
 
 
-def quota_lines(rows: list[dict], now: datetime, tz: ZoneInfo) -> tuple[dict, list[str]]:
+def quota_lines(
+    rows: list[dict], now: datetime, tz: ZoneInfo, names: dict[str, str] | None = None
+) -> tuple[dict, list[str]]:
     """Latest reading per (provider, window). Returns {provider: [lines]} and unknowns."""
+    names = names or PROVIDERS
     latest: dict[tuple[str, str], tuple[datetime, dict]] = {}
     for row in rows:
         t = _parse_time(row.get("date", ""))
@@ -404,7 +368,7 @@ def quota_lines(rows: list[dict], now: datetime, tz: ZoneInfo) -> tuple[dict, li
             )
             continue
         if not cell or cell == "unverified":
-            unknown.append(f"{PROVIDERS.get(provider, provider)} {name}：查不到讀數（{src}）")
+            unknown.append(f"{names.get(provider, provider)} {name}：查不到讀數（{src}）")
             continue
         if now - t > timedelta(hours=STALE_HOURS):
             line = f"{name}：過期（讀取 {_local(t, tz)}）；不得分派，現在用量不明；來源 {src}"
@@ -466,14 +430,23 @@ def spend_summary(
 
 
 def report(
-    quota_path: Path, spend_path: Path, now: datetime, tz: ZoneInfo, budget: Budget | None = None
+    quota_path: Path,
+    spend_path: Path,
+    now: datetime,
+    tz: ZoneInfo,
+    budget: Budget | None = None,
+    names: dict[str, str] | None = None,
+    hidden: frozenset[str] = frozenset(),
 ) -> str:
+    """``names``: the providers to list, in order. ``hidden``: turned-off ones, whose old
+    readings stay in the ledger but are not shown."""
     budget = budget or Budget()
+    names = names or PROVIDERS
     local_now = now.astimezone(tz)
     month = local_now.strftime("%Y-%m")
-    quota_rows = _rows(quota_path)
+    quota_rows = [r for r in _rows(quota_path) if r.get("provider", "").lower() not in hidden]
     seen = {r.get("provider", "").lower() for r in quota_rows}
-    per_provider, unknown = quota_lines(quota_rows, now, tz)
+    per_provider, unknown = quota_lines(quota_rows, now, tz, names)
     ensure_monthly_fixed(spend_path, month, budget.monthly_fixed)
     spend_rows = _rows(spend_path)
     total, spend_lines, spend_unknown = spend_summary(spend_rows, month)
@@ -506,7 +479,7 @@ def report(
         out += [f"・{line}" for line in own_lines]
     out.append("")
     out.append("各家額度：")
-    for provider, name in PROVIDERS.items():
+    for provider, name in names.items():
         lines = per_provider.pop(provider, [])
         if lines:
             out.append(f"{name}")
@@ -520,7 +493,7 @@ def report(
         out += [f"・{line}" for line in lines]
     from ai_workbench.router.attribution import split_lines  # noqa: PLC0415 - avoids a cycle
 
-    who = split_lines(quota_path, now)
+    who = split_lines(quota_path, now, tuple(p for p in names if p != "local"))
     if who:
         out += ["", "誰用的（你自己直接用 vs 平台）："]
         out += [f"・{line}" for line in who]

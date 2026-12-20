@@ -24,7 +24,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import shutil
 import sys
 import threading
 import time
@@ -33,6 +32,7 @@ from contextlib import nullcontext
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from ai_workbench import vendors
 from ai_workbench.doctor.system import RealSystem, System
 from ai_workbench.router import usage
 from ai_workbench.secretary import (
@@ -137,7 +137,7 @@ def _parser() -> argparse.ArgumentParser:
     u.add_argument("--refresh", action="store_true", help="read OpenClaw first (about 3 min)")
     usub = u.add_subparsers(dest="action")
     uq = usub.add_parser("quota")
-    uq.add_argument("provider", choices=sorted(usage.PROVIDERS))
+    uq.add_argument("provider")  # any vendor id; checked against the settings
     uq.add_argument("window", choices=sorted(usage.WINDOW_NAMES))
     uq.add_argument("pct", type=float)
     uq.add_argument("--reset", default="")
@@ -167,29 +167,13 @@ def _ledgers(cfg: SecretaryConfig) -> tuple[Path, Path]:
 REFRESH_TIMEOUT_S = 600  # `openclaw status --usage` took 3-4 minutes on the laptop (2026-12-11)
 
 
-def _read_muse(system: System) -> tuple[list[dict], str, str]:
-    """Ledger rows, why something is missing ("" when nothing is), and the sign-in status.
-
-    ``muse usage`` reads the plan without a model turn.
-    """
-    muse = shutil.which("muse")
-    if not muse:
-        return [], "muse CLI 不存在", sign_ins.UNKNOWN
-    try:
-        res = system.run([muse, "usage", "--json"], 45)
-    except OSError as exc:
-        return [], f"muse usage 無法啟動：{type(exc).__name__}", sign_ins.UNKNOWN
-    if "credential_rejected" in res.out + res.err:
-        return [], "muse usage: credential_rejected", sign_ins.FAILED
-    if res.rc != 0:
-        why = "muse usage 逾時" if res.timed_out else f"muse usage 結束碼 {res.rc}"
-        return [], why, sign_ins.UNKNOWN
-    rows, why = usage.muse_readings(res.out, system.now())
-    return rows, why, sign_ins.OK
+def _vendor_on(cfg: SecretaryConfig, vid: str) -> bool:
+    vendor = vendors.resolve(cfg.vendors).get(vid)
+    return vendor is not None and vendor.enabled
 
 
 def refresh_usage(system: System, cfg: SecretaryConfig, *, scheduled: bool = False) -> str:
-    """Append OpenClaw's live quota readings to the ledger. Returns a short note.
+    """Append every enabled vendor's quota readings to the ledger. Returns a short note.
 
     The note is also kept in ``state_dir/usage-refresh.txt``: the background
     watcher has no console, so a failure would otherwise go unseen.
@@ -213,37 +197,48 @@ def refresh_usage(system: System, cfg: SecretaryConfig, *, scheduled: bool = Fal
                 data = usage.parse_openclaw(res.out)
             except ValueError:
                 failed = "輸出看不懂"
-    expected = tuple(cfg.usage_live_providers)
+    active = vendors.enabled(vendors.resolve(cfg.vendors))
+    by_openclaw = {v.openclaw: v.id for v in active if v.openclaw}
+    # usage_live_providers can silence a built-in vendor; one added in settings is expected.
+    expected = tuple(
+        vid
+        for vid in by_openclaw.values()
+        if vid in cfg.usage_live_providers or vid not in vendors.BUILTIN
+    )
     if data is None:
         why = f"OpenClaw 額度讀取失敗（{failed}）"
         notes.append(why)
         gaps = dict.fromkeys(expected, why)
     else:
-        rows = usage.openclaw_readings(data, system.now())
+        rows = usage.openclaw_readings(data, system.now(), by_openclaw)
         usage.record_readings(quota_path, rows)
         notes.append(f"已從 OpenClaw 讀到 {len(rows)} 筆即時額度")
-        gaps = usage.openclaw_gaps(data, expected)
-        notes += [f"{usage.PROVIDERS.get(p, p)} 讀不到：{why}" for p, why in gaps.items()]
+        gaps = usage.openclaw_gaps(data, expected, by_openclaw)
+        labels = {v.id: v.label for v in active}
+        notes += [f"{labels[p]} 讀不到：{why}" for p, why in gaps.items()]
     # A failed read is recorded as unverified, so an old number is never reused as current.
     for provider, why in gaps.items():
         usage.failed_reading(quota_path, provider, system.now(), why)
-    muse_rows, why, muse_sign_in = _read_muse(system)
+    checks = {}
+    for v in active:
+        if v.usage_cmd or (scheduled and v.watch and v.check):
+            rows, why, checks[v.id] = vendors.read(system, v, cfg.openclaw)
+            if rows:
+                usage.record_readings(quota_path, rows)
+                notes.append(f"已從 {v.short} 讀到 {len(rows)} 筆額度")
+            if why:
+                got = {r["window"] for r in rows}
+                missing = tuple(w for w in v.windows or vendors.DEFAULT_WINDOWS if w not in got)
+                usage.failed_reading(quota_path, v.id, system.now(), why, missing)
+                notes.append(why)
+        elif not v.check and v.id in expected and data is not None:
+            checks[v.id] = vendors.openclaw_sign_in(data, v, v.id in gaps)
     if scheduled:
-        checks = {"codex": sign_ins.codex_status(system), "muse": muse_sign_in}
-        if data is not None and "chatgpt" in expected:  # else OpenClaw itself failed
-            checks["chatgpt"] = sign_ins.FAILED if "chatgpt" in gaps else sign_ins.OK
+        watched = {v.id: checks[v.id] for v in active if v.watch and v.id in checks}
         try:
-            sign_ins.record(Path(cfg.state_dir) / "sign-ins.json", checks)
+            sign_ins.record(Path(cfg.state_dir) / "sign-ins.json", watched)
         except OSError as exc:
             print(f"sign-in checks not saved: {type(exc).__name__}", file=sys.stderr)
-    if muse_rows:
-        usage.record_readings(quota_path, muse_rows)
-        notes.append(f"已從 Muse 讀到 {len(muse_rows)} 筆額度")
-    if why:
-        got = {r["window"] for r in muse_rows}
-        missing = tuple(w for w in ("5h", "weekly") if w not in got)
-        usage.failed_reading(quota_path, "muse", system.now(), why, missing)
-        notes.append(why)
     note = "；".join(notes)
     stamp = system.now().astimezone(ZoneInfo(cfg.timezone)).strftime("%m/%d %H:%M")
     path = Path(cfg.state_dir) / "usage-refresh.txt"
@@ -282,7 +277,10 @@ def _usage(args: argparse.Namespace, system: System, cfg: SecretaryConfig) -> tu
     now = system.now()
     tz = ZoneInfo(cfg.timezone)
     quota_path, spend_path = _ledgers(cfg)
+    table = vendors.resolve(cfg.vendors)
     if args.action == "quota":
+        if args.provider not in table and args.provider != "local":
+            return 1, f"沒有這一家：{args.provider}（可用：{'、'.join(sorted(table))}）"
         reset = args.reset
         if reset and usage._parse_time(reset) is None:
             return 1, f"重置時間看不懂：{reset}（用 ISO，例如 2026-12-12T02:00+08:00）"
@@ -308,14 +306,22 @@ def _usage(args: argparse.Namespace, system: System, cfg: SecretaryConfig) -> tu
     budget = usage.Budget(
         cfg.budget_normal_usd, cfg.budget_max_usd, cfg.budget_notice_usd, cfg.monthly_fixed
     )
-    text = note + usage.report(quota_path, spend_path, system.now(), tz, budget)
+    text = note + usage.report(
+        quota_path,
+        spend_path,
+        system.now(),
+        tz,
+        budget,
+        vendors.report_names(table),
+        frozenset(v.id for v in table.values() if not v.enabled),
+    )
     last = "" if args.refresh else _last_refresh(cfg)
     return 0, text + (f"\n{last}" if last else "")
 
 
 def _remind_claude_login(system: System, cfg: SecretaryConfig) -> bool:
     now = system.now().astimezone(ZoneInfo(cfg.timezone))
-    if not cfg.claude_login_renew or not push.enabled(cfg):
+    if not (cfg.claude_login_renew and _vendor_on(cfg, "claude") and push.enabled(cfg)):
         return False
 
     def send(title: str, how: str) -> bool:
@@ -335,6 +341,7 @@ def _remind_sign_ins(system: System, cfg: SecretaryConfig) -> list[str]:
     return sign_ins.remind(
         Path(cfg.state_dir) / "sign-ins.json",
         now,
+        {v.id: v.short for v in vendors.enabled(vendors.resolve(cfg.vendors)) if v.watch},
         lambda title, how: push.send(cfg, title, 4, how),
     )
 
@@ -367,7 +374,8 @@ def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[in
         return _usage(args, system, cfg)
 
     if args.cmd == "watch":
-        if cfg.claude_login_renew:
+        renew = cfg.claude_login_renew and _vendor_on(cfg, "claude")
+        if renew:
             threading.Thread(
                 target=claude_login.keep_fresh,
                 args=(Path(cfg.state_dir) / "claude-login.log",),
@@ -398,7 +406,7 @@ def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[in
                 last_refresh = time.monotonic()
                 try:
                     # no model call: OpenClaw reads its own usage bars
-                    guard = claude_login.not_renewing if cfg.claude_login_renew else nullcontext
+                    guard = claude_login.not_renewing if renew else nullcontext
                     with guard():
                         refresh_usage(system, cfg, scheduled=True)
                 except Exception as exc:  # noqa: BLE001
