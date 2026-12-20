@@ -7,6 +7,7 @@
 ### Added
 
 - 談心與查資料的驗收項目 `docs/acceptance/chat-and-research-quality.md` 與 ADR 0021（Proposed）：長期個性契合（從對話紀錄看更正次數與主動聊天次數的 4 週趨勢，不要求每次打分）、不漏掉能改變結論的證據；比較 Orca、Hermes、手機面板等窗口時，除了工程成果（主人付出的力氣算成本），也比談心、查資料，以及主人主動想打開哪個（被通知才開不算、追進度算成本），最後由主人決定留哪個。`ai_workbench.evals.bounds` 算「連續 n 次沒出錯」能證明的失敗率上限（有性質測試）。
+- 換廠商不必改程式：`secretary.toml` 的 `[vendors.<id>]` 可以停用、啟用或新增一家，用量總表、額度讀取、登入檢查和桌面登入選單都照它。內建 Gemini，預設關閉。說明見 `docs/vendors.md`。
 - AI 登入失效提醒：Claude 到期前每天推播一次；ChatGPT、Codex、Muse 連續 3 次檢查失敗就推播。桌面捷徑 `scripts/windows/ai-relogin.ps1` 可重新登入四種工具。說明見 `docs/usage.md`。
 - 祕書每小時從官方 `muse usage --json` 讀 Muse 的 5 小時與每週額度（#65）。視窗還沒用過、讀數過舊或已過重設時間時記為不明，不當成 0%。
 - `docs/router-per-turn.md`（#88）：每輪對話經 OpenClaw `before_model_resolve` 走分派規則的研究。結論是自己寫薄外掛、讀 `router` 先寫好的檔案；證明不用過期讀數、延遲有上限（要設 hook 逾時，預設沒有）、出錯回到原模型、不進付費通道；列出筆電要確認的四件事。
