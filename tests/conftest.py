@@ -22,6 +22,9 @@ PARTIAL_RUN_OPTIONS = (
 )
 
 
+_run = set()  # tests that really ran: --fixtures and the like end green without any
+
+
 def _stop_hook():
     spec = importlib.util.spec_from_file_location("check_on_stop_for_pytest", STOP_HOOK)
     module = importlib.util.module_from_spec(spec)
@@ -35,7 +38,12 @@ def _is_full_run(config) -> bool:
     )
 
 
+def pytest_runtest_logfinish(nodeid):
+    _run.add(nodeid)
+
+
 def pytest_sessionstart(session):
+    _run.clear()
     session.config.stop_hook_mark = ""
     if _is_full_run(session.config):
         with contextlib.suppress(Exception):  # a missing git must not break the tests
@@ -45,7 +53,7 @@ def pytest_sessionstart(session):
 def pytest_sessionfinish(session, exitstatus):
     """Tell the Stop hook which version of the files a full green run covered."""
     mark = getattr(session.config, "stop_hook_mark", "")
-    if exitstatus == 0 and mark:
+    if exitstatus == 0 and mark and _run and len(_run) == session.testscollected:
         with contextlib.suppress(Exception):
             hook = _stop_hook()
             if hook.fingerprint(ROOT) == mark:  # nothing was edited during the run

@@ -43,6 +43,20 @@ def repo(tmp_path, monkeypatch):
     return root
 
 
+def _run_pytest(repo, test_code, *args):
+    """Runs the real conftest hooks in a small project."""
+    (repo / ".claude" / "hooks").mkdir(parents=True)
+    shutil.copy(HOOK, repo / ".claude" / "hooks")
+    (repo / "tests").mkdir()
+    shutil.copy(ROOT / "tests" / "conftest.py", repo / "tests")
+    (repo / "tests" / "test_a.py").write_text(test_code, encoding="utf-8")
+    (repo / "pytest.ini").write_text("[pytest]\ntestpaths = tests\n", encoding="utf-8")
+    (repo / ".gitignore").write_text("__pycache__/\n.pytest_cache/\n", encoding="utf-8")
+    return subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", *args], cwd=repo, capture_output=True, text=True
+    )
+
+
 def _stop(repo, monkeypatch, capsys, again=False, session="s1"):
     event = {"session_id": session, "cwd": str(repo), "stop_hook_active": again}
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(repo))
@@ -162,6 +176,37 @@ def test_files_that_may_hold_logins_are_never_opened(repo, monkeypatch):
     assert hook.fingerprint(repo) != before
 
 
+def test_a_folder_swapped_for_a_link_is_not_followed(repo, tmp_path, monkeypatch):
+    (repo / "conf").mkdir()
+    (repo / "conf" / "a.txt").write_text("in", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "conf")
+    _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "a.txt").write_text("private", encoding="utf-8")
+    shutil.rmtree(repo / "conf")
+    if sys.platform == "win32":  # a junction needs no special rights
+        subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(repo / "conf"), str(outside)],
+            check=True,
+            capture_output=True,
+        )
+    else:
+        (repo / "conf").symlink_to(outside)
+    opened = []
+    real = Path.open
+    monkeypatch.setattr(Path, "open", lambda p, *a, **k: opened.append(p.name) or real(p, *a, **k))
+    assert hook.fingerprint(repo)
+    assert "a.txt" not in opened
+
+
+def test_a_failing_full_run_is_not_recorded(repo):
+    done = _run_pytest(repo, "def test_one():\n    assert False\n")
+    assert done.returncode == 1
+    assert not hook.tests_passed(repo, hook.fingerprint(repo))
+
+
 def test_ordinary_names_are_compared_by_contents():
     for name in ("src/id_generator.py", "src/auth.py", "tests/test_credentials.py", "tokens.py"):
         assert not hook.PRIVATE.search(name)
@@ -202,21 +247,14 @@ def test_lint_runs_ruff_for_real(tmp_path):
         (["-k", "one"], False),
         (["tests/test_a.py"], False),
         (["--co"], False),
+        (["--fixtures"], False),
+        (["--setup-plan"], False),
         (["-o", "testpaths=tests"], False),
     ],
 )
 def test_only_a_full_green_pytest_run_is_recorded(repo, args, expected):
     """Runs the real conftest hooks in a small project."""
-    (repo / ".claude" / "hooks").mkdir(parents=True)
-    shutil.copy(HOOK, repo / ".claude" / "hooks")
-    (repo / "tests").mkdir()
-    shutil.copy(ROOT / "tests" / "conftest.py", repo / "tests")
-    (repo / "tests" / "test_a.py").write_text("def test_one():\n    pass\n", encoding="utf-8")
-    (repo / "pytest.ini").write_text("[pytest]\ntestpaths = tests\n", encoding="utf-8")
-    (repo / ".gitignore").write_text("__pycache__/\n.pytest_cache/\n", encoding="utf-8")
-    done = subprocess.run(
-        [sys.executable, "-m", "pytest", "-q", *args], cwd=repo, capture_output=True, text=True
-    )
+    done = _run_pytest(repo, "def test_one():\n    pass\n", *args)
     assert done.returncode == 0, done.stdout + done.stderr
     assert hook.tests_passed(repo, hook.fingerprint(repo)) is expected
 

@@ -27,7 +27,7 @@ MAX_TRIES = 3
 PASSED_FILE = "ai-workbench-tests-passed"
 # Names that may hold logins: name, size and time count, the file is never opened.
 PRIVATE = re.compile(
-    r"(^|/)(\.env[^/]*|[^/]*(auth|credential|secret|token)[^/]*\.json|[^/]*\.(pem|key)"
+    r"(^|/)(\.env[^/]*(/.*)?|[^/]*(auth|credential|secret|token)[^/]*\.json|[^/]*\.(pem|key)"
     r"|id_(rsa|dsa|ecdsa|ed25519)[^/]*|[^/.]*credentials|(secrets|\.ssh|\.openclaw|\.codex/auth)/.*)$",
     re.IGNORECASE,
 )
@@ -91,7 +91,9 @@ def fingerprint(root: Path) -> str:
     for name in names:
         path = root / name
         digest.update(b"\0" + name.encode("utf-8", "surrogateescape") + b"\0")
-        if PRIVATE.search(name):
+        # a folder replaced by a link can lead outside the project
+        inside = path.is_symlink() or path.resolve().is_relative_to(root.resolve())
+        if PRIVATE.search(name) or not inside:
             info = path.lstat() if os.path.lexists(path) else None
             digest.update(repr(info and (info.st_size, info.st_mtime_ns)).encode())
         elif path.is_symlink():  # where it points, not what is there
