@@ -120,6 +120,29 @@ def test_a_change_only_in_the_index_is_noticed(repo, monkeypatch, capsys, name, 
     assert code == 2 and name in err
 
 
+@pytest.mark.parametrize("committed", [False, True])
+def test_a_file_dropped_from_git_but_left_in_the_folder_is_noticed(
+    repo, monkeypatch, capsys, committed
+):
+    _git(repo, "rm", "-q", "--cached", "app.py")  # tests still see app.py, a clone will not
+    if committed:
+        _git(repo, "commit", "-qm", "drop")
+    hook.record_tests_passed(repo, hook.fingerprint(repo))
+    code, _, err = _stop(repo, monkeypatch, capsys)
+    assert code == 2 and "app.py" in err
+
+
+def test_a_commit_undone_only_in_the_folder_and_the_index_is_noticed(repo, monkeypatch, capsys):
+    (repo / "app.py").write_text("x = 2\n", encoding="utf-8")
+    _git(repo, "commit", "-qam", "change")
+    _git(repo, "checkout", "-q", "origin/main", "--", "app.py")
+    hook.record_tests_passed(repo, hook.fingerprint(repo))
+    code, _, err = _stop(repo, monkeypatch, capsys)
+    assert code == 2 and "app.py" in err
+    _git(repo, "commit", "-qam", "undo")  # now all three agree with main
+    assert _stop(repo, monkeypatch, capsys) == (0, "", "")
+
+
 def test_giving_up_on_a_staged_change_does_not_cover_a_later_one(repo, monkeypatch, capsys):
     _only_staged(repo)
     assert [_stop(repo, monkeypatch, capsys, again=n > 0)[0] for n in range(5)] == [2, 2, 2, 0, 0]
