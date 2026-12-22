@@ -24,7 +24,7 @@ $task = 'AI Workbench Cloud Backup'
 New-Item -ItemType Directory -Force -Path $Dest | Out-Null
 $since = Join-Path $Dest 'since'   # 從哪天開始等備份；一次都沒成功過時靠它算天數
 $today = Get-Date -Format 'yyyyMMdd'
-if ($Install -or -not (Test-Path $since)) { Set-Content $since $today }
+if (-not (Test-Path $since)) { Set-Content $since $today }
 
 if ($Install -or $WriteLauncher) {
   # 工作排程直接開 powershell.exe 會閃一下黑視窗，所以由 wscript 用隱藏視窗啟動
@@ -47,22 +47,23 @@ if ($Install) {
 $log = Join-Path $Dest 'pull.log'
 $part = Join-Path $Dest '.part'
 $opts = @('-o', 'BatchMode=yes', '-o', 'ConnectTimeout=20')
-function Get-Packs { @(Get-ChildItem $Dest -Directory -Filter 'aiw-2*' | Sort-Object Name) }
+$pack = '^aiw-\d{8}-\d{6}$'
+function Get-Packs { @(Get-ChildItem $Dest -Directory | Where-Object { $_.Name -match $pack } | Sort-Object Name) }
 
 $failed = $false
 try {
   $name = & ssh @opts "aiw@$CloudHost" 'ls -1 backups | grep -E ''^aiw-[0-9]{8}-[0-9]{6}$'' | tail -n 1'
-  if ($LASTEXITCODE -ne 0 -or $name -notmatch '^aiw-\d{8}-\d{6}$') { throw '連不上雲端主機，或那邊還沒有備份' }
+  if ($LASTEXITCODE -ne 0 -or $name -notmatch $pack) { throw '連不上雲端主機，或那邊還沒有備份' }
   if (-not (Test-Path (Join-Path $Dest $name))) {
     if (Test-Path $part) { Remove-Item $part -Recurse -Force }
     & scp @opts -q -r "aiw@${CloudHost}:backups/$name" $part
     if ($LASTEXITCODE -ne 0) { throw '下載中斷' }
     $sums = @(Get-Content (Join-Path $part 'SHA256SUMS'))
-    if ($sums.Count -ne 2) { throw '備份裡的雜湊清單不完整' }
-    foreach ($line in $sums) {
-      $want, $file = $line -split '\s+', 2
+    foreach ($file in 'openclaw.tar.gz', 'data.tar.gz') {
+      $want = @($sums | Where-Object { ($_ -split '\s+', 2)[1] -eq $file })
+      if ($want.Count -ne 1) { throw "雜湊清單裡 $file 不是剛好一筆" }
       $got = (Get-FileHash (Join-Path $part $file) -Algorithm SHA256).Hash
-      if ($got -ne $want) { throw "$file 的內容和雲端不一樣" }
+      if ($got -ne ($want[0] -split '\s+', 2)[0]) { throw "$file 的內容和雲端不一樣" }
     }
     Move-Item $part (Join-Path $Dest $name)
   }

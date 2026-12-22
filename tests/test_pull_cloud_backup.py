@@ -166,3 +166,30 @@ def test_the_scheduled_launcher_is_valid_and_starts_this_script(laptop):
         run = ["cscript.exe", "//B", "//Nologo", str(launcher)]
         assert subprocess.run(run, env=laptop.env(name), timeout=90).returncode == 0
         assert laptop.packs == [name]
+
+
+def test_only_real_packs_are_pruned(laptop):
+    (laptop.dest / "aiw-2020-notes").mkdir()
+    for days in range(1, 9):
+        (laptop.dest / pack_name(days)).mkdir()
+    assert laptop.run(laptop.remote_pack(0)) == 0
+    assert (laptop.dest / "aiw-2020-notes").exists()
+    assert len(laptop.packs) == 7 + 1
+
+
+@pytest.mark.parametrize("files", [["openclaw.tar.gz"] * 2, ["openclaw.tar.gz"]])
+def test_a_pack_must_list_every_file_once(laptop, files):
+    name = laptop.remote_pack(0)
+    folder = laptop.remote / name
+    (folder / "data.tar.gz").unlink()
+    line = (folder / "SHA256SUMS").read_text().splitlines()[0]
+    (folder / "SHA256SUMS").write_text("".join(f"{line}\n" for _ in files), newline="\n")
+    assert laptop.run(name) == 1
+    assert laptop.packs == []
+
+
+def test_writing_the_launcher_again_keeps_the_waiting_date(laptop):
+    laptop.waiting_for(4)
+    laptop.run("", "-WriteLauncher")
+    laptop.run()
+    assert laptop.pushed == 1
