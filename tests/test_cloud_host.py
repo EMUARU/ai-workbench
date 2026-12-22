@@ -5,14 +5,18 @@ The scripts themselves run on a real OpenClaw in scripts/e2e_cloud_host.sh.
 
 import json
 import re
+import shutil
 import subprocess
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
 from ai_workbench.secretary import persona
+from ai_workbench.secretary.commitments import CommitmentStore
 from ai_workbench.secretary.config import load_config
+from ai_workbench.secretary.work import WorkStore
 
 CLOUD = Path(__file__).parents[1] / "deploy" / "cloud"
 REF = "0123456789abcdef0123456789abcdef01234567"
@@ -31,9 +35,56 @@ def render(*args: str) -> subprocess.CompletedProcess:
 def test_user_data_pins_the_reviewed_commit_and_runs_the_installer():
     out = render("--ref", REF, "--topic", "t" * 30).stdout
     assert out.startswith("#cloud-config\n")
-    assert f'--detach, "{REF}"]' in out
+    assert f"checkout --quiet --detach {REF} && bash /opt" in out
     assert "NTFY_TOPIC=" + "t" * 30 in out
-    assert out.rstrip().endswith("deploy/cloud/install.sh]")
+    assert out.rstrip().endswith('deploy/cloud/install.sh"]')
+
+
+@pytest.mark.skipif(not shutil.which("sh") or sys.platform == "win32", reason="needs sh")
+@pytest.mark.parametrize("fails", ["clone", "checkout", "nothing"])
+def test_installer_runs_only_after_the_reviewed_commit_is_checked_out(tmp_path, fails):
+    runs = render("--ref", REF).stdout.split("runcmd:\n")[1].splitlines()
+    assert len(runs) == 1  # cloud-init goes on to the next line after a failure
+    for name in ("git", "bash"):
+        stub = tmp_path / name
+        stub.write_text(
+            f'#!/bin/sh\necho "{name} $*" >>"{tmp_path}/log"\n'
+            f'case "$*" in *{fails}*) exit 1;; esac\n'
+        )
+        stub.chmod(0o755)
+    command = json.loads(runs[0].strip().removeprefix("- "))
+    env = {"PATH": f"{tmp_path}:/usr/bin:/bin"}
+    subprocess.run(command, env=env, capture_output=True)
+    log = (tmp_path / "log").read_text()
+    assert ("bash " in log) is (fails == "nothing")
+
+
+def test_records_newer_than_the_backup_are_listed(tmp_path):
+    now = datetime(2027, 1, 10, 9, tzinfo=UTC)
+    for name in ("old", "new"):
+        folder = tmp_path / name / "secretary"
+        WorkStore(folder / "work.sqlite3").add("都有", [["true"]], now, cwd=str(tmp_path))
+        CommitmentStore(folder / "commitments.jsonl").add("繳費", now)
+    old = tmp_path / "old" / "secretary"
+    WorkStore(old / "work.sqlite3").add("備份後才交辦", [["true"]], now, cwd=str(tmp_path))
+    done = CommitmentStore(old / "commitments.jsonl")
+    done.done(done.open()[0].id, now)
+
+    def compare(a: str, b: str) -> str:
+        return subprocess.run(
+            [sys.executable, "-X", "utf8", CLOUD / "newer_records.py", tmp_path / a, tmp_path / b],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+        ).stdout
+
+    out = compare("old", "new")
+    assert "備份後才交辦" in out
+    assert "繳費：原本 done，還原後 open" in out
+    assert "都有" not in out
+    assert compare("new", "new").strip() == "沒有差別"
+    assert "對照手機推播" in compare("missing", "new")
 
 
 def test_each_host_gets_its_own_long_topic():

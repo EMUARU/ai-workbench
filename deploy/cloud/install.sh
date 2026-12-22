@@ -90,14 +90,22 @@ conf=$AIW_HOME/data/config/secretary.toml
 [ -e "$conf" ] || sed "s|^ntfy_topic = \"\"|ntfy_topic = \"$NTFY_TOPIC\"|;s|^ntfy_server = .*|ntfy_server = \"$NTFY_SERVER\"|" \
   "$here/secretary.cloud.toml" | put "$conf"
 
-if [ ! -e "$AIW_HOME/.openclaw/openclaw.json" ]; then
+if [ ! -e /var/lib/aiw-onboarded ]; then  # 上次停在一半就整段重做
   log "OpenClaw 設定（還沒有登入任何模型）"
   as_user openclaw onboard --non-interactive --accept-risk --skip-health --mode local \
     --auth-choice skip --gateway-bind loopback --gateway-auth token --tailscale serve \
     --no-install-daemon --skip-channels --skip-skills --skip-search --skip-hooks --skip-ui \
     --json >/dev/null
-  as_user openclaw config patch --stdin <"$here/openclaw.cloud.json" >/dev/null
+  jq '{agents}' "$here/openclaw.cloud.json" | as_user openclaw config patch --stdin >/dev/null
+  touch /var/lib/aiw-onboarded
 fi
+# 工具限制每次都套用並核對，不靠第一次有沒有做完。模型是主人可以改的，只在第一次設
+jq '{tools}' "$here/openclaw.cloud.json" | as_user openclaw config patch --stdin >/dev/null
+as_user openclaw config get tools --json |
+  jq -e --slurpfile want "$here/openclaw.cloud.json" 'contains($want[0].tools)' >/dev/null || {
+  log "工具限制沒有套用"
+  false
+}
 
 log "背景服務"
 for unit in aiw-secretary.service aiw-health.service aiw-health.timer \

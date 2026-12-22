@@ -67,11 +67,13 @@ ssh-keygen -t ed25519 -f ~/.ssh/aiw_cloud                                       
 同一台，或用**同一段文字**重開一台新的（推播頻道才會一樣；先刪掉舊的，**不要讓兩台用同一份備份同時跑**）：
 
 ```bash
-scp -r <筆電上的 aiw-日期-時間> root@aiw-cloud:/root/
-ssh root@aiw-cloud /opt/ai-workbench/deploy/cloud/restore.sh /root/<aiw-日期-時間>
+scp -r <筆電上的 aiw-日期-時間> aiw@aiw-cloud:
+ssh root@aiw-cloud /opt/ai-workbench/deploy/cloud/restore.sh /home/aiw/<aiw-日期-時間>
 ```
 
-換掉的內容留在 `/home/aiw/before-restore-*`，確認沒問題再刪。
+備份有缺或對不上，什麼都不會改；換到一半失敗，會換回原本的資料。換掉的內容留在 `/home/aiw/before-restore-*`，確認沒問題再刪。
+
+**還原後先核對再繼續。** 備份之後做的事，還原後的紀錄裡沒有，可能會被再做一次。`restore.sh` 最後會列出兩邊不一樣的工作和承諾，團隊逐項處理：已經做完的標成做完，沒做的重新交辦，已經寄出或發布的不要重做。舊主機已經不在時沒有清單可看，就對照手機推播和聊天，從備份那天看起。
 
 ## 退回筆電、結束試用
 

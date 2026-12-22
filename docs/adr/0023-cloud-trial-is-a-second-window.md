@@ -18,11 +18,15 @@ Moving the laptop's work record to the cloud, or syncing two copies, needs a loc
 4. **The host is disposable.** One pasted text builds it from a reviewed commit; one backup folder rebuilds its content on a new host.
 5. **Smallest size that fits:** 1 vCPU, 2 GB, with weekly provider backups. Anything above the approved US$18–22 a month goes back to the owner.
 
-## Why no task runs twice
+## Why the two hosts do not claim the same task
 
 Let T(c) and T(l) be the tasks recorded on the cloud and the laptop. A task enters a record only through `work add` on that host, and nothing copies one record into the other's live file, so T(c) ∩ T(l) = ∅ as records. A host only starts tasks in its own record. So no recorded task has two claimants, whatever order the hosts go on and off in, and reconnecting changes nothing because no step runs on reconnect.
 
-This fails if (a) a backup is restored to two running hosts, or (b) the owner gives the same request to both windows. The runbook forbids (a); (b) is not detected.
+This is a claim about two hosts, not about running a task exactly once. It does not cover:
+
+- **A restore on one host.** The backup is made daily, so the restored record can lack up to a day of work, or more if the last pack is older. A task finished in that gap looks unfinished or is missing, and could be done again. `restore.sh` compares the replaced record with the restored one and prints every task and commitment that differs. A person settles that list before telling the cloud to go on. If the old host is gone there is nothing to compare, and the phone pushes and the chat are the only evidence.
+- **A backup restored to two running hosts.** The runbook forbids it; nothing detects it.
+- **The same request given to both windows.** Not detected.
 
 ## Consequences
 

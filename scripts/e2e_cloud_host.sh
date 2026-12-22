@@ -92,24 +92,42 @@ must "救不回來才推播，只推一次" '[ $(grep -c 雲端主機有問題 /
 in_box "$u systemctl --user unmask --runtime openclaw-gateway; $u systemctl --user start openclaw-gateway; for i in \$(seq 60); do curl -fs -m 5 http://127.0.0.1:18789/readyz >/dev/null && break; sleep 5; done; $u /opt/ai-workbench/deploy/cloud/health.sh" >/dev/null
 must "恢復後說一聲" '[ $(grep -c 雲端主機恢復了 /fake/pushes) = 1 ]'
 before=$(in_box 'wc -l </fake/pushes')
+# 當作上次設定到一半就斷了：工具限制還沒套用
+key='jq -r .gateway.auth.token /home/aiw/.openclaw/openclaw.json'
+token=$(in_box "$key")
+in_box "rm /var/lib/aiw-onboarded; $u openclaw config unset tools.elevated"
 docker exec "${proxy[@]}" $box bash /opt/ai-workbench/deploy/cloud/install.sh >/dev/null
 must "重跑一次不會壞、不會重複通知" "for i in \$(seq 90); do [ \$(systemctl show -P ActiveState aiw-join) = inactive ] && break; sleep 5; done; [ \$(systemctl show -P Result aiw-join) = success ] && [ \$(wc -l </fake/pushes) = $before ] && ! ufw status | grep -q '^22/tcp'"
+must "設定到一半斷掉，重跑會補上工具限制" "$u openclaw config get tools.elevated.enabled --json | grep -qx false"
+must "重跑不會換掉登入用的 token" "[ \$($key) = $token ]"
 
 # 備份 → 改壞 → 還原
 ready='for i in $(seq 60); do curl -fs -m 5 http://127.0.0.1:18789/readyz >/dev/null && break; sleep 5; done'
 in_box "$u secretary commit add 雲端承諾 --due +2d; $u secretary work add 雲端工作 --check true; echo 雲端筆記 | $u tee /home/aiw/.openclaw/workspace/note.txt" >/dev/null
-token=$(in_box 'jq -r .gateway.auth.token /home/aiw/.openclaw/openclaw.json')
 for _ in 1 2 3 4; do in_box "$u /opt/ai-workbench/deploy/cloud/backup.sh" >/dev/null; sleep 1; done
 must "備份只留最近 3 包" '[ $(ls -d /home/aiw/backups/aiw-2* | wc -l) = 3 ]'
 must "備份只有 aiw 讀得到" '[ $(stat -c %a $(ls -d /home/aiw/backups/aiw-2* | tail -1)) = 700 ]'
 in_box "$u sh -c 'rm -rf /home/aiw/.openclaw/workspace/note.txt /home/aiw/data/secretary; echo 壞掉 >/home/aiw/.openclaw/openclaw.json'"
-in_box 'cp -r $(ls -d /home/aiw/backups/aiw-2* | tail -1) /root/broken; echo x >>/root/broken/data.tar.gz'
-must "壞掉的備份不會還原" '! /opt/ai-workbench/deploy/cloud/restore.sh /root/broken && ! ls -d /home/aiw/before-restore-*'
-in_box '/opt/ai-workbench/deploy/cloud/restore.sh $(ls -d /home/aiw/backups/aiw-2* | tail -1)'
+restore=/opt/ai-workbench/deploy/cloud/restore.sh
+last=$(in_box 'ls -d /home/aiw/backups/aiw-2* | tail -1')
+broken() { in_box "$u sh -c 'rm -rf ~/broken; cp -r $last ~/broken; cd ~/broken; $1'"; }
+refused="! $restore /home/aiw/broken && ! ls -d /home/aiw/before-restore-* && [ \"\$(cat /home/aiw/.openclaw/openclaw.json)\" = 壞掉 ]"
+broken 'echo x >>data.tar.gz'
+must "壞掉的備份不會還原" "$refused"
+broken 'grep openclaw SHA256SUMS >s; cat s s >SHA256SUMS; rm s'
+must "雜湊清單少一個檔案不會還原" "$refused"
+broken 'tar -czf data.tar.gz SHA256SUMS; sha256sum openclaw.tar.gz data.tar.gz >SHA256SUMS'
+must "少了祕書資料的備份不會還原" "$refused"
+broken 'rm data.tar.gz; ln -s /etc/shadow data.tar.gz; echo "$(printf 0%.0s $(seq 64))  data.tar.gz" >SHA256SUMS'
+must "不會用 root 的身分讀備份指到的檔案" "$refused"
+# 讓最後一步的搬移失敗：兩個資料夾都要換回原樣
+in_box "printf '%s\n' '#!/bin/sh' 'case \"\$*\" in */data\ /home/aiw/data) [ -e /home/aiw/.no-mv ] && rm /home/aiw/.no-mv && exit 1;; esac' 'exec /usr/bin/mv \"\$@\"' >/usr/local/bin/mv; chmod 755 /usr/local/bin/mv; $u touch /home/aiw/.no-mv /home/aiw/data/舊的"
+must "搬到一半失敗會換回原樣" "! $restore $last && [ ! -e /home/aiw/.no-mv ] && [ \"\$(cat /home/aiw/.openclaw/openclaw.json)\" = 壞掉 ] && [ -e /home/aiw/data/舊的 ] && ! ls -d /home/aiw/before-restore-* /home/aiw/restore-*"
+in_box "rm /usr/local/bin/mv; $restore $last"
 must "還原後 Gateway 起得來" "$ready; curl -fs http://127.0.0.1:18789/readyz"
 must "記事回來了" 'grep -q 雲端筆記 /home/aiw/.openclaw/workspace/note.txt'
 must "承諾和工作回來了" "$u secretary commit list | grep -q 雲端承諾 && $u secretary work list | grep -q 雲端工作"
-must "設定回來了" "[ \$(jq -r .gateway.auth.token /home/aiw/.openclaw/openclaw.json) = $token ]"
+must "設定回來了" "[ \$($key) = $token ]"
 must "還原後三個排程還是各一個" "[ \$($u openclaw automations list --all --json | grep -c '\"name\": \"祕書') = 3 ]"
 must "還原後祕書在跑" "$u systemctl --user is-active aiw-secretary"
 
