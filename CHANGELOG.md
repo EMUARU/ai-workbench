@@ -6,6 +6,7 @@
 
 ### Added
 
+- 代理規則裡「交辦的工作要有證據」那段（`work add`／`verify`／`deliver`）改成一律寫入，不再要先打開 `[prep]`；「等老闆決定的事」仍只在打開時才有（#50、#58）。更新後要重跑 `secretary orders --write`。
 - 祕書背景程序死掉會自動重啟（#58）：doctor 每 5 分鐘看它還在不在，不在就啟動，任何一小時內最多 3 次，起不來就通知主人。同時只會有一個在跑。要在 `doctor.toml` 的 `[paths]` 加 `secretary_config`（先更新程式再加，舊版會不認得）。
 - 交辦的工作做好時推播一次（#50、#58）：`secretary work deliver` 之後手機收到「W1222-1 做好了，等你確認」，走同一個不漏不重複的流程，用每日急件的次數；次數用完或安靜時段先等著，等待中若回報已經列出它就不另外推。
 - 通知不漏也不重複（#58）：祕書先存好代理的回覆，再推播，ntfy 接受了才記為已告知；程式中途被終止會補送，並先問 ntfy 有沒有收過，盡量不重複（少數情況仍可能重複一次）。新指令 `secretary reply`、`secretary outbox`，新設定 `reply_wait_min`。保證與限制見 `docs/proofs/outbox.md`。更新後要重跑 `secretary orders --write`，並重啟背景程序。
