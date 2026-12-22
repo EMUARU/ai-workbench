@@ -145,19 +145,19 @@ def test_the_lock_does_not_outlive_the_watcher_through_its_children(tmp_path):
         "from ai_workbench.secretary import watcher\n"
         "from ai_workbench.secretary.config import SecretaryConfig\n"
         "with watcher.running(SecretaryConfig(state_dir=sys.argv[1])):\n"
-        "    p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(20)'],\n"
-        "        stdout=subprocess.DEVNULL)\n"
+        "    p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'],\n"
+        "        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
         "    print(p.pid, flush=True)\n"
         "    os._exit(9)\n"
     )
     out = subprocess.run(  # noqa: S603
         [sys.executable, "-c", code, str(tmp_path)], capture_output=True, text=True, timeout=30
     )
-    try:
-        assert out.returncode == 9
-        assert not watcher.alive(SecretaryConfig(state_dir=str(tmp_path)))
-    finally:
-        os.kill(int(out.stdout), 9 if sys.platform != "win32" else 15)
+    assert out.returncode == 9, out.stderr
+    up = watcher.alive(SecretaryConfig(state_dir=str(tmp_path)))
+    # Also proves the child was still there: ending a process that is gone raises.
+    os.kill(int(out.stdout), 15)
+    assert not up
 
 
 def test_a_look_does_not_stop_a_watcher_from_starting(cfg):
