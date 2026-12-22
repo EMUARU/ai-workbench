@@ -74,7 +74,8 @@ must "aiw 沒有 sudo" '! id -nG aiw | grep -qw sudo'
 in_box 'touch /fake/approved'
 must "核准後自動做完" 'for i in $(seq 80); do grep -q 雲端主機好了 /fake/pushes && exit; sleep 5; done; exit 1'
 must "核准後公開的 SSH 關了" '! ufw status | grep -q "^22/tcp"'
-must "Gateway 只聽本機" '[ "$(ss -ltnH "sport = :18789" | tr -s " " | cut -d" " -f4 | sort -u)" = 127.0.0.1:18789 ]'
+# 有 IPv6 的機器上，OpenClaw 會同時聽 127.0.0.1 和 ::1，兩個都只有本機連得到
+must "Gateway 只聽本機" 'a=$(ss -ltnH "sport = :18789" | tr -s " " | cut -d" " -f4); echo "$a" | grep -qxF 127.0.0.1:18789 && ! echo "$a" | grep -vxF -e 127.0.0.1:18789 -e "[::1]:18789"'
 must "用自己的標籤加入" 'grep -q -- "--advertise-tags=tag:aiw-cloud" /fake/tailscale.log'
 u='runuser -u aiw -- env HOME=/home/aiw XDG_RUNTIME_DIR=/run/user/$(id -u aiw) PATH=/opt/node/bin:/opt/openclaw/bin:/usr/local/bin:/usr/bin:/bin'
 must "祕書背景程序在跑" "$u systemctl --user is-active aiw-secretary"
