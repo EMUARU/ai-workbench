@@ -66,6 +66,32 @@ auto_dispatch = false   # manual only until its usage can be read
 # auto_dispatch = false
 # monthly_cap_usd = 5
 
+# Pick the model of each chat turn from the quota readings (docs/router-per-turn.md).
+# Needs the OpenClaw plugin plugins/per-turn-router. Off: chat keeps its normal model.
+# A model the owner picks in a conversation always wins over this.
+[per_turn]
+enabled = false
+# Chat may use the reserve, but automatic choice stops at stop_at_weekly_pct like the rest of
+# the platform. true = it may go on until the quota is used up.
+allow_past_stop = false
+
+# Which subscription accounts chat may use, and the OpenClaw model for each. Listing an
+# account here is your consent to use it for chat, whatever its auto_dispatch says.
+[per_turn.models]
+# chatgpt = "openai/MODEL"
+# claude = "anthropic/MODEL"
+
+# The OpenClaw provider of each account; the model above must be from it. Known already for
+# chatgpt (openai) and claude (anthropic).
+[per_turn.providers]
+# muse = "PROVIDER"
+
+# OpenClaw agent -> route in [routes]. An agent that is not listed is never touched.
+# "private" can only be "private"; give any other private agent that route too.
+[per_turn.agents]
+main = "chat"
+private = "private"
+
 # Optional extra provider for LEGAL tasks that every subscription model refused.
 # Off by default; only the owner flips it: python -m ai_workbench.router.lane on|off|status
 # --config <this file>. Spend rows with kind = "lane"
