@@ -66,8 +66,9 @@ KIND_FIELDS = {
     "research": ("prompt", "obvious_answer", "checked_on", "evidence"),
     "chat": ("turns",),
 }
-# A public host name with a dot, no port, no spaces: all a source link needs.
-HTTPS_URL = re.compile(r"https://[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+(/\S*)?")
+# A public host name with a dot, an optional port, then a path, query or fragment.
+_LABEL = r"[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?"
+HTTPS_URL = re.compile(rf"https://{_LABEL}(\.{_LABEL})+(:(?P<port>[0-9]{{1,5}}))?([/?#]\S*)?")
 ALL_KIND_FIELDS = tuple(dict.fromkeys(n for names in KIND_FIELDS.values() for n in names))
 TEXT_FIELDS = ("prompt", "repo", "commit", "tier", "mode", "obvious_answer")
 
@@ -99,7 +100,8 @@ class Evidence:
 
     def __post_init__(self) -> None:
         _need_text("url", self.url)
-        if not HTTPS_URL.fullmatch(self.url):
+        match = HTTPS_URL.fullmatch(self.url)
+        if not match or int(match["port"] or 443) not in range(1, 65536):
             raise ValueError("url must be a full https:// address")
         if self.date is not None:
             _need_date("date", self.date)
@@ -207,7 +209,7 @@ def _build(cls: type, data: object, where: str):
         raise ValueError(f"{where}: must be a table")
     unknown = set(data) - {f.name for f in fields(cls)}
     if unknown:
-        raise ValueError(f"{where}: unknown key {', '.join(sorted(unknown))}")
+        raise ValueError(f"{where}: unknown key {', '.join(map(repr, sorted(unknown)))}")
     try:
         return cls(**data)
     except ValueError as exc:

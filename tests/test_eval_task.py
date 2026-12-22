@@ -254,12 +254,27 @@ def test_evidence_date_may_be_left_out(tmp_path):
         "https://[SECRET]/",
         "https://localhost/",
         "http://example.com/",
+        "https://-bad.example/",
+        "https://bad-.example/",
     ],
 )
 def test_rejects_bad_urls_without_echoing_them(tmp_path, url):
     with pytest.raises(ValueError, match="url must be a full https") as err:
         load(tmp_path, RESEARCH.replace("https://example.com/notice", url))
     assert "SECRET" not in str(err.value)
+
+
+@pytest.mark.parametrize("tail", ["", "/a?b=1#c", "?q=1", "#section", ":443/a"])
+def test_accepts_ordinary_urls(tmp_path, tail):
+    url = "https://sub.example.com" + tail
+    task = load(tmp_path, RESEARCH.replace("https://example.com/notice", url))
+    assert task.evidence[0].url == url
+
+
+def test_unknown_key_cannot_forge_a_line(tmp_path):
+    with pytest.raises(ValueError, match="unknown key") as err:
+        load(tmp_path, VALID + '"x\\nFAIL other.toml" = 1\n')
+    assert "\n" not in str(err.value)
 
 
 def test_repr_hides_the_key(tmp_path):
