@@ -218,7 +218,7 @@ def test_two_writers_adding_the_new_column_lose_nothing_79(tmp_path, monkeypatch
 
     def write(i):
         time.sleep(0.05 * i)
-        usage.record_readings(path, [row("claude", NOW, pct=str(i))], f"r{i}")
+        usage.record_readings(path, [row("claude", NOW, pct=str(i))], refresh=f"r{i}")
 
     threads = [threading.Thread(target=write, args=(i,)) for i in range(5)]
     for t in threads:
@@ -243,7 +243,7 @@ def test_adding_the_column_waits_for_a_reader_on_windows_79(tmp_path, monkeypatc
         real(src, dst)
 
     monkeypatch.setattr(usage.os, "replace", busy)
-    usage.record_readings(path, [row("claude", NOW)], "r")
+    usage.record_readings(path, [row("claude", NOW)], refresh="r")
     assert len(usage._rows(path)) == 2
 
 
@@ -486,3 +486,12 @@ def test_default_refresh_leaves_no_gap_79():
     for w in range(1, 26):
         period = cfg.interval_min + w
         assert period * math.ceil(cfg.usage_refresh_min / period) < CFG.stale_hours * 60
+
+
+def test_an_automatic_reading_cannot_be_written_without_its_refresh_id_79(tmp_path):
+    path = tmp_path / "quota.csv"
+    with pytest.raises(TypeError, match="refresh"):
+        usage.record_readings(path, [row("claude", NOW)])
+    with pytest.raises(TypeError, match="refresh"):
+        usage.failed_reading(path, "claude", NOW, "timeout")
+    assert not path.exists()

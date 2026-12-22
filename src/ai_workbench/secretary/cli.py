@@ -237,7 +237,7 @@ def refresh_usage(system: System, cfg: SecretaryConfig, *, scheduled: bool = Fal
         gaps = dict.fromkeys(expected, why)
     else:
         rows = usage.openclaw_readings(data, system.now(), by_openclaw)
-        usage.record_readings(quota_path, rows, refresh)
+        usage.record_readings(quota_path, rows, refresh=refresh)
         notes.append(f"已從 OpenClaw 讀到 {len(rows)} 筆即時額度")
         gaps = usage.openclaw_gaps(data, expected, by_openclaw)
         labels = {v.id: v.label for v in active}
@@ -250,12 +250,12 @@ def refresh_usage(system: System, cfg: SecretaryConfig, *, scheduled: bool = Fal
         if v.usage_cmd or (scheduled and v.watch and v.check):
             rows, why, checks[v.id] = vendors.read(system, v, cfg.openclaw)
             if rows:
-                usage.record_readings(quota_path, rows, refresh)
+                usage.record_readings(quota_path, rows, refresh=refresh)
                 notes.append(f"已從 {v.short} 讀到 {len(rows)} 筆額度")
             if why:
                 got = {r["window"] for r in rows}
                 missing = tuple(w for w in v.windows or vendors.DEFAULT_WINDOWS if w not in got)
-                usage.failed_reading(quota_path, v.id, system.now(), why, missing, refresh)
+                usage.failed_reading(quota_path, v.id, system.now(), why, missing, refresh=refresh)
                 notes.append(why)
         elif not v.check and v.id in expected and data is not None:
             checks[v.id] = vendors.openclaw_sign_in(data, v, v.id in gaps)

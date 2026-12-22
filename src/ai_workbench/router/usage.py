@@ -311,7 +311,7 @@ def openclaw_gaps(
     return gaps
 
 
-def record_readings(path: Path, rows: list[dict], refresh: str = "") -> None:
+def record_readings(path: Path, rows: list[dict], *, refresh: str) -> None:
     _append(path, QUOTA_FIELDS, [{**row, "refresh": refresh} for row in rows])
 
 
@@ -342,7 +342,8 @@ def failed_reading(
     now: datetime,
     reason: str,
     windows: tuple[str, ...] = ("5h", "weekly"),
-    refresh: str = "",
+    *,
+    refresh: str,
 ) -> None:
     _append(
         path,
