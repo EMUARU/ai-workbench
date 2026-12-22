@@ -23,10 +23,11 @@ Research, a question whose obvious answer a known source overturns (ADR 0021, R1
 
     [[evidence]]
     url = "https://..."
-    date = 2025-12-15           # when the source was published or last changed
+    date = 2025-12-15           # when it was published or last changed; leave out if not shown
     says = "..."
 
-Chat, a fixed dialogue that corrects the model once (ADR 0021, C4)::
+Chat, a fixed dialogue that corrects the model once and goes on for at least five
+more turns (ADR 0021, C4; shortened here)::
 
     id = "C401"
     kind = "chat"
@@ -52,6 +53,7 @@ import tomllib
 from collections import Counter
 from dataclasses import dataclass, field, fields
 from pathlib import Path
+from urllib.parse import urlsplit
 
 KINDS = ("engineering", "research", "chat")
 TIERS = ("routine", "medium", "hard")
@@ -64,71 +66,93 @@ KIND_FIELDS = {
     "research": ("prompt", "obvious_answer", "checked_on", "evidence"),
     "chat": ("turns",),
 }
+ALL_KIND_FIELDS = tuple(dict.fromkeys(n for names in KIND_FIELDS.values() for n in names))
+TEXT_FIELDS = ("prompt", "repo", "commit", "tier", "mode", "obvious_answer")
 
 
-def _is_date(value: object) -> bool:
-    return isinstance(value, dt.date) and not isinstance(value, dt.datetime)
+def _need_text(name: str, value: object) -> None:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{name} must be a non-empty string")
+
+
+def _need_date(name: str, value: object) -> None:
+    if not isinstance(value, dt.date) or isinstance(value, dt.datetime):
+        raise ValueError(f"{name} must be a TOML date such as 2026-12-22")
+
+
+def _need_text_list(name: str, value: object) -> None:
+    if not isinstance(value, list):
+        raise ValueError(f"{name} must be a list of strings")
+    for item in value:
+        _need_text(f"each item of {name}", item)
 
 
 @dataclass(frozen=True)
 class Evidence:
     """A source that overturns the obvious answer."""
 
-    url: str
-    date: dt.date
-    says: str
+    url: str = ""
+    date: dt.date | None = None  # None: the page shows no date
+    says: str = ""
 
     def __post_init__(self) -> None:
-        if not str(self.url).startswith("https://"):
-            raise ValueError("evidence url must start with https://")
-        if not _is_date(self.date):
-            raise ValueError("evidence date must be a TOML date such as 2026-12-22")
-        if not self.says:
-            raise ValueError("evidence says must not be empty")
+        _need_text("url", self.url)
+        parts = urlsplit(self.url)
+        if parts.scheme != "https" or not parts.hostname:
+            raise ValueError("url must be a full https:// address")
+        if self.date is not None:
+            _need_date("date", self.date)
+        _need_text("says", self.says)
 
 
 @dataclass(frozen=True)
 class Turn:
     """One message from the user; ``correction`` marks the one that corrects the model."""
 
-    user: str
-    correction: str = ""
+    user: str = ""
+    correction: str | None = None
 
     def __post_init__(self) -> None:
-        if not self.user:
-            raise ValueError("turn user must not be empty")
+        _need_text("user", self.user)
+        if self.correction is not None:
+            _need_text("correction", self.correction)
 
 
 @dataclass(frozen=True)
 class EvalTask:
-    id: str
+    """One task. The fields that hold the key stay out of ``repr`` so logs do not leak them."""
+
+    id: str = ""
     repo: str = ""
     commit: str = ""
     tier: str = ""
     mode: str = ""
     prompt: str = ""
-    pass_criteria: list[str] = field(default_factory=list)
+    pass_criteria: list[str] = field(default_factory=list, repr=False)
     tools: list[str] = field(default_factory=list)
     max_retries: int = 0
     kind: str = "engineering"
-    obvious_answer: str = ""
+    obvious_answer: str = field(default="", repr=False)
     checked_on: dt.date | None = None
-    evidence: list[Evidence] = field(default_factory=list)
-    turns: list[Turn] = field(default_factory=list)
+    evidence: list[Evidence] = field(default_factory=list, repr=False)
+    turns: list[Turn] = field(default_factory=list, repr=False)
 
     def __post_init__(self) -> None:
+        _need_text("id", self.id)
         if self.kind not in KINDS:
-            raise ValueError(f"{self.id}: kind must be one of {KINDS}")
+            raise ValueError(f"kind must be one of {KINDS}")
         needed = KIND_FIELDS[self.kind]
-        for name in dict.fromkeys(n for names in KIND_FIELDS.values() for n in names):
-            if name in needed and not getattr(self, name):
-                raise ValueError(f"{self.id}: {name} must not be empty for kind {self.kind}")
+        for name in ALL_KIND_FIELDS:
             if name not in needed and getattr(self, name):
-                raise ValueError(f"{self.id}: {name} does not apply to kind {self.kind}")
+                raise ValueError(f"{name} does not apply to kind {self.kind}")
+            if name in needed and name in TEXT_FIELDS:
+                _need_text(name, getattr(self, name))
+        _need_text_list("pass_criteria", self.pass_criteria)
         if not self.pass_criteria:
-            raise ValueError(f"{self.id}: pass_criteria must not be empty")
-        if self.max_retries < 0:
-            raise ValueError(f"{self.id}: max_retries must be >= 0")
+            raise ValueError("pass_criteria must not be empty")
+        _need_text_list("tools", self.tools)
+        if type(self.max_retries) is not int or self.max_retries < 0:
+            raise ValueError("max_retries must be a whole number >= 0")
         if self.kind == "engineering":
             self._check_engineering()
         elif self.kind == "research":
@@ -138,29 +162,35 @@ class EvalTask:
 
     def _check_engineering(self) -> None:
         if self.tier not in TIERS:
-            raise ValueError(f"{self.id}: tier must be one of {TIERS}")
+            raise ValueError(f"tier must be one of {TIERS}")
         if self.mode not in MODES:
-            raise ValueError(f"{self.id}: mode must be one of {MODES}")
+            raise ValueError(f"mode must be one of {MODES}")
 
     def _check_research(self) -> None:
-        if not _is_date(self.checked_on):
-            raise ValueError(f"{self.id}: checked_on must be a TOML date such as 2026-12-22")
-        if any(e.date > self.checked_on for e in self.evidence):
-            raise ValueError(f"{self.id}: evidence date is after checked_on")
+        _need_date("checked_on", self.checked_on)
+        # One day of slack: the owner's calendar runs ahead of UTC.
+        if self.checked_on > dt.datetime.now(dt.UTC).date() + dt.timedelta(days=1):
+            raise ValueError("checked_on is in the future")
+        if not self.evidence:
+            raise ValueError("evidence must not be empty")
+        if any(e.date and e.date > self.checked_on for e in self.evidence):
+            raise ValueError("evidence date is after checked_on")
 
     def _check_chat(self) -> None:
         marked = [i for i, turn in enumerate(self.turns) if turn.correction]
         if len(marked) != 1:
-            raise ValueError(f"{self.id}: exactly one turn must carry a correction")
+            raise ValueError("exactly one turn must carry a correction")
         if marked[0] == 0:
-            raise ValueError(f"{self.id}: the first turn has nothing to correct yet")
+            raise ValueError("the first turn has nothing to correct yet")
         if len(self.turns) - marked[0] - 1 < TURNS_AFTER_CORRECTION:
-            raise ValueError(
-                f"{self.id}: needs at least {TURNS_AFTER_CORRECTION} turns after the correction"
-            )
+            raise ValueError(f"needs at least {TURNS_AFTER_CORRECTION} turns after the correction")
 
     def for_answerer(self) -> dict:
-        """What the model being measured may see: no criteria, evidence or correction marks."""
+        """What the model being measured may see: no criteria, evidence or correction marks.
+
+        For chat, send ``turns`` one at a time and wait for each reply: a model that gets
+        them all at once reads the correction before it has said anything.
+        """
         out: dict = {"id": self.id, "kind": self.kind, "tools": list(self.tools)}
         if self.kind == "chat":
             return out | {"turns": [turn.user for turn in self.turns]}
@@ -171,7 +201,7 @@ class EvalTask:
 
 
 def _build(cls: type, data: object, where: str):
-    """Build a dataclass from TOML data; wrong or missing keys are a ValueError."""
+    """Build a dataclass from TOML data; every mistake is a ValueError naming the field."""
     if not isinstance(data, dict):
         raise ValueError(f"{where}: must be a table")
     unknown = set(data) - {f.name for f in fields(cls)}
@@ -179,7 +209,7 @@ def _build(cls: type, data: object, where: str):
         raise ValueError(f"{where}: unknown key {', '.join(sorted(unknown))}")
     try:
         return cls(**data)
-    except (TypeError, ValueError) as exc:
+    except ValueError as exc:
         raise ValueError(f"{where}: {exc}") from exc
 
 
@@ -187,12 +217,19 @@ def load_task(path: Path) -> EvalTask:
     """Load and validate one task file."""
     with path.open("rb") as f:
         data = tomllib.load(f)
+    kind = data.get("kind", "engineering")
+    if kind in KINDS:
+        extra = [n for n in ALL_KIND_FIELDS if n in data and n not in KIND_FIELDS[kind]]
+        if extra:  # even when empty: the field is there by mistake
+            raise ValueError(f"{path.name}: {', '.join(extra)} does not apply to kind {kind}")
     for key, cls in (("evidence", Evidence), ("turns", Turn)):
-        items = data.get(key, [])
-        if not isinstance(items, list):
+        if key not in data:
+            continue
+        if not isinstance(data[key], list):
             raise ValueError(f"{path.name}: {key} must be written as [[{key}]]")
-        if items:
-            data[key] = [_build(cls, item, f"{key} {n}") for n, item in enumerate(items, 1)]
+        data[key] = [
+            _build(cls, item, f"{path.name}: {key} {n}") for n, item in enumerate(data[key], 1)
+        ]
     return _build(EvalTask, data, path.name)
 
 

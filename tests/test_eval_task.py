@@ -112,7 +112,13 @@ def test_research_needs_no_repo_and_keeps_evidence(tmp_path):
         ("date = 2025-12-15", "date = 2026-12-23", "after checked_on"),
         ("https://example.com/notice", "example", "url"),
         ('says = "The fee is postponed."', 'says = ""', "says"),
-        ('says = "The fee is postponed."', "", "evidence"),
+        ('says = "The fee is postponed."', "", "says"),
+        ('says = "The fee is postponed."', "says = 42", "says"),
+        ("https://example.com/notice", "https://", "url"),
+        ("checked_on = 2026-12-22", "checked_on = 2099-01-01", "future"),
+        ('obvious_answer = "Yes, since March."', 'obvious_answer = " "', "obvious_answer"),
+        ('prompt = "Is the fee in force?"', 'prompt = {a = "SECRET"}', "prompt"),
+        ('kind = "research"', 'kind = "research"\nturns = []', "turns"),
         ('kind = "research"', 'kind = "research"\ntier = "hard"', "tier"),
     ],
 )
@@ -135,6 +141,8 @@ def test_chat_has_turns_and_one_correction(tmp_path):
         ('user = "I argued with my cousin."', 'user = "Hi"\ncorrection = "x"', "correction"),
         ('user = "I argued with my cousin."', 'user = ""', "user"),
         ('kind = "chat"', 'kind = "chat"\nprompt = "x"', "prompt"),
+        ('correction = "older cousin"', "correction = true", "correction"),
+        ('correction = "older cousin"', 'correction = " "', "correction"),
     ],
 )
 def test_rejects_bad_chat(tmp_path, old, new, why):
@@ -198,3 +206,58 @@ def test_check_command_runs_as_a_module(tmp_path):
     done = subprocess.run(cmd, capture_output=True, text=True, check=False)  # noqa: S603
     assert (done.returncode, done.stderr) == (0, "")
     assert "engineering 1" in done.stdout
+
+
+@pytest.mark.parametrize(
+    ("line", "why"),
+    [
+        ("id = []", "id"),
+        ('id = " "', "id"),
+        ('pass_criteria = [""]', "pass_criteria"),
+        ('pass_criteria = "x"', "pass_criteria"),
+        ('tools = "web"', "tools"),
+        ("tools = 42", "tools"),
+        ("max_retries = true", "max_retries"),
+        ("max_retries = 1.25", "max_retries"),
+        ("max_retries = -1", "max_retries"),
+        ("repo = 1", "repo"),
+    ],
+)
+def test_rejects_wrong_types(tmp_path, line, why):
+    key = line.split(" =")[0]
+    kept = [row for row in VALID.splitlines() if not row.startswith(f"{key} =")]
+    with pytest.raises(ValueError, match=why):
+        load(tmp_path, "\n".join([*kept, line]))
+
+
+def test_error_does_not_echo_the_answer(tmp_path):
+    bad = RESEARCH.replace('says = "The fee is postponed."', 'says = ["SECRET"]')
+    with pytest.raises(ValueError, match="says") as err:
+        load(tmp_path, bad)
+    assert "SECRET" not in str(err.value)
+    assert "__init__" not in str(err.value)
+
+
+def test_evidence_date_may_be_left_out(tmp_path):
+    """Some official pages show no date; checked_on then says when it was read."""
+    task = load(tmp_path, RESEARCH.replace("date = 2025-12-15\n", ""))
+    assert task.evidence[0].date is None
+
+
+def test_repr_hides_the_key(tmp_path):
+    shown = repr(load(tmp_path, RESEARCH)) + repr(load(tmp_path, CHAT))
+    for secret in ("postponed", "since March", "example.com", "older cousin"):
+        assert secret not in shown
+
+
+def test_old_file_with_every_field_still_loads(tmp_path):
+    task = load(tmp_path, VALID + 'tools = ["shell"]\nmax_retries = 1\n')
+    assert (task.tools, task.max_retries, task.kind) == (["shell"], 1, "engineering")
+
+
+def test_check_command_goes_on_after_a_bad_id(tmp_path, capsys):
+    (tmp_path / "A.toml").write_text(VALID.replace('"T001"', "[]"), encoding="utf-8")
+    (tmp_path / "B.toml").write_text(VALID, encoding="utf-8")
+    assert main([str(tmp_path)]) == 1
+    out = capsys.readouterr().out
+    assert "FAIL A.toml" in out and "engineering 1" in out
