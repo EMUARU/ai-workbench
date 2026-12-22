@@ -247,7 +247,8 @@ class Secretary:
             "title": title,
             "priority": priority,
             "material": material,
-            # Allowed out during quiet hours: what the check-in rules let through then.
+            # Allowed out during quiet hours: what the check-in rules let through then, and
+            # anything very urgent, also when the normal budget paid for it (outbox.md).
             "night": priority >= 5 or info.get("kind") == "critical",
         }
 
@@ -297,7 +298,7 @@ class Secretary:
         info = self.state.pending.get(batch)
         if info is None or batch not in self.due(now):  # quiet hours may just have begun
             return False
-        info["push_at"] = now.isoformat(timespec="seconds")
+        info["push_at"] = now.isoformat()  # exact: the wait before a retry counts from it
         info.setdefault("push_first", info["push_at"])
         info.pop("push_end", None)
         return True

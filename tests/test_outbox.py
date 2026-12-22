@@ -722,3 +722,41 @@ def test_the_push_thread_is_started_again_and_ends_with_the_watcher(cfg, ntfy, m
     with pytest.raises(Stop):
         run(["watch"], Sys(), cfg)
     assert len(stops) == 2 and stops[-1].is_set()  # started again once, then told to end
+
+
+def test_the_wait_after_a_killed_attempt_is_not_a_second_short(cfg, ntfy, monkeypatch):
+    """Nobody saw the attempt end: 30 s for it, then two minutes, from its exact start."""
+    batch = _checkin(cfg, Sys())["batch"]
+    began = NOON + MIN + timedelta(seconds=0.9)
+
+    class Killed(BaseException):
+        pass
+
+    def dies(*a):
+        raise Killed
+
+    monkeypatch.setattr(push, "SEND", dies)
+    with pytest.raises(Killed):
+        run(["reply", batch], Sys(began), cfg)
+    monkeypatch.setattr(push, "SEND", ntfy.send)
+    assert outbox.flush(cfg, Sys(began + timedelta(seconds=149.5))) == []
+    assert outbox.flush(cfg, Sys(began + timedelta(seconds=150))) == [batch]
+
+
+@pytest.mark.parametrize("urgency, rings", [("CRITICAL", 1), ("URGENT", 0)])
+def test_only_the_very_urgent_rings_at_night_on_the_normal_budget(cfg, ntfy, urgency, rings):
+    """Stated in outbox.md: the critical budget is used up, and the push slips past 23:00."""
+    cfg.max_critical_per_day = 0
+    late = datetime(2026, 12, 11, 14, 58, tzinfo=UTC)  # 22:58 Taipei
+    item = engine.Item("platform", "x", "Gateway 停了", engine.Urgency[urgency])
+
+    def claim(sec):
+        result = sec.checkin([item], late)
+        title, prio = push.checkin_title(1, result["urgent"], result["critical"])
+        sec.arm(result["batch"], title, prio, "")
+        return result["batch"]
+
+    batch = outbox._edit(cfg, claim)
+    assert _state(cfg).pending[batch]["kind"] == "normal"
+    outbox.flush(cfg, Sys(late + 12 * MIN))
+    assert len(ntfy.got) == rings
