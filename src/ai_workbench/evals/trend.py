@@ -68,9 +68,9 @@ def read_weeks(path: Path, today: date) -> list[Week]:
     weeks: dict[date, Week] = {}
     with path.open(encoding="utf-8-sig", newline="") as file:
         rows = csv.reader(file, strict=True)
-        if [c.strip() for c in next(rows, [])] != COLUMNS:
-            raise ValueError(f"第 1 行要是 {','.join(COLUMNS)}")
         try:
+            if [c.strip() for c in next(rows, [])] != COLUMNS:
+                raise ValueError(f"標題要是 {','.join(COLUMNS)}")
             for cells in rows:
                 if not cells:
                     continue
@@ -79,9 +79,9 @@ def read_weeks(path: Path, today: date) -> list[Week]:
                     raise ValueError("這一週寫了兩次")
                 weeks[week.monday] = week
         except csv.Error:
-            raise ValueError(f"第 {rows.line_num} 行：引號或格式不對") from None
+            raise ValueError(f"第 {max(rows.line_num, 1)} 行：引號或格式不對") from None
         except ValueError as error:
-            raise ValueError(f"第 {rows.line_num} 行：{error}") from None
+            raise ValueError(f"第 {max(rows.line_num, 1)} 行：{error}") from None
     return [w for day, w in sorted(weeks.items()) if day <= _last_finished(today)]
 
 

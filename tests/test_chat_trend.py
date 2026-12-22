@@ -129,6 +129,12 @@ def test_a_week_far_in_the_future_is_not_a_crash(tmp_path):
     assert main([str(_write(tmp_path, ["9999-W52,1,2,0"]))], TODAY) == 0
 
 
+@pytest.mark.parametrize("head", ["", "week,chats\n", '"week,voluntary_chats\n', '"week"x,chats\n'])
+def test_a_wrong_header_is_reported_as_line_1(tmp_path, capsys, head):
+    assert main([str(_write(tmp_path, [], head))], TODAY) == 2
+    assert "第 1 行" in capsys.readouterr().err
+
+
 def test_a_repeated_week_a_wrong_header_or_no_file_is_an_error(tmp_path, capsys):
     assert main([str(_write(tmp_path, ["2026-W50,1,2,0"] * 2))], TODAY) == 2
     assert main([str(_write(tmp_path, [], "week,chats\n"))], TODAY) == 2
