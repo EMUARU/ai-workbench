@@ -1,0 +1,142 @@
+"""The laptop side of the cloud trial backup (#64), with stub ssh, scp and push."""
+
+import hashlib
+import os
+import shutil
+import subprocess
+import sys
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+SCRIPT = Path(__file__).parent.parent / "scripts" / "windows" / "pull-cloud-backup.ps1"
+SHELL = shutil.which("powershell") or shutil.which("pwsh")
+pytestmark = pytest.mark.skipif(not SHELL, reason="needs PowerShell")
+
+SSH = """
+import os, sys
+if not os.environ["STUB_PACK"]:
+    sys.exit(255)
+print(os.environ["STUB_PACK"])
+"""
+SCP = """
+import os, shutil, sys
+shutil.copytree(os.path.join(os.environ["STUB_REMOTE"], os.environ["STUB_PACK"]), sys.argv[-1])
+sys.exit(int(os.environ["STUB_SCP_EXIT"]))
+"""
+PUSH = """
+import os, sys
+with open(os.environ["STUB_PUSHES"], "a", encoding="utf-8") as f:
+    f.write("push\\n")
+sys.exit(int(os.environ["STUB_PUSH_EXIT"]))
+"""
+
+
+def pack_name(days_ago: int) -> str:
+    return f"aiw-{datetime.now() - timedelta(days=days_ago):%Y%m%d}-033000"
+
+
+class Laptop:
+    def __init__(self, tmp: Path):
+        self.dest, self.remote, self.bin = tmp / "dest", tmp / "remote", tmp / "bin"
+        self.pushes = tmp / "pushes"
+        for d in (self.dest, self.remote, self.bin):
+            d.mkdir()
+        for name, code in {"ssh": SSH, "scp": SCP, "push": PUSH}.items():
+            (self.bin / f"{name}.py").write_text(code, encoding="utf-8")
+            if os.name == "nt":
+                args = "" if name == "ssh" else " %*"
+                text = f'@"{sys.executable}" "%~dp0{name}.py"{args}\n'
+                (self.bin / f"{name}.cmd").write_text(text)
+            else:
+                stub = self.bin / name
+                stub.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$0.py" "$@"\n')
+                stub.chmod(0o755)
+
+    def remote_pack(self, days_ago: int, *, damaged: bool = False) -> str:
+        name = pack_name(days_ago)
+        folder = self.remote / name
+        folder.mkdir()
+        sums = []
+        for file in ("openclaw.tar.gz", "data.tar.gz"):
+            (folder / file).write_bytes(file.encode())
+            sums.append(f"{hashlib.sha256(file.encode()).hexdigest()}  {file}\n")
+        (folder / "SHA256SUMS").write_text("".join(sums), newline="\n")
+        if damaged:
+            (folder / "data.tar.gz").write_bytes(b"changed")
+        return name
+
+    def waiting_for(self, days: int) -> None:
+        """The first try was this many days ago."""
+        (self.dest / "since").write_text(f"{datetime.now() - timedelta(days=days):%Y%m%d}")
+
+    def run(self, pack: str = "", *, push_exit: int = 0, scp_exit: int = 0) -> int:
+        env = os.environ | {
+            "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}",
+            "STUB_PACK": pack,
+            "STUB_REMOTE": str(self.remote),
+            "STUB_PUSHES": str(self.pushes),
+            "STUB_PUSH_EXIT": str(push_exit),
+            "STUB_SCP_EXIT": str(scp_exit),
+        }
+        push = self.bin / ("push.cmd" if os.name == "nt" else "push")
+        command = [SHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(SCRIPT)]
+        command += ["-Dest", str(self.dest), "-Secretary", str(push)]
+        return subprocess.run(command, env=env, capture_output=True, timeout=90).returncode
+
+    @property
+    def pushed(self) -> int:
+        return len(self.pushes.read_text().splitlines()) if self.pushes.exists() else 0
+
+    @property
+    def packs(self) -> list[str]:
+        return sorted(p.name for p in self.dest.glob("aiw-2*"))
+
+
+@pytest.fixture
+def laptop(tmp_path):
+    return Laptop(tmp_path)
+
+
+def test_a_fresh_pack_is_kept_and_nobody_is_told(laptop):
+    for days in range(1, 9):
+        (laptop.dest / pack_name(days)).mkdir()
+    name = laptop.remote_pack(0)
+    assert laptop.run(name) == 0
+    assert len(laptop.packs) == 7
+    assert laptop.packs[-1] == name
+    assert laptop.pushed == 0
+
+
+def test_damaged_or_cut_off_packs_are_refused_and_leave_nothing(laptop):
+    assert laptop.run(laptop.remote_pack(0, damaged=True)) == 1
+    assert laptop.run(laptop.remote_pack(1), scp_exit=1) == 1
+    assert laptop.packs == []
+    assert not (laptop.dest / ".part").exists()
+
+
+def test_told_when_the_cloud_stopped_making_backups(laptop):
+    """ssh works, but the newest pack there is old."""
+    name = laptop.remote_pack(5)
+    laptop.waiting_for(9)
+    laptop.run(name)
+    laptop.run(name)
+    assert laptop.packs == [name]
+    assert laptop.pushed == 1
+
+
+def test_told_when_no_pull_has_ever_worked(laptop):
+    assert laptop.run() == 1
+    assert laptop.pushed == 0
+    laptop.waiting_for(4)
+    assert laptop.run() == 1
+    assert laptop.pushed == 1
+
+
+def test_an_undelivered_push_is_tried_again(laptop):
+    laptop.waiting_for(4)
+    laptop.run(push_exit=1)
+    laptop.run()
+    laptop.run()
+    assert laptop.pushed == 2

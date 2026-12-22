@@ -5,7 +5,7 @@
 .DESCRIPTION
   加 -Install 會建立每天的工作排程；那時筆電關著，就等下次開機後補跑。
   只有筆電連去雲端，雲端連不到筆電。備份含雲端那邊的登入資料，只放這台電腦，不進任何 repo。
-  抓不到就寫進記錄檔；超過 3 天都沒有新的備份才推播一次。
+  每次都寫進記錄檔。抓不到，或雲端自己停止備份，超過 3 天沒有新的備份就推播，之後每 3 天提醒一次。
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File scripts\windows\pull-cloud-backup.ps1 -Install
@@ -20,23 +20,32 @@ param(
 $ErrorActionPreference = 'Stop'
 $task = 'AI Workbench Cloud Backup'
 
+New-Item -ItemType Directory -Force -Path $Dest | Out-Null
+$since = Join-Path $Dest 'since'   # 從哪天開始等備份；一次都沒成功過時靠它算天數
+$today = Get-Date -Format 'yyyyMMdd'
+if ($Install -or -not (Test-Path $since)) { Set-Content $since $today }
+
 if ($Install) {
-  $arg = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$PSCommandPath`" -CloudHost $CloudHost -Dest `"$Dest`" -Secretary `"$Secretary`" -Keep $Keep"
+  # 工作排程直接開 powershell.exe 會閃一下黑視窗，所以由 wscript 用隱藏視窗啟動
+  $run = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -CloudHost $CloudHost -Dest `"$Dest`" -Secretary `"$Secretary`" -Keep $Keep"
+  $launcher = Join-Path $Dest 'pull.vbs'
+  "WScript.Quit CreateObject(`"WScript.Shell`").Run(`"$($run.Replace('"', '""'))`", 0, True)" |
+    Set-Content $launcher -Encoding Unicode
   Register-ScheduledTask -TaskName $task -Force `
-    -Action (New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $arg) `
+    -Action (New-ScheduledTaskAction -Execute 'wscript.exe' -Argument "//B //Nologo `"$launcher`"") `
     -Trigger (New-ScheduledTaskTrigger -Daily -At '12:30') `
     -Settings (New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries) | Out-Null
   Write-Host "已建立每天的排程：$task"
 }
 
-New-Item -ItemType Directory -Force -Path $Dest | Out-Null
 $log = Join-Path $Dest 'pull.log'
 $part = Join-Path $Dest '.part'
 $opts = @('-o', 'BatchMode=yes', '-o', 'ConnectTimeout=20')
 function Get-Packs { @(Get-ChildItem $Dest -Directory -Filter 'aiw-2*' | Sort-Object Name) }
 
+$failed = $false
 try {
-  $name = & ssh @opts "aiw@$CloudHost" 'ls -1 backups | grep -E "^aiw-[0-9]{8}-[0-9]{6}$" | tail -n 1'
+  $name = & ssh @opts "aiw@$CloudHost" 'ls -1 backups | grep -E ''^aiw-[0-9]{8}-[0-9]{6}$'' | tail -n 1'
   if ($LASTEXITCODE -ne 0 -or $name -notmatch '^aiw-\d{8}-\d{6}$') { throw '連不上雲端主機，或那邊還沒有備份' }
   if (-not (Test-Path (Join-Path $Dest $name))) {
     if (Test-Path $part) { Remove-Item $part -Recurse -Force }
@@ -55,15 +64,22 @@ try {
   Add-Content $log "$(Get-Date -Format s) ok $name" -Encoding UTF8
   Write-Host "已有最新的備份：$name"
 } catch {
+  $failed = $true
+  Remove-Item $part -Recurse -Force -ErrorAction SilentlyContinue   # 半包也可能含登入資料
   Add-Content $log "$(Get-Date -Format s) 失敗：$_" -Encoding UTF8
-  $told = Join-Path $Dest 'told'
-  $last = Get-Packs | Select-Object -Last 1
-  $old = $last -and $last.Name.Substring(4, 8) -lt (Get-Date).AddDays(-3).ToString('yyyyMMdd')
-  $quiet = (Test-Path $told) -and (Get-Item $told).LastWriteTime -gt (Get-Date).AddDays(-3)
-  if ($old -and -not $quiet) {
-    & $Secretary push '雲端主機的備份超過 3 天沒抓到' | Out-Null
-    Set-Content $told ''
-  }
   Write-Host "沒抓到：$_"
-  exit 1
 }
+
+# 抓取成功也要看日期：雲端停止備份時，每天都會「成功」抓到同一包舊的
+$dates = @((Get-Content $since -TotalCount 1).Trim()) + @(Get-Packs | ForEach-Object { $_.Name.Substring(4, 8) })
+$newest = $dates | Sort-Object | Select-Object -Last 1
+if ($newest -lt (Get-Date).AddDays(-3).ToString('yyyyMMdd')) {
+  $failed = $true
+  Add-Content $log "$(Get-Date -Format s) 超過 3 天沒有新的備份" -Encoding UTF8
+  $told = Join-Path $Dest 'told'
+  if (-not (Test-Path $told) -or (Get-Item $told).LastWriteTime -lt (Get-Date).AddDays(-3)) {
+    & $Secretary push '雲端主機超過 3 天沒有新的備份' | Out-Null
+    if ($LASTEXITCODE -eq 0) { Set-Content $told '' }   # 沒送到就明天再試
+  }
+}
+if ($failed) { exit 1 }
