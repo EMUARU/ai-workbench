@@ -246,6 +246,30 @@ def test_a_folder_deleted_on_the_laptop_leaves_the_branch(cfg, repo, tmp_path):
     assert files == [".gitignore", "secretary/work-export.jsonl"]
 
 
+def test_a_work_record_that_disappeared_is_a_failure(cfg, repo, tmp_path):
+    assert backup.run(Machine(), cfg)[0]
+    before = git(repo, "rev-parse", "laptop")
+    for path in (tmp_path / "data" / "secretary").iterdir():
+        path.unlink()
+    ok, note = backup.run(Machine(), cfg)
+    assert not ok and "不見了" in note
+    assert git(repo, "rev-parse", "laptop") == before
+
+
+def test_no_work_record_yet_is_fine(cfg, tmp_path):
+    cfg.work_file = str(tmp_path / "data" / "ledger" / "none.sqlite3")
+    ok, note = backup.run(Machine(), cfg)
+    assert ok and "還沒有工作紀錄" in note
+
+
+@pytest.mark.parametrize("text", ['ntfy_token = "x1"', "ntfy_token = 'x1'", '{"ntfy_token": "x1"}'])
+def test_a_sign_in_inside_the_work_record_is_not_uploaded(cfg, repo, text):
+    WorkStore(cfg.work_file).add(text, [["python", "-V"]], now=NOW)
+    ok, note = backup.run(Machine(), cfg)
+    assert not ok and "登入資料" in note
+    assert git(repo, "branch", "--list", "laptop") == ""
+
+
 def test_an_upload_without_the_work_record_is_a_failure(cfg, repo, tmp_path):
     (tmp_path / "data" / "secretary" / ".gitignore").write_text("*.jsonl\n", encoding="utf-8")
     ok, note = backup.run(Machine(), cfg)

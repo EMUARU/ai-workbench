@@ -40,7 +40,7 @@ _NAME = re.compile(r"work-(\d{4}-\d{2}-\d{2})\.sqlite3")
 _SIGN_IN = re.compile(
     r"\bsk-[\w-]{16,}|\bgh[pousr]_\w{20,}|\bgithub_pat_\w{20,}|\bxox[abprs]-[\w-]{10,}"
     r"|\bAIza[\w-]{30,}|\bAKIA[0-9A-Z]{16}|\beyJ[\w-]{20,}\.[\w-]+|-----BEGIN [A-Z ]*PRIVATE"
-    r"|ntfy_token\s*=\s*[\"'][^\"']"
+    r"|ntfy_token[\"'\\]*\s*[=:]\s*\\*[\"'][^\"'\\]"  # also inside the export's JSON strings
 )
 
 
@@ -89,6 +89,13 @@ def copy_work(cfg: SecretaryConfig, today: date) -> Path | None:
     return target
 
 
+def _had_one(cfg: SecretaryConfig) -> bool:
+    """A record was backed up before, so a missing one is a loss and not a first run."""
+    return Path(cfg.work_file).with_name("work-export.jsonl").exists() or any(
+        _NAME.fullmatch(p.name) for p in Path(cfg.backup_dir).glob("work-*.sqlite3")
+    )
+
+
 def drop_old(cfg: SecretaryConfig, today: date) -> None:
     found = {}
     for path in Path(cfg.backup_dir).glob("work-*.sqlite3"):
@@ -108,6 +115,7 @@ def export(copy: Path, target: Path) -> None:
         for seq, body in _rows(copy)
     )
     part = target.with_name(target.name + ".part")
+    part.unlink(missing_ok=True)  # a link left there would be written through
     part.write_text(text, encoding="utf-8", newline="\n")
     part.replace(target)
 
@@ -275,6 +283,8 @@ def _run(system: System, cfg: SecretaryConfig) -> tuple[bool, str]:
     lines = None
     try:
         copy = copy_work(cfg, today)
+        if copy is None and _had_one(cfg):
+            raise BackupError(f"工作紀錄不見了：{cfg.work_file}；舊的備份還在 {cfg.backup_dir}")
         if copy is None:
             notes.append("還沒有工作紀錄")
         else:
