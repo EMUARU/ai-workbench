@@ -24,6 +24,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import unicodedata
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -35,20 +36,32 @@ from ai_workbench.secretary.prep import DecisionStore, PrepJob, PrepState, _data
 
 WEB_TOOLS = frozenset({"web_search", "web_fetch"})
 TOOL_KEYS = frozenset({"allow", "deny", "fs"})  # others can add tools back
+MOVED = ("OPENCLAW_CONFIG_PATH", "OPENCLAW_STATE_DIR", "OPENCLAW_HOME", "OPENCLAW_PROFILE")
 RUN_TIMEOUT_S = 1800.0
 DEFAULT_WORKSPACE = "~/.openclaw/workspace"  # an agent without one uses this
 MAX_DRAFT = 60_000
 MAX_QUESTION, MAX_OPTION, MAX_OPTIONS = 200, 100, 4
-_BLOCK = re.compile(r"```json[ \t]*\r?\n(.*?)\r?\n```\s*\Z", re.DOTALL)
-# A scheme, a Markdown link, or anything a phone could turn into a link (name.tld).
-_LINK = re.compile(r"[a-z][a-z0-9+.-]+:\S|//|\]\(|[\w-]+\.[a-z]{2,}", re.IGNORECASE)
+_BLOCK = re.compile(r"```json[ \t]*\r?\n((?:(?!```).)*?)\r?\n```\s*\Z", re.DOTALL)
+# A scheme, a Markdown link, or what a phone could turn into a link (name.tld, also with
+# full-width dots and names that are not ASCII).
+_LINK = re.compile(
+    r"[a-z][a-z0-9+.-]+:\S|//|\]\(|\w[.\uff0e\uff61][^\W\d]|\w\u3002[a-z]", re.IGNORECASE
+)
+
+
+def _plain(text: str) -> bool:
+    """No link, and nothing invisible that changes how the rest is shown."""
+    hidden = any(unicodedata.category(c) in ("Cc", "Cf") for c in text)
+    return not hidden and not _LINK.search(text)
 
 
 # --- is the agent really limited ----------------------------------------------------------
 
 
-def config_file(cfg: SecretaryConfig) -> Path:
-    return Path(cfg.openclaw_config or Path.home() / ".openclaw" / "openclaw.json")
+def config_file() -> Path:
+    """Where the CLI and the Gateway both look. Not a setting: another file could pass the
+    check while OpenClaw uses this one."""
+    return Path.home() / ".openclaw" / "openclaw.json"
 
 
 def _folder(path: str) -> str:
@@ -91,7 +104,10 @@ def problem(cfg: SecretaryConfig) -> str:
     Both the settings file and OpenClaw's copy of the last settings its Gateway accepted
     are checked: an edit can sit in the file for minutes before the Gateway uses it.
     """
-    path = config_file(cfg)
+    moved = [k for k in MOVED if os.environ.get(k)]
+    if moved:
+        return f"環境變數 {', '.join(moved)} 讓 OpenClaw 用別的設定檔"
+    path = config_file()
     if why := _agent_problem(path, cfg.prep_agent):
         return why
     why = _agent_problem(path.with_name(path.name + ".last-good"), cfg.prep_agent)
@@ -179,7 +195,7 @@ def split(text: str) -> tuple[str, dict | None]:
             and all(isinstance(o, str) and 0 < len(o.strip()) <= MAX_OPTION for o in options)
             and type(recommend) is int
             and 1 <= recommend <= len(options)
-            and not any(_LINK.search(s) for s in (question, *options))
+            and all(_plain(s) for s in (question, *options))
         )
     except (KeyError, TypeError):
         ok = False
@@ -207,7 +223,7 @@ def prepare(system: System, cfg: SecretaryConfig, state: PrepState, job: PrepJob
     path.parent.mkdir(parents=True, exist_ok=True)
     ask = path.with_suffix(".ask.md")  # a file: arguments are cut at line breaks
     ask.write_text(message(job), encoding="utf-8")
-    limit = min(RUN_TIMEOUT_S, cfg.prep_hours * 3600)
+    limit = max(60.0, min(RUN_TIMEOUT_S, cfg.prep_hours * 3600))
     cmd = [cfg.openclaw, "agent", "--agent", cfg.prep_agent]
     # A session of its own: one job's web pages are not in the next one's memory.
     cmd += ["--session-key", f"agent:{cfg.prep_agent}:{path.stem.lower()}"]

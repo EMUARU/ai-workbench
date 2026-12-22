@@ -59,15 +59,19 @@ class FakeSystem:
 
 
 @pytest.fixture
-def cfg(tmp_path):
+def cfg(tmp_path, monkeypatch):
+    home = tmp_path / ".openclaw"
+    home.mkdir()
+    monkeypatch.setattr(prep_agent, "config_file", lambda: home / "openclaw.json")
+    for key in prep_agent.MOVED:
+        monkeypatch.delenv(key, raising=False)
     for name in ("openclaw.json", "openclaw.json.last-good"):
-        (tmp_path / name).write_text(json.dumps(openclaw()), encoding="utf-8")
+        (home / name).write_text(json.dumps(openclaw()), encoding="utf-8")
     routine = {"id": "scan", "title": "看展覽", "days": ["mon"], "at": "10:00"}
     return SecretaryConfig(
         state_dir=str(tmp_path / "state"),
         commitments_file=str(tmp_path / "commitments.jsonl"),
         decisions_file=str(tmp_path / "decisions.jsonl"),
-        openclaw_config=str(tmp_path / "openclaw.json"),
         prep_enabled=True,
         prep_agent="prep",
         prep_routines=[routine],
@@ -130,7 +134,7 @@ def test_done_needs_no_decision(cfg):
     ],
 )
 def test_nothing_starts_unless_the_agent_is_limited(cfg, bad):
-    Path(cfg.openclaw_config).write_text(json.dumps(bad), encoding="utf-8")
+    prep_agent.config_file().write_text(json.dumps(bad), encoding="utf-8")
     sys = FakeSystem(answer(f"x\n```json\n{ASK}\n```"))
     code, out = run(["prep", "tick"], sys, cfg)
     assert code == 1 and "不安全" in out
@@ -142,7 +146,7 @@ def test_the_main_agent_is_never_used(cfg):
     cfg.prep_agent = "main"
     limited = openclaw()["agents"]["entries"]["prep"]
     only = {"agents": {"entries": {"main": limited}}}
-    Path(cfg.openclaw_config).write_text(json.dumps(only), encoding="utf-8")
+    prep_agent.config_file().write_text(json.dumps(only), encoding="utf-8")
     assert prep_agent.problem(cfg) == "不能用主代理"
 
 
@@ -207,7 +211,7 @@ def test_openclaw_down_waits_and_a_failed_run_is_not_repeated(cfg):
 
 
 def test_settings_the_gateway_still_uses_count_too(cfg):
-    good = Path(cfg.openclaw_config)
+    good = prep_agent.config_file()
     used = good.with_name("openclaw.json.last-good")
     used.write_text(json.dumps(openclaw(allow=["exec"])), encoding="utf-8")
     assert "Gateway" in prep_agent.problem(cfg)
@@ -223,7 +227,7 @@ def test_the_check_is_repeated_before_the_next_job(cfg):
     def loosen(cmd, timeout_s, cwd=None):
         res = real(cmd, timeout_s)
         if "--message-file" in cmd:
-            Path(cfg.openclaw_config).write_text(json.dumps(openclaw(allow=["exec"])), "utf-8")
+            prep_agent.config_file().write_text(json.dumps(openclaw(allow=["exec"])), "utf-8")
         return res
 
     sys_.run = loosen
@@ -233,7 +237,7 @@ def test_the_check_is_repeated_before_the_next_job(cfg):
 
 def test_an_earlier_failure_is_still_shown_when_the_settings_are_unsafe(cfg):
     tick(cfg, FakeSystem("not json"))
-    Path(cfg.openclaw_config).unlink()
+    prep_agent.config_file().unlink()
     titles = [i.title for i in preparations(None, cfg, MON_10)]
     assert len(titles) == 2 and "不安全" in titles[0] and "沒有完成" in titles[1]
 
@@ -264,8 +268,27 @@ def test_the_records_of_an_old_state_file_still_load(cfg):
 
 def test_settings(tmp_path):
     f = tmp_path / "secretary.toml"
-    f.write_text('[paths]\nopenclaw_config = "oc.json"\n[prep]\nprep_agent = "prep"\n', "utf-8")
-    cfg = load_config(f)
-    assert cfg.prep_agent == "prep"
-    assert prep_agent.config_file(cfg) == tmp_path / "oc.json"
-    assert prep_agent.config_file(SecretaryConfig()).name == "openclaw.json"
+    f.write_text('[prep]\nprep_agent = "prep"\n', "utf-8")
+    assert load_config(f).prep_agent == "prep"
+    assert prep_agent.config_file() == Path.home() / ".openclaw" / "openclaw.json"
+
+
+def test_an_openclaw_pointed_elsewhere_is_refused(cfg, monkeypatch):
+    assert prep_agent.problem(cfg) == ""
+    monkeypatch.setenv("OPENCLAW_CONFIG_PATH", "D:/other.json")
+    assert "OPENCLAW_CONFIG_PATH" in prep_agent.problem(cfg)
+
+
+@pytest.mark.parametrize("bad", ["惡意.公司", "example。com", "a．b", "甲\u202e乙", "甲\u200b乙"])
+def test_hidden_marks_and_other_domains_are_refused(bad):
+    assert not prep_agent._plain(bad)
+
+
+@pytest.mark.parametrize("good", ["10:30 出發。先看甲", "票價 1.5 倍", "甲（推薦）／乙？"])
+def test_ordinary_sentences_pass(good):
+    assert prep_agent._plain(good)
+
+
+def test_a_json_example_inside_the_draft_is_kept():
+    draft, end = prep_agent.split(f"前\n```json\n{{}}\n```\n後\n```json\n{ASK}\n```")
+    assert end["recommend"] == 2 and draft.endswith("後") and "```json" in draft

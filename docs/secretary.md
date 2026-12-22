@@ -92,7 +92,7 @@ secretary decide list | answer <ID> <選項> | drop <ID>
 - 每次開始前，祕書先讀 `openclaw.json`：工具清單多了任何東西、有技能、沒有自己的 workspace，或讀不到，就不開始，晨報會說原因。`openclaw.json.last-good`（Gateway 最後套用的設定）也要通過，因為改了檔案不等於 Gateway 已經在用。
 - 做完後再核對 OpenClaw 回報「這一輪給了哪些工具」；多了或沒有回報，就不採用。這份回報不含模型執行環境自己帶的工具（例如 ChatGPT 的 `apply_patch`），那些要靠下面的實測。
 - 草稿檔（`<state_dir>/prep-drafts/`）和決定都由祕書程式寫，不是代理寫。問題和選項限制字數、不准有連結，在晨報標成 `[外部內容]`。
-- 一次做一件，每件最多 30 分鐘。開始前先問 OpenClaw 在不在，不在就等下次檢查；交出去之後失敗或逾時不重做（可能還在跑），晨報說沒有完成。
+- 背景程序一次做一件，每件約 30 分鐘為限（手動 `prep tick` 可能和它同時做不同件）。開始前先問 OpenClaw 在不在，不在就等下次檢查；交出去之後失敗或逾時不重做（可能還在跑），晨報說沒有完成。
 
 `openclaw.json` 的 `agents.entries` 加：
 
