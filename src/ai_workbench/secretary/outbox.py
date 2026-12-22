@@ -94,6 +94,13 @@ def _work_batch(t: Task) -> str:
     return f"work-{t.id}-{t.evidence[-1]['run'][:12]}"
 
 
+def _delivered_at(t: Task) -> float:
+    try:
+        return datetime.fromisoformat(t.history[-1]["at"]).timestamp()
+    except (ValueError, TypeError, KeyError, IndexError, OverflowError, OSError):
+        return 0.0  # odd record: last
+
+
 def announce_work(cfg: SecretaryConfig, system: System) -> None:
     """Owe one push for each delivered piece of work the owner has not heard about.
 
@@ -109,6 +116,7 @@ def announce_work(cfg: SecretaryConfig, system: System) -> None:
     except (OSError, ValueError, sqlite3.Error):
         return  # the brief already reports an unreadable record
     done = [t for t in tasks if t.state == "delivered" and not t.problems and t.evidence]
+    done.sort(key=_delivered_at, reverse=True)  # a short budget goes to the newest
     known = state.pending.keys() | state.sent.keys()
     for t in done:
         try:
@@ -187,9 +195,8 @@ def _push_one(
             _edit(cfg, lambda sec: sec.cancel(batch, "老闆已經確認"))
         if answered is not False:  # unknown: the next round asks again
             return False
-    if stopping():  # asked last: the questions above can take 15 s
-        return False
-    if not _edit(cfg, lambda sec: sec.push_begins(batch, system.now())):
+    # Asked last, under the lock: the questions above and the wait for the lock take time.
+    if not _edit(cfg, lambda sec: not stopping() and sec.push_begins(batch, system.now())):
         return False
     body = "" if info.get("result_at") else NOT_READY
     answer = push.attempt(cfg, info["title"], info["priority"], body, batch)

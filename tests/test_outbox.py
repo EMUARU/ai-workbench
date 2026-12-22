@@ -1179,8 +1179,10 @@ def test_a_stuck_push_does_not_keep_the_watcher_alive(calm, ntfy, monkeypatch):
     began = time.monotonic()
     finish = _stop_during_a_push(calm, ntfy, monkeypatch)
     assert time.monotonic() - began < 10  # the push itself would hang for 30 s
-    assert ntfy.got == [] and len(_state(calm).pending) == 2
-    finish.set()
+    try:
+        assert ntfy.got == [] and len(_state(calm).pending) == 2
+    finally:
+        finish.set()
     for t in threading.enumerate():
         if t.name == "pushes":
             t.join(10)
@@ -1206,6 +1208,52 @@ def test_an_unreadable_start_time_does_not_silence_finished_work(calm, ntfy, bad
     _deliver(calm, tid)
     _watch(calm, NOON + 2 * MIN)
     assert len(ntfy.got) == 1
+
+
+def test_a_broken_carried_entry_leaves_the_others_as_they_are(calm, ntfy, monkeypatch):
+    told, unclear = _verified(calm), _verified(calm)
+    path = outbox.state_path(calm)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    carried = {told: NOON.isoformat(), unclear: None}
+    path.write_text(json.dumps({"carried": carried}), encoding="utf-8")
+    for tid in (told, unclear):
+        _deliver(calm, tid)
+    _watch(calm, NOON + 2 * MIN)
+    assert [m["title"] for m in ntfy.got] == [f"祕書：{unclear} 做好了，等你確認"]
+
+
+def test_newest_work_rings_first_when_the_daily_budget_is_short(calm, ntfy, monkeypatch):
+    old, new = _verified(calm), _verified(calm)
+    _deliver_and_die(calm, old, NOON, monkeypatch)
+    _deliver_and_die(calm, new, NOON + 60 * MIN, monkeypatch)
+    calm.max_interrupts_per_day = 1
+    outbox.tend(calm, Sys(NOON + 62 * MIN))
+    assert [m["title"] for m in ntfy.got] == [f"祕書：{new} 做好了，等你確認"]
+
+
+def test_told_to_end_while_waiting_for_the_lock_no_push_begins(calm, ntfy, monkeypatch):
+    ntfy.mode = "refuse"
+    _deliver(calm, _verified(calm))
+    ntfy.mode, stop, asked = "ok", threading.Event(), []
+    real_get, real_locked = WorkStore.get, outbox.locked
+
+    def get(self, tid):  # the last thing looked up before the push begins
+        asked.append(tid)
+        return real_get(self, tid)
+
+    @contextlib.contextmanager
+    def locked(path, *a):
+        with real_locked(path, *a):
+            if asked:
+                stop.set()
+            yield
+
+    monkeypatch.setattr(WorkStore, "get", get)
+    monkeypatch.setattr(outbox, "locked", locked)
+    assert outbox.flush(calm, Sys(NOON + 5 * MIN), stop.is_set) == []
+    assert stop.is_set() and ntfy.got == []
+    (left,) = _state(calm).pending.values()
+    assert "push_at" not in left
 
 
 def test_after_a_damaged_start_time_older_work_still_rings(calm, ntfy, monkeypatch):
