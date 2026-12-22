@@ -103,6 +103,9 @@ def test_trouble_is_named_in_the_brief(cfg):
     Path(cfg.work_file).unlink()
     backup.run(system, cfg)
     assert "每日備份失敗" in sources.backups(system, cfg, NOW)[0].title
+    WorkStore(cfg.work_file).add("x", [["python", "-V"]], now=NOW)
+    backup.run(system, cfg)
+    assert sources.backups(system, cfg, NOW) == []  # it fixed itself: nothing to do
 
 
 def test_a_work_record_that_disappeared_is_a_failure(cfg, tmp_path):
@@ -125,6 +128,16 @@ def test_a_leftover_link_is_not_written_through(cfg, tmp_path):
     ok, note = backup.run(Machine(), cfg)
     assert ok, note
     assert other.read_text(encoding="utf-8") == "keep"
+
+
+def test_an_old_copy_in_use_as_the_live_record_is_never_dropped(cfg, tmp_path):
+    assert backup.run(Machine(), cfg)[0]
+    live = tmp_path / "backups" / "work-2026-12-01.sqlite3"
+    (tmp_path / "backups" / "work-2026-12-22.sqlite3").rename(live)
+    cfg.work_file = str(live)
+    ok, note = backup.run(Machine(), cfg)
+    assert not ok and "備份資料夾裡" in note
+    assert [p.name for p in (tmp_path / "backups").iterdir()] == [live.name]
 
 
 def test_no_work_record_yet_is_fine(cfg, tmp_path):

@@ -6,8 +6,8 @@
 2. The copy is written out as JSON lines next to ``work_file`` and rebuilt from them once,
    to prove that the text alone is enough to restore the record.
 
-One backup runs at a time. A failure is kept in ``state_dir/backup.json`` and named in
-the next brief.
+One backup runs at a time. The last result is kept in ``state_dir/backup.json``.
+The brief names a failure that is still there; one that a later try fixed is not news.
 """
 
 from __future__ import annotations
@@ -60,6 +60,9 @@ def _copy(source: Path, target: Path) -> None:
 def copy_work(cfg: SecretaryConfig, today: date) -> Path | None:
     """A checked copy for today, or None when there is no work record yet."""
     source = Path(cfg.work_file)
+    if source.resolve().is_relative_to(Path(cfg.backup_dir).resolve()):
+        # e.g. an old copy put back into use: it would be replaced or dropped as a backup
+        raise BackupError("work_file 指到備份資料夾裡；請先把它複製到別的資料夾再用")
     if not source.exists():
         return None
     WorkStore(source).snapshot()  # refuses a file that is not a work record
