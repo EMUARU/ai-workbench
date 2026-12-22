@@ -266,7 +266,7 @@ def test_cli_checkin_ack_flow(cfg):
     assert code == 0 and "已記下" in out
     res = json.loads(run(["checkin"], sys, cfg)[1])
     assert res["fire"] and "寄報價" in res["message"]
-    assert "已記錄 1 件" in run(["ack", res["batch"]], sys, cfg)[1]
+    assert "已告知" in run(["ack", res["batch"]], sys, cfg)[1]
     assert json.loads(run(["checkin"], sys, cfg)[1]) == {"fire": False, "quiet": False}
     assert run(["commit", "done", "nope"], sys, cfg)[0] == 1
 
@@ -309,7 +309,7 @@ def test_checkin_notify_hands_one_line_to_openclaw(cfg):
     cmd = sys.calls[-1]
     assert cmd[:5] == ["openclaw.cmd", "system", "event", "--mode", "now"]
     assert cmd[-2] == "--text" and "\n" not in cmd[-1] and "%" not in cmd[-1]
-    assert "72％" in cmd[-1] and "ack " + res["batch"] in cmd[-1]
+    assert "72％" in cmd[-1] and "reply " + res["batch"] in cmd[-1]
 
 
 def test_checkin_notify_failure_retries_next_round(cfg):
@@ -351,14 +351,15 @@ def _push_cfg(cfg):
     return cfg
 
 
-def test_checkin_pushes_short_title_after_openclaw(cfg, sent):
+def test_checkin_pushes_short_title_after_the_reply_is_saved(cfg, sent):
     _push_cfg(cfg)
     sys = FakeSystem(outputs={"system event": (0, "")})
     run(
         ["commit", "add", "回覆報價給王先生", "--due", "2026-12-11T10:00"], sys, cfg
     )  # overdue -> urgent
     res = json.loads(run(["checkin", "--notify"], sys, cfg)[1])
-    assert res["pushed"]
+    assert sent == []  # #58: the result is saved first
+    run(["reply", res["batch"]], sys, cfg)
     url, body, headers = sent[0]
     assert url == "https://ntfy.sh" and body["topic"] == "secret-topic"
     assert body["title"] == "祕書：1 件新事，1 件急" and body["priority"] == 4
@@ -370,10 +371,12 @@ def test_checkin_pushes_short_title_after_openclaw(cfg, sent):
 def test_no_push_when_openclaw_fails_or_push_off(cfg, sent):
     _push_cfg(cfg)
     run(["commit", "add", "x", "--due", "+1h"], FakeSystem(), cfg)
-    assert "pushed" not in json.loads(run(["checkin", "--notify"], FakeSystem(), cfg)[1])
+    failed = json.loads(run(["checkin", "--notify"], FakeSystem(), cfg)[1])
+    run(["reply", failed["batch"]], FakeSystem(), cfg)
     cfg.ntfy_enabled = False
     ok = FakeSystem(outputs={"system event": (0, "")})
-    assert json.loads(run(["checkin", "--notify"], ok, cfg)[1])["pushed"] is False
+    res = json.loads(run(["checkin", "--notify"], ok, cfg)[1])
+    run(["reply", res["batch"]], ok, cfg)
     assert sent == []
 
 
@@ -393,10 +396,15 @@ def test_push_command_and_brief_push(cfg, sent):
     cfg.ntfy_token = "tok"
     assert run(["push", "測試", "--priority", "9"], FakeSystem(), cfg) == (0, "已推播")
     assert sent[0][1]["priority"] == 5 and sent[0][2]["Authorization"] == "Bearer tok"
-    run(["brief"], FakeSystem(), cfg)  # nothing to report -> no push
+
+    def brief(*argv):  # the agent saves its reply under the batch on the last line
+        out = run(["brief", *argv], FakeSystem(), cfg)[1]
+        run(["reply", out.split(" --file")[0].split()[-1]], FakeSystem(), cfg)
+
+    brief()  # nothing to report -> no push
     assert len(sent) == 1
     run(["commit", "add", "x", "--due", "+30m"], FakeSystem(), cfg)
-    run(["brief", "--kind", "evening"], FakeSystem(), cfg)
+    brief("--kind", "evening")
     assert sent[-1][1]["title"] == "祕書：晚間收尾"
 
 

@@ -74,6 +74,8 @@ class SecretaryConfig:
     session_key: str = ""  # empty: the agent's main session
     max_items_per_push: int = 5
     ack_timeout_min: float = 90.0
+    # The phone push waits this long for the agent's reply, then goes out without it (#58).
+    reply_wait_min: float = 10.0
     # Interruption cap (ADR 0020, proof theorem 3): unasked check-ins per local day.
     # Batches with a critical item spend max_critical_per_day first. 0 and 0 = no cap.
     max_interrupts_per_day: int = 3
@@ -149,6 +151,7 @@ _SECTIONS = {
         "session_key",
         "max_items_per_push",
         "ack_timeout_min",
+        "reply_wait_min",
         "max_interrupts_per_day",
         "max_critical_per_day",
     },

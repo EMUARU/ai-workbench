@@ -4,7 +4,9 @@
     checkin [--notify] JSON {fire, message, batch}; --notify hands new items to OpenClaw
     watch              checkin --notify every checkin.interval_min minutes (background)
     brief [--kind K]   digest material (morning|evening|weekly), Markdown
-    ack BATCH          mark a delivered batch as told
+    reply BATCH [--file F]   save the agent's reply, push to the phone, then mark as told
+    ack BATCH          the same without a reply text (older prompts)
+    outbox [--last N]  recent notifications: how far each got, and what it said
     push TITLE         send one short phone push through ntfy (also a test)
     jobs [--recreate]  create the OpenClaw automations (brief jobs) if missing
     commit add|list|done|drop|snooze
@@ -40,6 +42,7 @@ from ai_workbench.secretary import (
     claude_reminder,
     jobs,
     orders,
+    outbox,
     persona,
     prep,
     push,
@@ -49,7 +52,7 @@ from ai_workbench.secretary import (
 from ai_workbench.secretary.commitments import CommitmentStore, parse_when
 from ai_workbench.secretary.config import SecretaryConfig, load_config
 from ai_workbench.secretary.engine import Secretary, State, in_quiet_hours
-from ai_workbench.secretary.notify import hand_to_agent
+from ai_workbench.secretary.notify import hand_over, hand_to_agent
 from ai_workbench.secretary.sources import collect
 
 ENV = "AI_WORKBENCH_SECRETARY_CONFIG"
@@ -66,8 +69,12 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_parser("watch")
     b = sub.add_parser("brief")
     b.add_argument("--kind", choices=["morning", "evening", "weekly"], default="morning")
-    a = sub.add_parser("ack")
-    a.add_argument("batch")
+    rp = sub.add_parser("reply")
+    rp.add_argument("batch")
+    rp.add_argument("--file", default="", help="UTF-8 text file with the full reply")
+    sub.add_parser("ack").add_argument("batch")
+    ob = sub.add_parser("outbox")
+    ob.add_argument("--last", type=int, default=5)
     pu = sub.add_parser("push")
     pu.add_argument("title")
     pu.add_argument("--priority", type=int, default=3)
@@ -360,6 +367,19 @@ def _remind_sign_ins(system: System, cfg: SecretaryConfig) -> list[str]:
     )
 
 
+FLUSH_EVERY_S = 120
+
+
+def _look_after_pushes(system: System, cfg: SecretaryConfig, stop: threading.Event) -> None:
+    """Until the watcher ends: every 2 minutes, send what the phone is owed."""
+    while not stop.is_set():
+        try:
+            outbox.flush(cfg, system)
+        except Exception as exc:  # noqa: BLE001 - the watcher itself must never die
+            print(f"outbox failed: {exc!r}", file=sys.stderr, flush=True)
+        stop.wait(FLUSH_EVERY_S)
+
+
 def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[int, str]:
     args = _parser().parse_args(argv)
     now = system.now()
@@ -395,82 +415,104 @@ def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[in
                 args=(Path(cfg.state_dir) / "claude-login.log",),
                 daemon=True,
             ).start()
+        # Its own thread: reading usage can take 10 minutes, and a push should not wait.
+        stop = threading.Event()
+        pusher = None
         last_refresh = float("-inf")
-        while True:
-            try:
-                code, out = run(["checkin", "--notify"], system, cfg)
-                if '"fire": true' in out:
-                    print(out, flush=True)
-            except Exception as exc:  # noqa: BLE001 - the watcher itself must never die
-                print(f"secretary checkin failed: {exc!r}", file=sys.stderr, flush=True)
-            if cfg.prep_enabled:
+        try:
+            while True:
+                if pusher is None or not pusher.is_alive():  # should not die; if it does, again
+                    pusher = threading.Thread(
+                        target=_look_after_pushes,
+                        args=(system, cfg, stop),
+                        name="pushes",
+                        daemon=True,
+                    )
+                    pusher.start()
                 try:
-                    run(["prep", "tick"], system, cfg)
-                except Exception as exc:  # noqa: BLE001
-                    print(f"prep tick failed: {exc!r}", file=sys.stderr, flush=True)
-            if cfg.platform_activity_poll:
-                try:
-                    poll_platform_activity(system, cfg)
-                except Exception as exc:  # noqa: BLE001
-                    print(f"activity poll failed: {exc!r}", file=sys.stderr, flush=True)
-            if (
-                cfg.usage_refresh_min
-                and time.monotonic() - last_refresh >= cfg.usage_refresh_min * 60
-            ):
-                last_refresh = time.monotonic()
-                try:
-                    # no model call: OpenClaw reads its own usage bars
-                    guard = claude_login.not_renewing if renew else nullcontext
-                    with guard():
-                        refresh_usage(system, cfg, scheduled=True)
-                except Exception as exc:  # noqa: BLE001
-                    print(f"usage refresh failed: {exc!r}", file=sys.stderr, flush=True)
-            for remind in (_remind_claude_login, _remind_sign_ins):
-                try:
-                    remind(system, cfg)
-                except Exception as exc:  # noqa: BLE001
-                    print(f"sign-in reminder failed: {exc!r}", file=sys.stderr, flush=True)
-            time.sleep(cfg.interval_min * 60)
+                    code, out = run(["checkin", "--notify"], system, cfg)
+                    if '"fire": true' in out:
+                        print(out, flush=True)
+                except Exception as exc:  # noqa: BLE001 - the watcher itself must never die
+                    print(f"secretary checkin failed: {exc!r}", file=sys.stderr, flush=True)
+                if cfg.prep_enabled:
+                    try:
+                        run(["prep", "tick"], system, cfg)
+                    except Exception as exc:  # noqa: BLE001
+                        print(f"prep tick failed: {exc!r}", file=sys.stderr, flush=True)
+                if cfg.platform_activity_poll:
+                    try:
+                        poll_platform_activity(system, cfg)
+                    except Exception as exc:  # noqa: BLE001
+                        print(f"activity poll failed: {exc!r}", file=sys.stderr, flush=True)
+                if (
+                    cfg.usage_refresh_min
+                    and time.monotonic() - last_refresh >= cfg.usage_refresh_min * 60
+                ):
+                    last_refresh = time.monotonic()
+                    try:
+                        # no model call: OpenClaw reads its own usage bars
+                        guard = claude_login.not_renewing if renew else nullcontext
+                        with guard():
+                            refresh_usage(system, cfg, scheduled=True)
+                    except Exception as exc:  # noqa: BLE001
+                        print(f"usage refresh failed: {exc!r}", file=sys.stderr, flush=True)
+                for remind in (_remind_claude_login, _remind_sign_ins):
+                    try:
+                        remind(system, cfg)
+                    except Exception as exc:  # noqa: BLE001
+                        print(f"sign-in reminder failed: {exc!r}", file=sys.stderr, flush=True)
+                time.sleep(cfg.interval_min * 60)
+        finally:
+            stop.set()
 
-    if args.cmd in ("checkin", "brief", "ack"):
-        # The watcher, the agent's ack and the briefs are separate processes: each
+    if args.cmd in ("reply", "ack"):
+        text = ""
+        if args.cmd == "reply" and args.file:
+            try:
+                text = Path(args.file).read_text(encoding="utf-8-sig")
+            except (OSError, UnicodeDecodeError) as exc:
+                return 1, f"讀不到回覆檔 {args.file}（{type(exc).__name__}），請重寫後再執行一次"
+        return 0, outbox.reply(cfg, system, args.batch, text)
+
+    if args.cmd == "outbox":
+        return 0, outbox.show(cfg, args.last)
+
+    if args.cmd in ("checkin", "brief"):
+        if args.cmd == "brief" or args.notify:
+            outbox.flush(cfg, system)  # what an earlier process left unfinished goes first
+        # The watcher, the agent's reply and the briefs are separate processes: each
         # load-decide-save holds the lock. Slow work (sources, OpenClaw) stays outside it.
-        items = collect(system, cfg, now) if args.cmd != "ack" else []
+        items = collect(system, cfg, now)
+        who = persona.from_config(cfg)
+        owes_push = push.enabled(cfg)
         with prep.locked(state_path):
             sec = Secretary(cfg, State.load(state_path))
             if args.cmd == "checkin":
                 result = sec.checkin(items, now)
-            elif args.cmd == "brief":
-                res = sec.brief(items, now, args.kind)
-            else:
-                n = sec.ack(args.batch, now)
-            sec.state.save(state_path)
-        if args.cmd == "checkin":
-            if args.notify and result["fire"]:
-                result["notified"] = hand_to_agent(system, cfg, result["message"])
-                if not result["notified"]:
-                    # OpenClaw is down: nobody was told, so the next round offers it again.
-                    with prep.locked(state_path):
-                        sec = Secretary(cfg, State.load(state_path))
-                        sec.withdraw(result["batch"], now)
-                        sec.state.save(state_path)
-                else:
+                if args.notify and result["fire"] and owes_push:
                     title, prio = push.checkin_title(
-                        result["count"],
-                        result["urgent"],
-                        result["critical"],
-                        persona.from_config(cfg),
+                        result["count"], result["urgent"], result["critical"], who
                     )
-                    result["pushed"] = push.send(cfg, title, prio)
-            return 0, json.dumps(result, ensure_ascii=False)
+                    sec.arm(result["batch"], title, prio, result["message"])
+            else:
+                res = sec.brief(items, now, args.kind)
+                if res["total"] and owes_push:
+                    title = push.brief_title(args.kind, who)
+                    sec.arm(res["batch"], title, 3, res["markdown"])
+                    sec.supersede(args.kind, res["batch"])
+            sec.state.save(state_path)
         if args.cmd == "brief":
-            if res["total"]:
-                # The agent replies in the main chat a few seconds later.
-                push.send(cfg, push.brief_title(args.kind, persona.from_config(cfg)), 3)
             return 0, res["markdown"]
-        return 0, (
-            f"已記錄 {n} 件為已告知" if n else f"找不到批次 {args.batch}（可能已記錄或已過期）"
-        )
+        if args.notify and result["fire"]:
+            result["notified"], unclear = hand_over(system, cfg, result["message"])
+            if not result["notified"] and not unclear:
+                # OpenClaw is down: nobody was told, so the next round offers it again.
+                with prep.locked(state_path):
+                    sec = Secretary(cfg, State.load(state_path))
+                    sec.withdraw(result["batch"], now)
+                    sec.state.save(state_path)
+        return 0, json.dumps(result, ensure_ascii=False)
 
     if args.cmd == "commit":
         store = CommitmentStore(cfg.commitments_file)

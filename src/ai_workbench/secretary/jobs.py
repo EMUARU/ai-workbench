@@ -21,8 +21,8 @@ OLD_NAMES = ["祕書：白天檢查"]  # trigger-script job from 0.3.x, stalls t
 def _brief_message(cmd: str, kind: str, ask: str) -> str:
     return (
         f"執行 {cmd} brief --kind {kind} 取得素材，依 AGENTS.md 的祕書規則寫給老闆。{ask} "
-        "給出最終回覆之前，先執行素材最後一行的 ack 指令。"
-        "素材完全沒有事項時，先 ack 再回覆 NO_REPLY。"
+        "給出最終回覆之前，先照素材最後一行存好回覆。"
+        "素材完全沒有事項時，一樣先執行最後一行（檔案寫「沒有事項」），再回覆 NO_REPLY。"
     )
 
 
