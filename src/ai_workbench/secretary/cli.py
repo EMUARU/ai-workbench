@@ -36,7 +36,7 @@ from zoneinfo import ZoneInfo
 
 from ai_workbench import vendors
 from ai_workbench.doctor.system import RealSystem, System
-from ai_workbench.router import usage
+from ai_workbench.router import hints, usage
 from ai_workbench.secretary import (
     claude_login,
     claude_reminder,
@@ -180,6 +180,17 @@ def _vendor_on(cfg: SecretaryConfig, vid: str) -> bool:
     return vendor is not None and vendor.enabled
 
 
+def _refresh_hints(system: System, cfg: SecretaryConfig) -> list[str]:
+    """Rewrite the per-turn route hints from the ledger, if the owner set them up (#88)."""
+    if not (cfg.router_config and cfg.route_hints):
+        return []
+    config, out = Path(cfg.router_config), Path(cfg.route_hints)
+    try:
+        return [hints.refresh(_ledgers(cfg)[0], config, out, system.now, cfg.timezone)]
+    except OSError as exc:
+        return [f"聊天自動選模型的檔案寫不進去（{type(exc).__name__}）"]
+
+
 def refresh_usage(system: System, cfg: SecretaryConfig, *, scheduled: bool = False) -> str:
     """Append every enabled vendor's quota readings to the ledger. Returns a short note.
 
@@ -247,6 +258,8 @@ def refresh_usage(system: System, cfg: SecretaryConfig, *, scheduled: bool = Fal
             sign_ins.record(Path(cfg.state_dir) / "sign-ins.json", watched)
         except OSError as exc:
             print(f"sign-in checks not saved: {type(exc).__name__}", file=sys.stderr)
+    # After the gaps are recorded, so a failed read also ends the last hint.
+    notes += _refresh_hints(system, cfg)
     note = "；".join(notes)
     stamp = system.now().astimezone(ZoneInfo(cfg.timezone)).strftime("%m/%d %H:%M")
     path = Path(cfg.state_dir) / "usage-refresh.txt"
@@ -295,7 +308,8 @@ def _usage(args: argparse.Namespace, system: System, cfg: SecretaryConfig) -> tu
         row = usage.record_quota(
             quota_path, now, args.provider, args.window, args.pct, reset, args.source, args.note
         )
-        return 0, f"已記錄 {row['provider']} {row['window']} {row['used_pct']}%"
+        done = f"已記錄 {row['provider']} {row['window']} {row['used_pct']}%"
+        return 0, "；".join([done, *_refresh_hints(system, cfg)])
     if args.action == "spend":
         month = args.month or now.astimezone(tz).strftime("%Y-%m")
         on = args.on or now.astimezone(tz).date().isoformat()

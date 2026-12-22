@@ -59,7 +59,7 @@ We build only the boss layer. The runtime and the coding workspace are existing 
 | 487 unit tests pass in CI; no test calls a real model | A task handed over from the phone and delivered with evidence, end to end: no recorded run yet |
 | Private and general agents run on the laptop; the leak audit reports 0 errors | That a general chat really cannot read private memory (acceptance test #48) |
 | Claude usage is readable through the Claude Code CLI | Muse usage (the vendor rejects the read) |
-| ChatGPT refused 0% of the legal eval prompts | The router on every chat turn, and its failure behaviour |
+| ChatGPT refused 0% of the legal eval prompts | The router on every chat turn with real subscriptions ([tested with fake models](docs/router-per-turn.md), off by default) |
 | The secretary and the doctor run on the laptop; two built-ins that failed real tests were replaced (web push → ntfy, `openclaw doctor --fix` → our doctor) | Orca on native Windows; the cloud trial; each vendor's terms for automatic dispatch |
 
 ## What is in here

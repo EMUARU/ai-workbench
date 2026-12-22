@@ -23,6 +23,9 @@ class SecretaryConfig:
     doctor_state_dir: str = ""
     quota_ledger: str = ""
     spend_ledger: str = ""  # empty: spend.csv next to quota_ledger
+    # Both set: rewrite the per-turn route hints after every usage refresh (#88)
+    router_config: str = ""
+    route_hints: str = ""
 
     # [time]
     timezone: str = "Asia/Taipei"
@@ -123,6 +126,8 @@ _SECTIONS = {
         "doctor_state_dir",
         "quota_ledger",
         "spend_ledger",
+        "router_config",
+        "route_hints",
     },
     "time": {"timezone", "quiet_start", "quiet_end"},
     "github": {"github_enabled", "github_login", "github_repos"},
