@@ -70,7 +70,7 @@ class Ntfy:
 
 
 def _cfg(root: Path, server="https://ntfy.example") -> SecretaryConfig:
-    return SecretaryConfig(
+    cfg = SecretaryConfig(
         state_dir=str(root / "state"),
         commitments_file=str(root / "c.jsonl"),
         quota_ledger=str(root / "q.csv"),
@@ -78,9 +78,10 @@ def _cfg(root: Path, server="https://ntfy.example") -> SecretaryConfig:
         work_file=str(root / "w.sqlite3"),
         github_enabled=False,
         ntfy_enabled=True,
-        ntfy_topic="t",
         ntfy_server=server,
     )
+    cfg.ntfy_topic = "t"
+    return cfg
 
 
 @pytest.fixture
