@@ -1,6 +1,6 @@
 # 0020. A service team for the owner, not a secretary
 
-- Status: Proposed (2026-12-19; the owner asked to replace the secretary concept; reviewed across vendors, see Review)
+- Status: Accepted (2026-12-19; the owner asked to replace the secretary concept, then approved merging the ADR and its implementation in PRs #93, #95 and #100–#102; reviewed across vendors, see Review)
 - Builds on: [0013](0013-reliability-first-and-delivery-metric.md) (delivery metric), [0014](0014-vendor-native-first.md) (vendor-native first)
 - Related open decisions: ADR 0017 (zero-based strategy, phone panel), ADR 0018 (boss layer above Orca), ADR 0019 (product goal), all in open PRs on 2026-12-19
 
