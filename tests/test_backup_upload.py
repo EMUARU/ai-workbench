@@ -95,6 +95,16 @@ def test_upload_goes_to_its_own_branch_and_leaves_the_live_folder_alone(cfg, rep
     assert git(repo, "rev-parse", "laptop~1") == first  # added on top, never forced
 
 
+def test_lock_and_half_written_files_of_the_ledger_stay_79(cfg, repo, tmp_path):
+    ledger = tmp_path / "data" / "ledger"
+    ledger.mkdir()
+    for name in ("quota-daily.csv", "quota-daily.csv.lock", "quota-daily.csv.12.tmp"):
+        (ledger / name).write_text("date\n", encoding="utf-8")
+    assert backup.run(Machine(), cfg)[0]
+    files = git(repo, "ls-tree", "-r", "--name-only", "laptop", "ledger").split("\n")
+    assert files == ["ledger/quota-daily.csv"]
+
+
 @pytest.mark.parametrize("private", ["false", "null"])
 def test_a_repo_that_is_not_private_gets_nothing(cfg, repo, private):
     system = Machine(private)

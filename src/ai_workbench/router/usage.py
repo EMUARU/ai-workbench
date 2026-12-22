@@ -3,9 +3,8 @@
 Answers "整個服務用了多少" from two private ledgers:
 
 - ``quota-daily.csv``: quota readings per provider and window (5h, weekly).
-  ``refresh_from_openclaw`` appends live readings from
-  ``openclaw status --usage --json`` (ChatGPT today); the rest come from
-  screenshots or the Claude app's usage card, typed in with ``record``.
+  the secretary's background refresh appends live ones (``record_readings``); others come
+  from screenshots or the Claude app's usage card, typed in with ``record_quota``.
 - ``spend.csv``: money per month. Subscriptions and refunds add up; a
   ``credits_used`` row is a month-to-date reading, so only the latest one counts.
 
@@ -18,10 +17,13 @@ import csv
 import json
 import os
 import re
+import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
+
+from ai_workbench.filelock import locked
 
 QUOTA_FIELDS = [
     "date",
@@ -120,24 +122,40 @@ def _rows(path: Path) -> list[dict]:
 
 
 def _append(path: Path, fields: list[str], rows: list[dict]) -> None:
-    new = not path.exists() or path.stat().st_size == 0
-    if not new:
-        with path.open(encoding="utf-8-sig", newline="") as fh:
-            header = next(csv.reader(fh), [])
-        if header != fields:  # a column was added: rewrite once with the new header
-            old = _rows(path)
-            tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-            with tmp.open("w", encoding="utf-8", newline="") as fh:
-                w = csv.DictWriter(fh, fieldnames=fields, extrasaction="ignore")
+    """Add rows. One writer at a time: another one's rows must survive a new column."""
+    with locked(path):
+        new = not path.exists() or path.stat().st_size == 0
+        if not new:
+            with path.open(encoding="utf-8-sig", newline="") as fh:
+                header = next(csv.reader(fh), [])
+            if header != fields:  # a column was added: rewrite once with the new header
+                _rewrite(path, fields)
+        with path.open("a", encoding="utf-8", newline="") as fh:
+            w = csv.DictWriter(fh, fieldnames=fields, extrasaction="ignore")
+            if new:
                 w.writeheader()
-                w.writerows(old)
-            os.replace(tmp, path)  # all or nothing: a crash must not cost the ledger
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8", newline="") as fh:
-        w = csv.DictWriter(fh, fieldnames=fields, extrasaction="ignore")
-        if new:
+            w.writerows(rows)
+
+
+def _rewrite(path: Path, fields: list[str]) -> None:
+    """All or nothing: a crash must not cost the ledger."""
+    old = _rows(path)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    try:
+        with tmp.open("w", encoding="utf-8", newline="") as fh:
+            w = csv.DictWriter(fh, fieldnames=fields, extrasaction="ignore")
             w.writeheader()
-        w.writerows(rows)
+            w.writerows(old)
+        for attempt in range(5):  # Windows refuses the swap while someone reads the file
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError:
+                if attempt == 4:
+                    raise
+                time.sleep(0.05)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def _parse_time(text: str) -> datetime | None:
@@ -295,13 +313,6 @@ def openclaw_gaps(
 
 def record_readings(path: Path, rows: list[dict], refresh: str = "") -> None:
     _append(path, QUOTA_FIELDS, [{**row, "refresh": refresh} for row in rows])
-
-
-def refresh_from_openclaw(path: Path, openclaw_json: str, now: datetime) -> int:
-    """Append live readings; raises ``ValueError`` if the output holds no JSON."""
-    rows = openclaw_readings(parse_openclaw(openclaw_json), now)
-    _append(path, QUOTA_FIELDS, rows)
-    return len(rows)
 
 
 def ensure_monthly_fixed(path: Path, month: str, fixed: dict[str, float]) -> None:

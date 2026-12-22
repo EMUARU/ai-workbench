@@ -9,6 +9,8 @@ from __future__ import annotations
 import csv
 import json
 import math
+import threading
+import time
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -199,6 +201,50 @@ def test_each_refresh_marks_its_rows_and_keeps_the_old_ones_79(tmp_path, monkeyp
     assert all(marks) and len(set(marks)) == 2 and marks == sorted(marks, key=marks.index)
     assert usage.typed_in(first) and usage.typed_in(typed)
     assert not any(usage.typed_in(r) for r in auto)
+
+
+def test_two_writers_adding_the_new_column_lose_nothing_79(tmp_path, monkeypatch):
+    """Found in review: the slower one must not put its older copy over the other's rows."""
+    path = tmp_path / "q.csv"
+    old = "date,provider,window,purpose,used_pct,reset_at,source,manual_minutes,note\n"
+    path.write_text(old + "2027-01-19T10:00+00:00,claude,weekly,daily,5,,截圖,,x\n", "utf-8")
+    real = usage.os.replace
+
+    def slow(src, dst):
+        time.sleep(0.2)  # its copy is made: whatever others write now would be lost
+        real(src, dst)
+
+    monkeypatch.setattr(usage.os, "replace", slow)
+
+    def write(i):
+        time.sleep(0.05 * i)
+        usage.record_readings(path, [row("claude", NOW, pct=str(i))], f"r{i}")
+
+    threads = [threading.Thread(target=write, args=(i,)) for i in range(5)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    rows = usage._rows(path)
+    assert rows[0]["source"] == "截圖"
+    assert sorted(r["refresh"] for r in rows[1:]) == [f"r{i}" for i in range(5)]
+    assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_adding_the_column_waits_for_a_reader_on_windows_79(tmp_path, monkeypatch):
+    path = tmp_path / "q.csv"
+    path.write_text("date,provider\n2027-01-19T10:00+00:00,claude\n", "utf-8")
+    real, tries = usage.os.replace, []
+
+    def busy(src, dst):
+        tries.append(1)
+        if len(tries) < 3:
+            raise PermissionError
+        real(src, dst)
+
+    monkeypatch.setattr(usage.os, "replace", busy)
+    usage.record_readings(path, [row("claude", NOW)], "r")
+    assert len(usage._rows(path)) == 2
 
 
 @pytest.mark.parametrize("every", [1, 5, 10, 33])
