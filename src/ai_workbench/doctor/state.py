@@ -11,6 +11,7 @@ from pathlib import Path
 @dataclass
 class DoctorState:
     restarts: list[str] = field(default_factory=list)  # ISO times of gateway restarts
+    secretary_starts: list[str] = field(default_factory=list)  # ISO times, last hour
     degraded_streak: dict[str, int] = field(default_factory=dict)
     # symptom -> {"incident": id, "notified_at": iso}
     escalations: dict[str, dict[str, str]] = field(default_factory=dict)
@@ -34,6 +35,7 @@ def load_state(path: Path) -> DoctorState:
         return DoctorState()
     return DoctorState(
         restarts=list(data.get("restarts", [])),
+        secretary_starts=list(data.get("secretary_starts", [])),
         degraded_streak=dict(data.get("degraded_streak", {})),
         escalations=dict(data.get("escalations", {})),
     )

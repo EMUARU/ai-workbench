@@ -17,6 +17,9 @@ class DoctorConfig:
     incident_dir: str = "incidents"
     gh_login_script: str = r"D:\AI_Workbench\scripts\gh-login.ps1"
 
+    # secretary.toml: keep the secretary's background watcher running. Empty: do not check.
+    secretary_config: str = ""
+
     gateway_url: str = "http://127.0.0.1:18789"
     slow_s: float = 5.0
     timeout_s: float = 20.0
@@ -66,6 +69,7 @@ _SECTIONS = {
         "incident_dir",
         "gh_login_script",
         "git",
+        "secretary_config",
     },
     "gateway": {
         "gateway_url",
