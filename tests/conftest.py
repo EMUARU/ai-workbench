@@ -1,4 +1,53 @@
+import contextlib
+import importlib.util
+from pathlib import Path
+
 import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+STOP_HOOK = ROOT / ".claude" / "hooks" / "check_on_stop.py"
+PARTIAL_RUN_OPTIONS = (
+    "keyword",
+    "markexpr",
+    "deselect",
+    "ignore",
+    "ignore_glob",
+    "lf",
+    "stepwise",
+    "collectonly",
+    "setuponly",
+    "setupplan",
+)
+
+
+def _stop_hook():
+    spec = importlib.util.spec_from_file_location("check_on_stop_for_pytest", STOP_HOOK)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _is_full_run(config) -> bool:
+    return config.args_source is pytest.Config.ArgsSource.TESTPATHS and not any(
+        config.getoption(name, None) for name in PARTIAL_RUN_OPTIONS
+    )
+
+
+def pytest_sessionstart(session):
+    session.config.stop_hook_mark = ""
+    if _is_full_run(session.config):
+        with contextlib.suppress(Exception):  # a missing git must not break the tests
+            session.config.stop_hook_mark = _stop_hook().fingerprint(ROOT)
+
+
+def pytest_sessionfinish(session, exitstatus):
+    """Tell the Stop hook which version of the files a full green run covered."""
+    mark = getattr(session.config, "stop_hook_mark", "")
+    if exitstatus == 0 and mark:
+        with contextlib.suppress(Exception):
+            hook = _stop_hook()
+            if hook.fingerprint(ROOT) == mark:  # nothing was edited during the run
+                hook.record_tests_passed(ROOT, mark)
 
 
 @pytest.fixture(autouse=True)

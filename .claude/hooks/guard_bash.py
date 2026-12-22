@@ -44,6 +44,10 @@ BLOCK_SECRET = "這個指令碰到登入資料或密鑰檔；代理不得讀取�
 BLOCK_DOWNLOAD = "下載後直接執行的指令不允許；先下載、讀過再決定。"
 BLOCK_LANE = "付費通道只有主人能打開（ADR 0009）。"
 BLOCK_RM = "刪除根目錄、家目錄或整個資料夾的指令不允許。"
+BLOCK_DISCARD = (
+    "git reset --hard 和 git clean 會丟掉救不回來的修改；本專案禁止。"
+    "要復原就用 git revert 或 git stash；真的要丟，請主人自己執行。"
+)
 BLOCK_UNPARSED = "看不懂這個指令的引號，為安全起見擋下；請改寫成較簡單的形式。"
 
 
@@ -166,14 +170,24 @@ def _current_branch(cwd: str | None) -> str | None:
     return out.stdout.strip() or None
 
 
-def _check_git_push(args: list[str], cwd: str | None) -> str | None:
+def _check_git(args: list[str], cwd: str | None) -> str | None:
     # skip git's global options (-C dir, -c key=val, --git-dir=...)
     i = 0
     while i < len(args) and args[i].startswith("-"):
         i += 2 if args[i] in GIT_OPTIONS_WITH_VALUE else 1
-    if i >= len(args) or args[i] != "push":
+    if i >= len(args):
         return None
-    rest = args[i + 1 :]
+    action, rest = args[i], args[i + 1 :]
+    if action == "push":
+        return _check_git_push(rest, cwd)
+    # git accepts shortened long options: --har is --hard
+    hard = any(w.startswith("--ha") and "--hard".startswith(w) for w in rest)
+    if action == "clean" or (action == "reset" and hard):
+        return BLOCK_DISCARD
+    return None
+
+
+def _check_git_push(rest: list[str], cwd: str | None) -> str | None:
     for word in rest:
         if word in ("--force", "--mirror", "--all") or word.startswith("--force="):
             return BLOCK_FORCE
@@ -233,7 +247,7 @@ def _check_simple(words: list[str], cwd: str | None, depth: int) -> str | None:
     # git anywhere in the command line, also behind wrappers like `attribution run ... --`
     for k, word in enumerate(words):
         if _program(word) == "git":
-            reason = _check_git_push(words[k + 1 :], cwd)
+            reason = _check_git(words[k + 1 :], cwd)
             if reason:
                 return reason
     flags = [a for a in args if a.startswith("-")]

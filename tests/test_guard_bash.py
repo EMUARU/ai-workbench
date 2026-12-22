@@ -185,3 +185,43 @@ def test_settings_wire_the_hook_and_forbid_bypass_mode():
     # failIfUnavailable would stop Claude Code from starting on native Windows,
     # where the sandbox does not exist (docs/agent-permissions.md).
     assert "failIfUnavailable" not in settings["sandbox"]
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git reset --hard",
+        "git reset --hard HEAD~1",
+        "git reset HEAD~1 --hard",
+        "git reset --har",  # git accepts shortened long options
+        "git -C sub reset --hard",
+        "bash -c 'git reset --hard'",
+        "git clean -fd",
+        "git clean -n",
+        "git -c clean.requireForce=false clean",
+    ],
+)
+def test_commands_that_discard_unsaved_work_are_blocked(command):
+    assert guard.check(command, None) == guard.BLOCK_DISCARD
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git reset --soft HEAD~1",
+        "git reset HEAD app.py",
+        "git commit -m 'explain git reset --hard'",
+        "git log --grep=clean",
+        "git checkout clean",
+    ],
+)
+def test_neighbours_of_the_discard_commands_stay_allowed(command):
+    assert guard.check(command, None) is None
+
+
+def test_settings_deny_the_discard_commands_instead_of_asking():
+    text = (ROOT / ".claude" / "settings.json").read_text(encoding="utf-8")
+    rules = json.loads(text)["permissions"]
+    for start in ("Bash(git reset --hard", "Bash(git clean"):
+        assert any(r.startswith(start) for r in rules["deny"])
+        assert not any(r.startswith(start) for r in rules["ask"])
