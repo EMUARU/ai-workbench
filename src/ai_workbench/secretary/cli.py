@@ -374,7 +374,7 @@ def _look_after_pushes(system: System, cfg: SecretaryConfig, stop: threading.Eve
     """Until the watcher ends: every 2 minutes, send what the phone is owed."""
     while not stop.is_set():
         try:
-            outbox.flush(cfg, system)
+            outbox.tend(cfg, system)
         except Exception as exc:  # noqa: BLE001 - the watcher itself must never die
             print(f"outbox failed: {exc!r}", file=sys.stderr, flush=True)
         stop.wait(FLUSH_EVERY_S)
@@ -480,7 +480,7 @@ def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[in
 
     if args.cmd in ("checkin", "brief"):
         if args.cmd == "brief" or args.notify:
-            outbox.flush(cfg, system)  # what an earlier process left unfinished goes first
+            outbox.tend(cfg, system)  # what an earlier process left unfinished goes first
         # The watcher, the agent's reply and the briefs are separate processes: each
         # load-decide-save holds the lock. Slow work (sources, OpenClaw) stays outside it.
         items = collect(system, cfg, now)
@@ -501,6 +501,7 @@ def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[in
                     title = push.brief_title(args.kind, who)
                     sec.arm(res["batch"], title, 3, res["markdown"])
                     sec.supersede(args.kind, res["batch"])
+                    sec.carry_work(res["batch"], items)
             sec.state.save(state_path)
         if args.cmd == "brief":
             return 0, res["markdown"]
@@ -621,6 +622,7 @@ def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[in
                 ), f"{t.id} 驗收{'通過' if ev['passed'] else '沒過，退回'}：{ev['why']}"
             elif args.action == "deliver":
                 t = store.deliver(args.id, args.where, local_now)
+                outbox.tend(cfg, system)
             elif args.action == "reopen":
                 t = store.reopen(args.id, local_now, args.why)
             elif args.action == "accept":

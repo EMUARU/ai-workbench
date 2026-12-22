@@ -15,6 +15,7 @@ docs/proofs/outbox.md.
 
 from __future__ import annotations
 
+import sqlite3
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -23,6 +24,7 @@ from ai_workbench.secretary import push
 from ai_workbench.secretary.config import SecretaryConfig
 from ai_workbench.secretary.engine import Secretary, State
 from ai_workbench.secretary.prep import locked
+from ai_workbench.secretary.work import Task, WorkStore
 
 # ntfy shows a message to pollers some seconds after accepting it, and a request we lost
 # sight of may still be on its way: "not there" counts only after this long.
@@ -71,6 +73,67 @@ def reply(cfg: SecretaryConfig, system: System, batch: str, text: str = "") -> s
     return "已存好；推播還沒成功，背景會再送，不用重做"
 
 
+def _evidence(t: Task) -> str:
+    """What the owner needs to check the work. No command arguments: they can hold paths
+    or tokens (review F13); ``work show`` has them."""
+    ev = t.evidence[-1]
+    checks = "、".join(f"第 {n} 項結束碼 {r['rc']}" for n, r in enumerate(ev["checks"], 1))
+    return "\n".join(
+        (
+            f"{t.id} 做好了，等你確認：{t.goal}",
+            f"- 位置：{t.where}",
+            f"- 驗收全過：{checks}",
+            f"- 產出 SHA-256：{t.digest or '（沒有指定產出檔）'}",
+            f"- 驗收時間：{ev['at']}",
+        )
+    )
+
+
+def _work_batch(t: Task) -> str:
+    return f"work-{t.id}-{t.evidence[-1]['run'][:12]}"
+
+
+def announce_work(cfg: SecretaryConfig, system: System) -> None:
+    """Owe one push for each delivered piece of work the owner has not heard about.
+
+    Read from the work record, not from the ``deliver`` command, so a command that died
+    right after recording the delivery is made up for by the next run."""
+    if not push.enabled(cfg):
+        return
+    state, now = _load(cfg), system.now()
+    if not state.work_since:
+        _edit(cfg, lambda sec: sec.watch_work(now))
+    try:
+        tasks = WorkStore(cfg.work_file).snapshot().tasks.values()
+    except (OSError, ValueError, sqlite3.Error):
+        return  # the brief already reports an unreadable record
+    done = [t for t in tasks if t.state == "delivered" and not t.problems and t.evidence]
+    known = state.pending.keys() | state.sent.keys()
+    for t in done:
+        try:
+            if (batch := _work_batch(t)) in known or t.id in state.carried:
+                continue
+            since = datetime.fromisoformat(t.history[-1]["at"])
+            args = (batch, t.id, push.work_title(cfg, t.id), _evidence(t), since, now)
+            _edit(cfg, lambda sec, args=args: sec.announce(*args))
+        except (ValueError, TypeError, KeyError, IndexError):
+            continue  # one odd record must not hold up the others; the brief lists it
+
+
+def _answered(cfg: SecretaryConfig, tid: str) -> bool | None:
+    """Has the owner already said yes to this work? None: the record cannot be read now."""
+    try:
+        return WorkStore(cfg.work_file).get(tid).state == "accepted"
+    except (OSError, ValueError, KeyError, sqlite3.Error):
+        return None
+
+
+def tend(cfg: SecretaryConfig, system: System) -> list[str]:
+    """One look at everything the phone is still owed."""
+    announce_work(cfg, system)
+    return flush(cfg, system)
+
+
 def flush(cfg: SecretaryConfig, system: System) -> list[str]:
     """Push everything that is due. Returns the batches ntfy accepted."""
     if not push.enabled(cfg):
@@ -105,6 +168,12 @@ def _push_one(cfg: SecretaryConfig, system: System, batch: str) -> bool:
             return _edit(cfg, lambda sec: sec.pushed(batch, system.now()))
         if waited < (ASK_FOR if there is None else SETTLE):
             return False
+    if info.get("work"):  # looked up last: asking ntfy took time too
+        answered = _answered(cfg, info["work"])
+        if answered:
+            _edit(cfg, lambda sec: sec.cancel(batch, "老闆已經確認"))
+        if answered is not False:  # unknown: the next round asks again
+            return False
     if not _edit(cfg, lambda sec: sec.push_begins(batch, system.now())):
         return False
     body = "" if info.get("result_at") else NOT_READY
@@ -121,6 +190,8 @@ def _push_one(cfg: SecretaryConfig, system: System, batch: str) -> bool:
 def _stage(info: dict) -> str:
     if info.get("accepted_at"):
         return "ntfy 已接受推播"
+    if info.get("cancelled"):
+        return f"不用推播了（{info['cancelled']}）"
     if info.get("push_at"):
         return "推播送出過，還不確定有沒有收到"
     if info.get("result_at"):

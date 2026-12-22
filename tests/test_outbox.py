@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -23,11 +24,13 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from ai_workbench.doctor.system import CmdResult
-from ai_workbench.secretary import engine, outbox, push
+from ai_workbench.secretary import cli as cli_module
+from ai_workbench.secretary import engine, outbox, prep, push
 from ai_workbench.secretary.cli import run
 from ai_workbench.secretary.config import SecretaryConfig
 from ai_workbench.secretary.engine import State
 from ai_workbench.secretary.notify import event_command
+from ai_workbench.secretary.work import WorkStore
 
 NOON = datetime(2026, 12, 11, 4, 0, tzinfo=UTC)  # 12:00 Taipei
 MIN = timedelta(minutes=1)
@@ -42,7 +45,7 @@ class Sys:
     def now(self):
         return self.t
 
-    def run(self, cmd, timeout_s):
+    def run(self, cmd, timeout_s, cwd=None):
         self.handed += 1
         return CmdResult(self.rc)
 
@@ -241,16 +244,16 @@ def _watch(cfg, start, rounds=6):
             if k and state.told and not state.pending:
                 return  # a check-in found nothing to add: the rest would be the same
         else:
-            outbox.flush(cfg, Sys(now))
+            outbox.tend(cfg, Sys(now))
 
 
-@pytest.mark.parametrize("kill_at", range(1, 7))
+@pytest.mark.parametrize("kill_at", range(1, 9))
 def test_killed_during_the_check_in(tmp_path, server, kill_at):
-    # save, hand-off to OpenClaw; 5 and 6 are past the end: nothing is killed
+    # save "looking since", save, hand-off to OpenClaw; 7 and 8 are past the end
     url, got = server
     cfg = _cfg(tmp_path, url)
     _overdue(cfg)
-    assert _killed(cfg, tmp_path, NOON, kill_at, "checkin", "--notify") == (kill_at <= 4)
+    assert _killed(cfg, tmp_path, NOON, kill_at, "checkin", "--notify") == (kill_at <= 6)
     _watch(cfg, NOON + 2 * MIN)
     assert len(got) == 1
     assert _state(cfg).told and not _state(cfg).pending
@@ -648,6 +651,216 @@ def test_outbox_starts_with_what_rang_last(cfg, ntfy):
     assert first in run(["outbox", "--last", "1"], Sys(), cfg)[1]
 
 
+# --- finished work (#50): one push per delivery, inside the daily cap ------------
+
+
+def _verified(cfg, now=NOON) -> str:
+    out = run(["work", "add", "修好 MLAS 測試", "--check", "check --token abc"], Sys(now), cfg)[1]
+    tid = out.split("：")[0].split()[-1]
+    run(["work", "start", tid, "--executor", "codex"], Sys(now), cfg)
+    run(["work", "executed", tid], Sys(now), cfg)
+    assert run(["work", "verify", tid], Sys(now), cfg)[0] == 0
+    return tid
+
+
+def _deliver(cfg, tid, now=NOON):
+    return run(["work", "deliver", tid, "--where", "https://example.com/pr/7"], Sys(now), cfg)
+
+
+@pytest.fixture
+def calm(tmp_path):
+    return _cfg(tmp_path)  # nothing else to tell
+
+
+def test_delivered_work_pushes_once_and_keeps_the_evidence_at_home(calm, ntfy):
+    tid = _verified(calm)
+    assert ntfy.got == []
+    _deliver(calm, tid)
+    _watch(calm, NOON + 2 * MIN)
+    (sent,) = ntfy.got
+    assert sent["title"] == f"祕書：{tid} 做好了，等你確認"
+    assert "MLAS" not in json.dumps(sent, ensure_ascii=False) and "example" not in str(sent)
+    text = run(["outbox", "--last", "1"], Sys(), calm)[1]
+    assert "https://example.com/pr/7" in text and "第 1 項結束碼 0" in text
+    assert "SHA-256" in text and "abc" not in text
+
+
+@pytest.mark.parametrize("kill_at", range(1, 12))
+def test_killed_while_delivering_work(tmp_path, server, kill_at):
+    # save "looking since", save notice, save "push begun", push, save "accepted"; 11 is
+    # past the end. The
+    # delivery itself is one SQLite transaction before all of these.
+    url, got = server
+    cfg = _cfg(tmp_path, url)
+    tid = _verified(cfg)
+    argv = ("work", "deliver", tid, "--where", "pr/7")
+    assert _killed(cfg, tmp_path, NOON, kill_at, *argv) == (kill_at <= 10)
+    _watch(cfg, NOON + 2 * MIN)
+    assert len(got) == 1 and tid in got[0]["title"]
+
+
+def test_work_never_exceeds_the_daily_cap_and_the_brief_has_the_rest(calm, ntfy):
+    for _ in range(5):
+        _deliver(calm, _verified(calm))
+    _watch(calm, NOON + 2 * MIN)
+    assert len(ntfy.got) == calm.max_interrupts_per_day == 3
+    assert run(["brief"], Sys(NOON + 60 * MIN), calm)[1].count("做好了，等你確認") == 5
+
+
+def test_urgent_items_and_work_share_one_budget(cfg, ntfy):
+    cfg.max_interrupts_per_day = 1
+    batch = _checkin(cfg, Sys())["batch"]
+    run(["reply", batch], Sys(NOON + MIN), cfg)
+    _deliver(cfg, _verified(cfg))
+    _watch(cfg, NOON + 2 * MIN)
+    assert [m["sequence_id"] for m in ntfy.got] == [batch]
+
+
+def _deliver_and_die(cfg, tid, now, monkeypatch):
+    with monkeypatch.context() as mp:
+        mp.setattr(outbox, "announce_work", lambda *a: None)
+        _deliver(cfg, tid, now)
+
+
+def test_a_brief_that_never_ran_does_not_count_as_told(calm, ntfy, monkeypatch):
+    """Review 1: delivered 20:00, laptop asleep over the 21:00 brief, back 21:02."""
+    eight = datetime(2026, 12, 11, 12, 0, tzinfo=UTC)
+    _deliver_and_die(calm, _verified(calm, eight), eight, monkeypatch)
+    outbox.tend(calm, Sys(eight + 62 * MIN))
+    assert len(ntfy.got) == 1
+
+
+def test_work_a_brief_showed_is_not_pushed_again(calm, ntfy, monkeypatch):
+    _deliver_and_die(calm, _verified(calm), NOON, monkeypatch)
+    monkeypatch.setattr(outbox, "announce_work", lambda *a: None)
+    out = run(["brief", "--kind", "evening"], Sys(NOON + MIN), calm)[1]
+    monkeypatch.undo()
+    monkeypatch.setattr(push, "SEND", ntfy.send)
+    monkeypatch.setattr(push, "FETCH", ntfy.fetch)
+    assert "做好了，等你確認" in out
+    for k in range(20):
+        outbox.tend(calm, Sys(NOON + (2 + 2 * k) * MIN))
+    assert [m["title"] for m in ntfy.got] == ["祕書：晚間收尾"]
+
+
+def test_work_the_brief_had_no_room_for_still_rings(calm, ntfy):
+    """Review 2: a brief shows 15 rows per source."""
+    tids = [_verified(calm) for _ in range(16)]
+    ntfy.mode = "down"
+    calm.max_interrupts_per_day = 1  # one is owed, the brief takes 15
+    for tid in tids:
+        _deliver(calm, tid)
+    run(["brief"], Sys(NOON + MIN), calm)
+    (listed,) = [i["lists"] for i in _state(calm).pending.values() if "lists" in i]
+    assert len(listed) == 15
+    ntfy.mode = "ok"
+    calm.max_interrupts_per_day = 3
+    outbox.tend(calm, Sys(NOON + 5 * MIN))
+    (left,) = set(tids) - set(listed)
+    assert [m["title"] for m in ntfy.got] == [f"祕書：{left} 做好了，等你確認"]
+
+
+def test_work_delivered_at_night_waits_for_the_morning(calm, ntfy):
+    night = datetime(2026, 12, 11, 17, 0, tzinfo=UTC)  # 01:00
+    _deliver(calm, _verified(calm, night), night)
+    outbox.tend(calm, Sys(night + 60 * MIN))
+    assert ntfy.got == []
+    outbox.tend(calm, Sys(night + 7 * 60 * MIN))  # 08:00
+    assert len(ntfy.got) == 1
+
+
+def test_work_accepted_while_the_push_waited_does_not_ring(calm, ntfy):
+    """Review 3"""
+    tid = _verified(calm)
+    ntfy.mode = "refuse"
+    _deliver(calm, tid)
+    run(["work", "accept", tid, "--ref", "chat"], Sys(NOON + MIN), calm)
+    ntfy.mode = "ok"
+    outbox.tend(calm, Sys(NOON + 10 * MIN))
+    assert ntfy.got == [] and not _state(calm).pending
+    assert "不用推播了" in run(["outbox"], Sys(), calm)[1]
+
+
+def test_a_brief_ends_a_work_push_that_kept_failing(calm, ntfy):
+    """Review 4"""
+    ntfy.mode = "refuse"
+    _deliver(calm, _verified(calm))
+    run(["brief"], Sys(NOON + MIN), calm)
+    ntfy.mode = "ok"
+    outbox.tend(calm, Sys(NOON + 20 * MIN))
+    assert [m["title"] for m in ntfy.got] == ["祕書：晨報"]
+
+
+def test_a_brief_during_the_push_does_not_lose_track_of_it(calm, ntfy, monkeypatch):
+    def send(*a):
+        monkeypatch.setattr(push, "SEND", ntfy.send)
+        run(["brief"], Sys(NOON + MIN), calm)
+        return ntfy.send(*a)
+
+    tid = _verified(calm)
+    monkeypatch.setattr(outbox, "flush", lambda *a: [])
+    _deliver(calm, tid)
+    monkeypatch.undo()
+    monkeypatch.setattr(prep, "LOCK_WAIT_S", 0.05)
+    monkeypatch.setattr(push, "FETCH", ntfy.fetch)
+    monkeypatch.setattr(push, "SEND", send)
+    outbox.tend(calm, Sys(NOON))
+    (work,) = [i for i in _state(calm).sent.values() if i.get("work")]
+    assert work["accepted_at"]
+
+
+def test_old_deliveries_do_not_all_ring_after_the_update(calm, ntfy, monkeypatch):
+    _deliver_and_die(calm, _verified(calm), NOON, monkeypatch)
+    outbox.tend(calm, Sys(NOON + 25 * 60 * MIN))
+    assert ntfy.got == []
+
+
+def test_one_odd_work_record_does_not_hold_up_the_rest(calm, ntfy, monkeypatch):
+    """Review 7"""
+    bad, good = _verified(calm), _verified(calm)
+    _deliver_and_die(calm, bad, NOON, monkeypatch)
+    _deliver_and_die(calm, good, NOON, monkeypatch)
+    real = WorkStore.snapshot
+
+    def snapshot(self):
+        snap = real(self)
+        snap.tasks[bad].history[-1]["at"] = "yesterday"
+        return snap
+
+    monkeypatch.setattr(WorkStore, "snapshot", snapshot)
+    outbox.tend(calm, Sys(NOON + MIN))
+    assert [good in m["title"] for m in ntfy.got] == [True]
+
+
+def test_a_delivery_without_a_time_zone_is_refused(calm):
+    from ai_workbench.secretary import work
+
+    tid = _verified(calm)
+    snap = WorkStore(calm.work_file).snapshot()
+    run_id = snap.tasks[tid].evidence[-1]["run"]
+    ev = {"op": "deliver", "id": tid, "where": "x", "run": run_id, "at": "2026-12-11T12:00:00"}
+    work.apply(snap.tasks, ev)
+    assert snap.tasks[tid].state == "verified" and "時區" in snap.tasks[tid].problems[0]
+
+
+def test_accepted_work_is_not_announced(calm, ntfy):
+    calm.ntfy_enabled = False
+    tid = _verified(calm)
+    _deliver(calm, tid)
+    run(["work", "accept", tid, "--ref", "chat"], Sys(), calm)
+    calm.ntfy_enabled = True
+    outbox.tend(calm, Sys(NOON + MIN))
+    assert ntfy.got == []
+
+
+def test_a_broken_work_record_does_not_stop_other_pushes(cfg, ntfy):
+    Path(cfg.work_file).write_text("not a database", encoding="utf-8")
+    batch = _checkin(cfg, Sys())["batch"]
+    run(["reply", batch], Sys(NOON + MIN), cfg)
+    outbox.tend(cfg, Sys(NOON + 2 * MIN))
+    assert len(ntfy.got) == 1
+
+
 # --- found in the recheck of #110 -----------------------------------------------
 
 
@@ -760,3 +973,151 @@ def test_only_the_very_urgent_rings_at_night_on_the_normal_budget(cfg, ntfy, urg
     assert _state(cfg).pending[batch]["kind"] == "normal"
     outbox.flush(cfg, Sys(late + 12 * MIN))
     assert len(ntfy.got) == rings
+
+
+# --- found in the recheck of #111 -----------------------------------------------
+
+
+def test_work_counts_from_the_first_look_even_without_any_work(calm, ntfy, monkeypatch):
+    """Delivered an hour after push was turned on; the laptop slept until the next day."""
+    outbox.tend(calm, Sys())
+    later = NOON + 60 * MIN
+    _deliver_and_die(calm, _verified(calm, later), later, monkeypatch)
+    outbox.tend(calm, Sys(NOON + 27 * 60 * MIN))
+    assert len(ntfy.got) == 1
+
+
+@pytest.mark.parametrize("by_brief", [False, True])
+def test_work_waiting_weeks_for_a_yes_rings_once(calm, ntfy, monkeypatch, by_brief):
+    tid = _verified(calm)
+    if by_brief:
+        _deliver_and_die(calm, tid, NOON, monkeypatch)
+        with monkeypatch.context() as mp:
+            mp.setattr(outbox, "announce_work", lambda *a: None)
+            run(["brief"], Sys(NOON + MIN), calm)
+            outbox.flush(calm, Sys(NOON + 12 * MIN))
+    else:
+        _deliver(calm, tid)
+    assert len(ntfy.got) == 1
+    for day in range(1, 40):
+        _checkin(calm, Sys(NOON + day * 24 * 60 * MIN))  # drops what is over two weeks old
+        outbox.tend(calm, Sys(NOON + day * 24 * 60 * MIN))
+    assert not any(tid in batch for batch in _state(calm).sent)
+    assert len(ntfy.got) == 1
+
+
+def test_an_unreadable_work_record_holds_the_push(calm, ntfy, monkeypatch):
+    """Not knowing whether the owner said yes is not a no."""
+    tid = _verified(calm)
+    ntfy.mode = "refuse"
+    _deliver(calm, tid)
+    ntfy.mode = "ok"
+
+    def locked_out(self):
+        raise sqlite3.OperationalError("database is locked")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(WorkStore, "snapshot", locked_out)
+        outbox.tend(calm, Sys(NOON + 10 * MIN))
+        assert ntfy.got == [] and _state(calm).pending
+    outbox.tend(calm, Sys(NOON + 12 * MIN))
+    assert len(ntfy.got) == 1
+
+
+def test_a_yes_while_ntfy_is_asked_stops_the_push(calm, ntfy, monkeypatch):
+    tid = _verified(calm)
+    ntfy.mode = "down"
+    _deliver(calm, tid)
+    ntfy.mode = "ok"
+
+    def fetch(*a):
+        run(["work", "accept", tid, "--ref", "chat"], Sys(NOON + 5 * MIN), calm)
+        return ntfy.fetch(*a)
+
+    monkeypatch.setattr(push, "FETCH", fetch)
+    outbox.tend(calm, Sys(NOON + 5 * MIN))
+    assert ntfy.got == [] and not _state(calm).pending
+
+
+@pytest.mark.parametrize("announced", [False, True])
+def test_work_only_a_replaced_brief_listed_still_rings(calm, ntfy, monkeypatch, announced):
+    """The second brief replaces the first and has no room for (or cannot read) the work."""
+    tid = _verified(calm)
+    if announced:
+        ntfy.mode = "refuse"
+        _deliver(calm, tid)
+        ntfy.mode = "ok"
+    else:
+        _deliver_and_die(calm, tid, NOON, monkeypatch)
+    items = [engine.Item("work", tid, "做好了", engine.Urgency.INFO)]
+    other = [engine.Item("commitment", "x", "別的事", engine.Urgency.NORMAL)]
+    for at, shown in ((NOON + MIN, items), (NOON + 2 * MIN, other)):
+        with monkeypatch.context() as mp:
+            mp.setattr(cli_module, "collect", lambda *a, shown=shown: shown)
+            mp.setattr(outbox, "tend", lambda *a: [])
+            run(["brief"], Sys(at), calm)
+    for k in range(10):
+        outbox.tend(calm, Sys(NOON + (4 + 2 * k) * MIN))
+    titles = [m["title"] for m in ntfy.got]
+    assert titles == [f"祕書：{tid} 做好了，等你確認", "祕書：晨報"]
+    assert _state(calm).fired["2026-12-11"]["normal"] == 1  # paid for once
+
+
+def test_work_the_replacing_brief_lists_too_does_not_ring(calm, ntfy, monkeypatch):
+    _deliver_and_die(calm, _verified(calm), NOON, monkeypatch)
+    with monkeypatch.context() as mp:
+        mp.setattr(outbox, "tend", lambda *a: [])
+        for k in (1, 2):
+            run(["brief"], Sys(NOON + k * MIN), calm)
+    for k in range(10):
+        outbox.tend(calm, Sys(NOON + (4 + 2 * k) * MIN))
+    assert [m["title"] for m in ntfy.got] == ["祕書：晨報"]
+
+
+def test_a_brief_dropped_with_push_off_does_not_count_as_told(calm, ntfy, monkeypatch):
+    _deliver_and_die(calm, _verified(calm), NOON, monkeypatch)
+    with monkeypatch.context() as mp:
+        mp.setattr(outbox, "tend", lambda *a: [])
+        run(["brief"], Sys(NOON + MIN), calm)
+    calm.ntfy_enabled = False
+    _checkin(calm, Sys(NOON + 200 * MIN))  # nobody replied: the brief is dropped
+    calm.ntfy_enabled = True
+    outbox.tend(calm, Sys(NOON + 202 * MIN))
+    assert ["做好了" in m["title"] for m in ntfy.got] == [True]
+
+
+# --- found in the last check of #111 --------------------------------------------
+
+
+def test_work_refused_before_push_was_turned_off_rings_when_it_is_back(calm, ntfy):
+    ntfy.mode = "refuse"
+    _deliver(calm, _verified(calm))
+    ntfy.mode, calm.ntfy_enabled = "ok", False
+    _checkin(calm, Sys(NOON + 200 * MIN))  # past ack_timeout_min
+    assert _state(calm).carried == {} and ntfy.got == []
+    calm.ntfy_enabled = True
+    outbox.tend(calm, Sys(NOON + 202 * MIN))
+    outbox.tend(calm, Sys(NOON + 204 * MIN))
+    assert len(ntfy.got) == 1
+
+
+@pytest.mark.parametrize("announced", [False, True])
+def test_a_brief_ntfy_keeps_refusing_does_not_hold_up_its_work(calm, ntfy, monkeypatch, announced):
+    tid = _verified(calm)
+    ntfy.mode = "refuse"
+    if announced:
+        _deliver(calm, tid)
+    else:
+        _deliver_and_die(calm, tid, NOON, monkeypatch)
+    with monkeypatch.context() as mp:
+        mp.setattr(outbox, "tend", lambda *a: [])
+        run(["brief"], Sys(NOON + MIN), calm)
+    ntfy.mode = "ok"
+
+    def send(url, data, *rest):
+        return 400 if "晨報" in json.loads(data)["title"] else ntfy.send(url, data, *rest)
+
+    monkeypatch.setattr(push, "SEND", send)
+    for k in range(30):
+        outbox.tend(calm, Sys(NOON + (3 + 2 * k) * MIN))
+    assert [m["title"] for m in ntfy.got] == [f"祕書：{tid} 做好了，等你確認"]

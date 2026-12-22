@@ -37,6 +37,7 @@ from ai_workbench.secretary.model import Item, Urgency
 
 TOLD_KEEP_DAYS = 14
 BRIEF_ROWS_PER_SOURCE = 15
+REFUSALS_TO_LET_GO = 4  # of a brief's push, about 14 minutes: its work then rings by itself
 
 SOURCE_TITLES = {
     "decision": "等你決定（已準備好）",
@@ -66,6 +67,11 @@ def _batch_ok(info: object) -> bool:
     fps = info.get("fps")
     if not (isinstance(fps, list) and all(isinstance(fp, str) for fp in fps)):
         return False
+    lists = info.get("lists", [])
+    if not (isinstance(lists, list) and all(isinstance(tid, str) for tid in lists)):
+        return False
+    if not isinstance(info.get("work", ""), str) or type(info.get("refusals", 0)) is not int:
+        return False
     times = ("result_at", "push_at", "push_first", "push_end", "retry_at", "accepted_at")
     if not all(_time_ok(info[k]) for k in times if k in info):
         return False
@@ -90,6 +96,10 @@ class State:
     # local date -> {"normal": n, "critical": n}: delivered check-ins (interruption cap)
     fired: dict[str, dict[str, int]] = field(default_factory=dict)
     sent: dict[str, dict] = field(default_factory=dict)  # finished batches, for `outbox`
+    # Delivered work the owner was told about, by its own push or in a brief that rang:
+    # task id -> when. Kept for good (a task is delivered once), unlike ``sent``.
+    carried: dict[str, str] = field(default_factory=dict)
+    work_since: str = ""  # work delivered before this is left to the briefs
 
     @classmethod
     def load(cls, path: Path) -> State:
@@ -101,6 +111,8 @@ class State:
             pending=_batches(data.get("pending", {})),
             fired=data.get("fired", {}),
             sent=_batches(data.get("sent", {})),
+            carried=data.get("carried", {}),
+            work_since=data.get("work_since", ""),
         )
 
     def save(self, path: Path) -> None:
@@ -167,6 +179,8 @@ class Secretary:
         for batch, info in list(self.state.pending.items()):
             if info.get("title") and push.enabled(self.cfg):
                 continue  # owes a push: it ends only when that push is accepted
+            if info.get("work"):  # push is off, and there is no chat reply to count instead
+                continue  # rings once push is back on, unless the owner has said yes by then
             if now - datetime.fromisoformat(info["at"]) <= limit:
                 continue
             if info.get("result_at"):  # push was turned off after the reply was saved
@@ -182,14 +196,17 @@ class Secretary:
         self.state.sent = {
             b: i for b, i in self.state.sent.items() if datetime.fromisoformat(i["at"]) >= cutoff
         }
+        # `carried` stays: work can wait for the owner's yes for longer than that.
         oldest = self._day(cutoff)
         self.state.fired = {d: n for d, n in self.state.fired.items() if d >= oldest}
 
     def _pending_fps(self) -> set[str]:
         return {fp for info in self.state.pending.values() for fp in info["fps"]}
 
-    def _open_batch(self, prefix: str, items: list[Item], now: datetime, kind: str = "") -> str:
-        batch = f"{prefix}-{now.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
+    def _open_batch(
+        self, prefix: str, items: list[Item], now: datetime, kind: str = "", batch: str = ""
+    ) -> str:
+        batch = batch or f"{prefix}-{now.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
         self.state.pending[batch] = {
             "at": now.isoformat(timespec="seconds"),
             "fps": [i.fingerprint for i in items],
@@ -252,6 +269,61 @@ class Secretary:
             "night": priority >= 5 or info.get("kind") == "critical",
         }
 
+    def announce(
+        self, batch: str, tid: str, title: str, text: str, since: datetime, now: datetime
+    ) -> bool:
+        """Owe one push for task ``tid``, delivered at ``since``; once per ``batch``.
+
+        Not now (asked again later) in quiet hours or when ``max_interrupts_per_day`` is
+        used up, or while a brief that lists it still has to ring; not at all once the
+        owner was told."""
+        self.watch_work(now)
+        if batch in self.state.pending or batch in self.state.sent or tid in self.state.carried:
+            return False
+        if tid in self._listed():
+            return False
+        if since < datetime.fromisoformat(self.state.work_since) or in_quiet_hours(self.cfg, now):
+            return False
+        d, c = self.cfg.max_interrupts_per_day, self.cfg.max_critical_per_day
+        capped = bool(d or c)
+        if capped and self._used(now).get("normal", 0) >= d:
+            return False
+        self._open_batch("", [], now, "normal" if capped else "", batch)
+        self.arm(batch, title, 3, text)
+        self.state.pending[batch]["work"] = tid
+        self.save_result(batch, text, now)
+        return True
+
+    def watch_work(self, now: datetime) -> None:
+        """Delivered work counts from the first look with push on, whether or not there is
+        any yet. Older deliveries were in the briefs, so they do not all ring now."""
+        if not self.state.work_since:
+            start = now - timedelta(days=1)
+            self.state.work_since = start.isoformat(timespec="seconds")
+
+    def carry_work(self, brief: str, items: list[Item]) -> None:
+        """The armed ``brief`` shows these. Finished work among them waits: once the brief
+        rings it needs no push of its own (``pushed``); if the brief is replaced or dropped,
+        its list goes with it and the work rings after all."""
+        rows = _brief_rows(items).get("work", [])[:BRIEF_ROWS_PER_SOURCE]
+        self.state.pending[brief]["lists"] = [i.key for i in rows]
+
+    def _listed(self) -> set[str]:
+        """Work shown by a brief that still has to ring. A brief that ntfy keeps refusing
+        no longer holds up its work."""
+        return {
+            tid
+            for info in self.state.pending.values()
+            if info.get("refusals", 0) < REFUSALS_TO_LET_GO
+            for tid in info.get("lists", [])
+        }
+
+    def cancel(self, batch: str, why: str) -> None:
+        """The push is no longer needed."""
+        info = self.state.pending.pop(batch, None)
+        if info is not None:
+            self.state.sent[batch] = info | {"cancelled": why}
+
     def supersede(self, kind: str, batch: str) -> None:
         """The same brief asked for again before the first was answered: ``batch``, which
         is armed, replaces it, so the phone rings once."""
@@ -284,12 +356,14 @@ class Secretary:
         """Batches whose push should go out now, oldest first."""
         wait = timedelta(minutes=self.cfg.reply_wait_min)
         quiet = in_quiet_hours(self.cfg, now)
+        listed = self._listed()
         rows = [
             (info["at"], batch)
             for batch, info in self.state.pending.items()
             if info.get("title")
             and (info.get("result_at") or now - datetime.fromisoformat(info["at"]) >= wait)
             and (info["night"] or not quiet)
+            and info.get("work") not in listed
             and ("retry_at" not in info or datetime.fromisoformat(info["retry_at"]) <= now)
         ]
         return [batch for _, batch in sorted(rows)]
@@ -321,11 +395,18 @@ class Secretary:
             info.pop("push_first", None)
 
     def pushed(self, batch: str, now: datetime) -> bool:
-        info = self.state.pending.get(batch)
+        info = self.state.pending.get(batch) or self.state.sent.get(batch)
         if info is None:
             return False
-        info["accepted_at"] = now.isoformat(timespec="seconds")
+        stamp = info["accepted_at"] = now.isoformat(timespec="seconds")
         self.ack(batch, now)
+        # Only a push that rang counts for work, for good: its own, or a brief's.
+        lists = info.get("lists", [])
+        for tid in [*lists, info["work"]] if info.get("work") else lists:
+            self.state.carried.setdefault(tid, stamp)
+        for other, owed in list(self.state.pending.items()):
+            if owed.get("work") in lists:
+                self.cancel(other, f"{batch} 已經列出")
         return True
 
     def _budget(self, fresh: list[Item], now: datetime) -> tuple[list[Item], str]:
