@@ -103,7 +103,7 @@ export function createRouter({ config, readSession, readHostConfig, log, now = D
       const ref = `${provider}/${model}`;
       if (outcome !== "completed") {
         if (failureKind !== "aborted") failures.set(ref, { at: now(), runId });
-      } else if (runId && failures.get(ref)?.runId === runId) {
+      } else if (text(runId) && failures.get(ref)?.runId === runId) {
         failures.delete(ref); // the same turn got through on a retry
       }
     },

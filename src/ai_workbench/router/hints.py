@@ -31,6 +31,7 @@ import os
 import sys
 import time
 import tomllib
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -212,16 +213,23 @@ def _write(path: Path, hints: dict[str, Hint], now: datetime) -> None:
         tmp.unlink(missing_ok=True)
 
 
-def refresh(ledger: Path, config: Path, out: Path, now: datetime, tz: str = "Asia/Taipei") -> str:
+def refresh(
+    ledger: Path,
+    config: Path,
+    out: Path,
+    now: datetime | Callable[[], datetime],
+    tz: str = "Asia/Taipei",
+) -> str:
     """Rewrite the hints file from the ledger as it is now. Returns one line for the owner.
 
     Broken settings write an empty file: the chat goes back to its normal model at once
     instead of following the last good hint. Only a failing write raises (``OSError``).
+    Pass a clock as ``now`` so the time is taken after any wait for the lock.
     One refresh at a time, from reading the ledger to replacing the file: otherwise the
     slower of two could put an older hint back.
     """
     with locked(out):
-        return _refresh(ledger, config, out, now, tz)
+        return _refresh(ledger, config, out, now() if callable(now) else now, tz)
 
 
 def _refresh(ledger: Path, config: Path, out: Path, now: datetime, tz: str) -> str:
@@ -258,7 +266,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--out", required=True, help="route-hints.json the OpenClaw plugin reads")
     p.add_argument("--tz", default="Asia/Taipei")
     a = p.parse_args(argv)
-    print(refresh(Path(a.ledger), Path(a.config), Path(a.out), datetime.now(UTC), a.tz))
+    print(refresh(Path(a.ledger), Path(a.config), Path(a.out), lambda: datetime.now(UTC), a.tz))
     return 0
 
 

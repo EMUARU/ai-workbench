@@ -160,8 +160,8 @@ test("a failing model is left alone for the cooldown", async () => {
   assert.equal(await r.resolve(CTX), undefined);
   clock = NOW + 10 * MIN;
   assert.deepEqual(await r.resolve(CTX), TO_CLAUDE);
-  call({ outcome: "error", runId: undefined });
-  call({ outcome: "completed", runId: undefined }); // cannot be told to be the same turn
+  call({ outcome: "error", runId: " " });
+  call({ outcome: "completed", runId: " " }); // cannot be told to be the same turn
   assert.equal(await r.resolve(CTX), undefined);
   clock = NOW + 20 * MIN;
   call({ outcome: "error" });

@@ -42,7 +42,7 @@ from __future__ import annotations
 import math
 import tomllib
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from ai_workbench.router import usage
@@ -244,24 +244,44 @@ class Quota:
     reset_at: datetime | None = None
     read_at: datetime | None = None  # when the reading was taken (known readings only)
     bad_time: bool = False  # unknown because a time is wrong: may hide a full window
+    used_up: bool = False  # with bad_time: one of the readings in doubt says it is full
 
 
-def _latest(readings: list[tuple[datetime | None, dict]]) -> tuple[datetime, dict] | None:
-    """The newest reading, or None when a wrong time leaves that in doubt.
+def _newest(readings: list[tuple[datetime | None, dict]]) -> tuple[list, bool]:
+    """(the rows that matter, whether a wrong time leaves the newest in doubt).
 
-    The ledger only grows, so its order says which row was written last. A row whose time
-    is wrong may be the one that said "used up": it is in doubt until a good reading is
-    written after it, and still is when the clock reaches its time.
+    The ledger only grows, so its order says which row was written last. Without doubt the
+    first row returned is the newest. A row whose time is wrong may be the one that said
+    "used up", so there is doubt when such a row was written last, or when a row written
+    later claims an earlier time. Only a good reading written after them ends it.
     """
+    # Whole minutes: most writers drop the seconds, so finer order means nothing.
+    times = [t and t.astimezone(UTC).replace(second=0, microsecond=0) for t, _ in readings]
     best = -1
-    for i, (t, _row) in enumerate(readings):
-        if t is not None and (best < 0 or t >= readings[best][0]):
+    for i, t in enumerate(times):
+        if t is not None and (best < 0 or t >= times[best]):
             best = i
-    if best < 0 or readings[-1][0] is None:
-        return None
-    if any(t is not None and readings[best][0] - t > CLOCK_SLACK for t, _ in readings[best + 1 :]):
-        return None
-    return readings[best]
+    if best < 0:
+        return readings, True
+    backwards = any(t is not None for t in times[best + 1 :])  # all of them before ``best``
+    return readings[best:], backwards or times[-1] is None
+
+
+def _in_doubt(rows: list[tuple[datetime | None, dict]], window: str, now: datetime, fresh_for):
+    """What is still certain about a window when the order of its readings is not."""
+    resets = [usage._parse_time(row.get("reset_at", "")) for _, row in rows]
+    if all(reset is not None and reset <= now for reset in resets):
+        return Quota(None, "上次讀數之後已重置，現在不明")
+    full_at = FIVE_HOUR_FULL_PCT if window == "5h" else 100.0
+    for (t, row), reset in zip(rows, resets, strict=True):
+        try:
+            full = full_at <= float(row.get("used_pct") or "nan") <= 100
+        except ValueError:
+            continue
+        # Used up until the reset; without a known reset, as long as the reading is fresh.
+        if full and (reset > now if reset else t is not None and now - t <= fresh_for):
+            return Quota(None, "讀數的時間不對", reset, bad_time=True, used_up=True)
+    return Quota(None, "讀數的時間不對", bad_time=True)
 
 
 def latest_quota(rows: list[dict], now: datetime, stale_hours: float) -> dict:
@@ -277,14 +297,14 @@ def latest_quota(rows: list[dict], now: datetime, stale_hours: float) -> dict:
         windows.setdefault(key, []).append((t, row))
     out = {}
     for key, readings in windows.items():
-        latest = _latest(readings)
-        if latest is None:
-            out[key] = Quota(None, "讀數的時間不對", bad_time=True)
+        limit = min(5.0, stale_hours) if key[1] == "5h" else stale_hours
+        newest, doubt = _newest(readings)
+        if doubt:
+            out[key] = _in_doubt(newest, key[1], now, timedelta(hours=limit))
             continue
-        t, row = latest
+        t, row = newest[0]
         cell = (row.get("used_pct") or "").strip()
         reset = usage._parse_time(row.get("reset_at", ""))
-        limit = min(5.0, stale_hours) if key[1] == "5h" else stale_hours
         try:
             pct = float(cell)
         except ValueError:
@@ -458,9 +478,13 @@ def _hard_limit(provider: str, quotas: dict, rule: ProviderRule, ctx: Context) -
     weekly = quotas.get((provider, "weekly"))
     if weekly is not None and weekly.used_pct is not None and weekly.used_pct >= 100:
         return "本週額度已用完"
+    if weekly is not None and weekly.used_up:
+        return "本週額度已用完（之後的讀數時間不對，不算）"
     five = quotas.get((provider, "5h"))
     if five is not None and five.used_pct is not None and five.used_pct >= FIVE_HOUR_FULL_PCT:
         return f"5 小時額度已用 {five.used_pct:g}%"
+    if five is not None and five.used_up:
+        return "5 小時額度已用完（之後的讀數時間不對，不算）"
     return ""
 
 

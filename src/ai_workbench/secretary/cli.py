@@ -178,7 +178,7 @@ def _refresh_hints(system: System, cfg: SecretaryConfig) -> list[str]:
         return []
     config, out = Path(cfg.router_config), Path(cfg.route_hints)
     try:
-        return [hints.refresh(_ledgers(cfg)[0], config, out, system.now(), cfg.timezone)]
+        return [hints.refresh(_ledgers(cfg)[0], config, out, system.now, cfg.timezone)]
     except OSError as exc:
         return [f"聊天自動選模型的檔案寫不進去（{type(exc).__name__}）"]
 

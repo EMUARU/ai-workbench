@@ -16,6 +16,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from ai_workbench.filelock import locked
 from ai_workbench.router import hints, usage
 from ai_workbench.router.dispatch import (
     FIVE_HOUR_FULL_PCT,
@@ -33,6 +34,7 @@ from ai_workbench.secretary.config import SecretaryConfig
 NOW = datetime(2026, 12, 22, 4, 0, tzinfo=UTC)
 READ = NOW - timedelta(minutes=10)
 RESET = NOW + timedelta(days=3)
+WEEK = timedelta(days=7)
 MODELS = {"chatgpt": "openai/gpt-x", "claude": "anthropic/claude-x"}
 PER_TURN = hints.PerTurn(True, MODELS, {"main": "chat", "private": "private"})
 TOML = """
@@ -318,6 +320,78 @@ def test_a_wrong_time_does_not_become_right_when_the_clock_gets_there():
     assert latest_quota(rows, later, 1)[("chatgpt", "weekly")].used_pct == 92
 
 
+def test_a_row_ahead_of_the_clock_cannot_hide_a_later_used_up_row():
+    """Third GPT review of #113, N5: 4 minutes apart, so inside the clock tolerance."""
+    rows = _rows((NOW + timedelta(minutes=7), "5"), (NOW + timedelta(minutes=3), "100"))
+    for minutes in (3, 7, 20):
+        now = NOW + timedelta(minutes=minutes)
+        quotas = latest_quota(rows, now, 1)
+        assert choose("engineering", quotas, ctx=Context(now=now)).provider is None, minutes
+
+
+def test_readings_in_the_same_minute_follow_the_ledger_order():
+    # A failed read is written with seconds, a good one only with minutes.
+    rows = _rows((NOW + timedelta(seconds=50), "unverified"), (NOW, "12"))
+    now = NOW + timedelta(minutes=1)
+    assert latest_quota(rows, now, 1)[("chatgpt", "weekly")].used_pct == 12
+
+
+FULL = {"weekly": "100", "5h": "99"}
+
+
+def _used_up_then(window, when, reset=None, now=NOW):
+    rows = _rows((READ, FULL[window]), (when, "5"), window=window)
+    if reset is not None:
+        for row in rows:
+            row["reset_at"] = reset.isoformat()
+    other = [r | {"provider": "claude"} for r in _rows((READ, "10"))]
+    if window == "5h":
+        other += _rows((READ, "10"))
+    return latest_quota(rows + other, now, 1)
+
+
+@pytest.mark.parametrize("window", ["weekly", "5h"])
+@pytest.mark.parametrize("when", ["garbage", READ - timedelta(minutes=10), NOW + WEEK])
+@pytest.mark.parametrize("how", ["direct", "override"])
+def test_a_wrong_time_does_not_soften_a_known_hard_limit(window, when, how):
+    """N6: "used up" still stops the owner's direct request, as it does on its own."""
+    quotas = _used_up_then(window, when)
+    ctx = Context(now=NOW)
+    assert choose("chat", quotas, ctx=ctx, **{how: True}).provider == "claude"
+
+
+def test_a_used_up_row_with_a_wrong_time_holds_until_its_reset():
+    rows = _rows((READ, "10"), ("garbage", "100"))
+    rows[1]["reset_at"] = RESET.isoformat()
+    ctx = Context(now=NOW)
+    only = RouterConfig(routes={"chat": ["chatgpt"]})
+    assert choose("chat", latest_quota(rows, NOW, 1), only, ctx=ctx, direct=True).provider is None
+
+
+def test_doubt_without_a_used_up_row_does_not_hold_back_the_owner():
+    quotas = latest_quota(_rows((READ, "10"), ("garbage", "20")), NOW, 1)
+    ctx = Context(now=NOW)
+    assert choose("engineering", quotas, ctx=ctx).provider is None
+    assert choose("engineering", quotas, ctx=ctx, direct=True).provider == "chatgpt"
+
+
+@pytest.mark.parametrize("window", ["weekly", "5h"])
+def test_the_hard_limit_ends_at_the_reset(window):
+    quotas = _used_up_then(window, "garbage", reset=NOW + timedelta(minutes=5))
+    later = _used_up_then(
+        window, "garbage", reset=NOW + timedelta(minutes=5), now=NOW + timedelta(minutes=6)
+    )
+    direct = functools.partial(choose, "chat", ctx=Context(now=NOW), direct=True)
+    assert direct(quotas).provider == "claude"
+    assert direct(later).provider == "chatgpt"
+
+
+def test_a_reset_ends_the_doubt_about_a_five_hour_window():
+    """N7: otherwise one unreadable date could block the account for good."""
+    quotas = _used_up_then("5h", "garbage", reset=NOW - timedelta(minutes=1))
+    assert choose("engineering", quotas, ctx=Context(now=NOW)).provider == "chatgpt"
+
+
 def test_a_clock_a_minute_off_is_fine():
     rows = _rows((NOW + timedelta(minutes=1), "5"))
     assert latest_quota(rows, NOW, 1)[("chatgpt", "weekly")].used_pct == 5
@@ -369,6 +443,20 @@ def test_refresh_writes_one_entry_per_agent(tmp_path):
     assert set(data["agents"]) == {"main", "private"}
     assert "Claude" in note
     assert not list(out.parent.glob("*.tmp"))
+
+
+def test_the_time_is_taken_after_the_wait_for_the_lock(tmp_path):
+    """N8."""
+    out, held = tmp_path / "h.json", []
+
+    def clock():
+        with pytest.raises(TimeoutError), locked(out, wait_s=0):
+            pass
+        held.append(True)
+        return NOW
+
+    hints.refresh(_ledger(tmp_path, _row("chatgpt", 10)), _write(tmp_path, TOML), out, clock)
+    assert held
 
 
 def test_turning_it_off_clears_the_file(tmp_path):

@@ -183,7 +183,9 @@ class Lab:
         for message in history["messages"]:
             if message.get("role") == "user":
                 answer = "nobody"  # only what comes after the last message counts
-            elif message.get("model") != "delivery-mirror":  # OpenClaw's own notices
+            elif (
+                message.get("role") == "assistant" and message.get("model") != "delivery-mirror"
+            ):  # OpenClaw's own notices
                 found = re.search(r"from-(\w+)", json.dumps(message.get("content")))
                 answer = found.group(1) if found else answer
         return answer
