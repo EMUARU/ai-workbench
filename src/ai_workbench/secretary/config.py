@@ -26,9 +26,9 @@ class SecretaryConfig:
     # Both set: rewrite the per-turn route hints after every usage refresh (#88)
     router_config: str = ""
     route_hints: str = ""
-    # Daily copy of the work record; empty: off. data_repo is only used by backup_push.
+    # Daily copy of the work record; empty: off
     backup_dir: str = ""
-    data_repo: str = ""
+    data_repo: str = ""  # only used by backup_push
 
     # [time]
     timezone: str = "Asia/Taipei"
@@ -105,8 +105,7 @@ class SecretaryConfig:
 
     # [backup]
     backup_keep_days: int = 14
-    # An outward action: only with the owner's yes (backup.py, step 3)
-    backup_push: bool = False
+    backup_push: bool = False  # an outward action: only with the owner's yes
 
     # [quota]
     claude_login_renew: bool = False  # renew the Claude Code sign-in before it expires

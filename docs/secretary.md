@@ -117,11 +117,11 @@ secretary work list | show <ID>
 
 設了 `[paths] backup_dir`，背景程序每天做一次；`secretary backup` 立刻做。
 
-1. 用 SQLite 自己的備份功能複製 `work_file`，檢查後留 `backup_keep_days` 天（預設 14）。最新一份不會刪。
+1. 用 SQLite 自己的備份功能複製 `work_file`，檢查後留 `backup_keep_days` 天（預設 14）。最新一份不會刪。紀錄若少了任何一份舊備份已有的內容（例如誤刪後重新開始），就停下並報失敗，不會蓋掉舊備份。
 2. 匯出成 `work-export.jsonl`（放在 `work_file` 旁邊），並當場還原一次比對。還原：`secretary backup --restore <匯出檔> <新檔名>`，不會覆蓋既有檔案。
-3. `backup_push = true` 才會上傳：把 `data_repo` 的 `config/`、`ledger/`、`incidents/`、`secretary/` 送到同一個私有 repo 的 `laptop` 分支。不碰 main、不強制推送，也不動正在用的資料夾。確認不了 repo 是私有的，或內容像登入資料，就不上傳。
+3. `backup_push = true` 才會上傳：把 `data_repo` 的 `config/`、`ledger/`、`incidents/`、`secretary/` 送到同一個私有 repo 的 `laptop` 分支。不碰 main、不強制推送，也不動正在用的資料夾。確認不了 repo 是私有的、裡面有連結，或內容像登入資料（只認得常見格式），就不上傳。
 
-失敗會寫進下一次晨報，下一輪再試。OpenClaw 的狀態、登入和記憶檔不在範圍內（見 `docs/data-boundary.md`）。
+失敗會在下一輪再試；到了晨報還沒恢復，晨報會寫出來，自己恢復的就不提。沒打開上傳時，備份只留在這台電腦：擋得住誤刪和檔案壞掉，擋不住硬碟壞掉。OpenClaw 的狀態、登入和記憶檔不在範圍內（見 `docs/data-boundary.md`）。
 
 ## 安裝（筆電）
 
