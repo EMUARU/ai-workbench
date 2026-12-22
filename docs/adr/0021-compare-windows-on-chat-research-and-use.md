@@ -1,6 +1,6 @@
 # 0021. Compare windows on chat, research and real use, not only on finished issues
 
-- Status: Proposed (2026-12-20; from GPT's two reviews of the repository; the thresholds are defaults for the owner to accept or change)
+- Status: Accepted (2026-12-22; the owner approved merging and said to adjust the thresholds as real cases come up; from GPT's two reviews of the repository)
 - Amends: [0017](0017-zero-based-2027-strategy.md) (Hermes revisit), [0018](0018-boss-layer-above-orca.md) (Orca bot side-by-side trial)
 - Details: [chat and research quality items](../acceptance/chat-and-research-quality.md)
 
