@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 from ai_workbench.doctor.checks import check_gateway, check_secretary
 from ai_workbench.doctor.config import DoctorConfig
 from ai_workbench.doctor.model import Status
-from ai_workbench.doctor.state import DoctorState
+from ai_workbench.doctor.state import DoctorState, save_state
 from ai_workbench.doctor.system import System
 
 
@@ -182,6 +182,7 @@ def _cleanup(ctx: Ctx) -> tuple[bool, str]:
 
 SECRETARY_STARTS_PER_HOUR = 3
 SECRETARY_START_S = 60
+SECRETARY_SETTLE_S = 5  # still there after this long: it did not stop right after starting
 
 
 def _start_secretary(ctx: Ctx) -> tuple[bool, str]:
@@ -195,6 +196,8 @@ def _start_secretary(ctx: Ctx) -> tuple[bool, str]:
     if len(recent) >= SECRETARY_STARTS_PER_HOUR:
         return False, "一小時內已啟動 3 次還是一直結束，不再啟動"
     ctx.state.secretary_starts = [*recent, now.isoformat()]
+    # Saved before the start: if doctor dies while waiting below, the attempt still counts.
+    save_state(Path(ctx.cfg.state_dir) / "state.json", ctx.state)
     # The same interpreter as doctor: both live in one environment, pythonw has no window.
     cmd = [sys.executable, "-m", "ai_workbench.secretary"]
     res = ctx.sys.launch([*cmd, "--config", ctx.cfg.secretary_config, "watch"])
@@ -203,7 +206,10 @@ def _start_secretary(ctx: Ctx) -> tuple[bool, str]:
     start = ctx.sys.monotonic()
     while ctx.sys.monotonic() - start < SECRETARY_START_S:
         if check_secretary(ctx.sys, ctx.cfg, None).status is Status.OK:
-            return True, "已重新啟動"
+            ctx.sys.sleep(SECRETARY_SETTLE_S)
+            if check_secretary(ctx.sys, ctx.cfg, None).status is Status.OK:
+                return True, "已重新啟動"
+            break
         ctx.sys.sleep(1)
     return False, "啟動了但馬上結束"
 

@@ -16,6 +16,8 @@ from ai_workbench.secretary.prep import locked
 
 # A look by ``alive`` holds the lock for a moment; a starting watcher waits that out.
 START_WAIT_S = 5.0
+# Another look holds it for a moment too; only a watcher holds it this long.
+LOOK_S = 0.5
 
 
 def _path(cfg: SecretaryConfig) -> Path:
@@ -31,7 +33,7 @@ def running(cfg: SecretaryConfig) -> Iterator[None]:
 
 def alive(cfg: SecretaryConfig) -> bool:
     try:
-        with locked(_path(cfg), 0):
+        with locked(_path(cfg), LOOK_S):
             return False
     except TimeoutError:
         return True

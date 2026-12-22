@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import threading
+import time
 from datetime import timedelta
 from pathlib import Path
 
@@ -76,13 +78,23 @@ def _doctor(cfg, system, state=None):
     return Doctor(system, cfg, state or DoctorState(), Quiet(), [checks.check_secretary])
 
 
-def test_a_killed_watcher_is_started_again(cfg, laptop):
+def _until_gone(cfg):
+    """On Windows the venv's python is a launcher: its child ends a moment after it."""
+    sec, end = load_config(cfg.secretary_config), time.monotonic() + 20
+    while watcher.alive(sec):
+        assert time.monotonic() < end, "the watcher did not end"
+        time.sleep(0.1)
+
+
+def test_a_killed_watcher_is_started_again(cfg, laptop, monkeypatch):
+    monkeypatch.setattr(playbook, "SECRETARY_SETTLE_S", 0.5)
     doctor = _doctor(cfg, laptop)
     assert doctor.run_once().incidents[0].outcome == "recovered"  # none was running
     assert doctor.run_once().incidents == [] and len(laptop.procs) == 1  # alive: left alone
 
     laptop.procs[0].kill()  # no cleanup of its own
     laptop.procs[0].wait(timeout=10)
+    _until_gone(cfg)
     report = doctor.run_once()
     assert report.incidents[0].symptom == "secretary_down"
     assert report.incidents[0].outcome == "recovered"
@@ -123,6 +135,52 @@ def test_a_watcher_that_keeps_dying_ends_with_the_owner_not_in_a_loop(cfg, tmp_p
     system.skew += timedelta(hours=1)
     _doctor(cfg, system, load_state(path)).run_once()
     assert len(system.procs) == playbook.SECRETARY_STARTS_PER_HOUR + 1  # tries again later
+
+
+def test_a_start_counts_even_if_doctor_dies_while_waiting(cfg):
+    """Review 3"""
+
+    class Dead(BaseException):
+        pass
+
+    class Laptop2(Laptop):
+        def launch(self, cmd):
+            raise Dead
+
+    path = Path(cfg.state_dir) / "state.json"
+    for _ in range(3):
+        with pytest.raises(Dead):
+            _doctor(cfg, Laptop2(), load_state(path)).run_once()
+    assert len(load_state(path).secretary_starts) == 3
+    _doctor(cfg, Laptop2(), load_state(path)).run_once()  # the fourth is not tried
+
+
+def test_a_watcher_that_stops_right_after_starting_is_not_a_repair(cfg, laptop, monkeypatch):
+    """Review 5"""
+    looks = iter([Status.FAIL, Status.OK, Status.FAIL])
+    down = checks.CheckResult("secretary", Status.FAIL, "secretary_down", "x")
+    up = checks.CheckResult("secretary", Status.OK)
+
+    def look(*a):
+        return up if next(looks) is Status.OK else down
+
+    monkeypatch.setattr(playbook, "check_secretary", look)
+    monkeypatch.setattr(playbook, "SECRETARY_SETTLE_S", 0)
+    monkeypatch.setattr(laptop, "launch", lambda cmd: CmdResult(0))
+    doctor = _doctor(cfg, laptop)
+    assert doctor.run_once().incidents[0].outcome == "escalated"
+
+
+def test_looks_at_the_same_time_do_not_take_each_other_for_a_watcher(cfg):
+    """Review 4"""
+    sec, seen = load_config(cfg.secretary_config), []
+    looks = [
+        threading.Thread(target=lambda: seen.extend(watcher.alive(sec) for _ in range(20)))
+        for _ in range(4)
+    ]
+    [t.start() for t in looks]
+    [t.join() for t in looks]
+    assert len(seen) == 80 and not any(seen)
 
 
 def test_an_unreadable_secretary_config_is_named_not_started(cfg, laptop):
