@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import re
 import shutil
@@ -77,6 +78,13 @@ def free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
+
+
+def seconds(text: str) -> float:
+    value = float(text)
+    if not (math.isfinite(value) and value > 0):
+        raise argparse.ArgumentTypeError(f"{text} is not a number of seconds above 0")
+    return value
 
 
 class Lab:
@@ -150,10 +158,10 @@ class Lab:
             time.sleep(min(1, wait_s))
             stopped = self.gateway.poll() is not None  # before reading: nothing is missed
             text = re.sub(r"\x1b\[\d+m", "", log.read_text(encoding="utf-8", errors="replace"))
-            if re.search(r"\[gateway\] ready", text):
-                return
             if stopped:
                 raise RuntimeError("the test Gateway stopped: " + text[-1500:])
+            if re.search(r"\[gateway\] ready", text) and self.gateway.poll() is None:
+                return
         raise RuntimeError(f"the test Gateway was not ready in {wait_s:g} s: " + text[-1500:])
 
     def quota(self, chatgpt: float, claude: float, age_min: float = 0) -> None:
@@ -238,7 +246,7 @@ def main() -> int:
     p.add_argument("--openclaw", required=True, help="openclaw.mjs of the version to test")
     p.add_argument("--node", default=shutil.which("node"), help="node.exe that OpenClaw needs")
     p.add_argument(
-        "--start-wait", type=float, default=300, metavar="S",
+        "--start-wait", type=seconds, default=300, metavar="S",
         help="seconds to wait for the test Gateway (a busy Windows laptop took 117)",
     )  # fmt: skip
     args = p.parse_args()

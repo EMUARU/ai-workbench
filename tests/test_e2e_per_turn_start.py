@@ -45,3 +45,17 @@ def test_a_gateway_that_died_is_reported_at_once(lab):
     with pytest.raises(RuntimeError, match="stopped: .*bad config"):
         lab.start(60)
     assert time.monotonic() - began < 30
+
+
+def test_ready_and_then_gone_is_not_ready(lab):
+    lab.fake("print('[gateway] ready', flush=True)")
+    with pytest.raises(RuntimeError, match="stopped"):
+        lab.start(30)
+
+
+@pytest.mark.parametrize("text", ["0", "-5", "nan", "inf", "soon"])
+def test_a_wait_that_makes_no_sense_is_refused(text, monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["e2e", "--openclaw", "x", f"--start-wait={text}"])
+    with pytest.raises(SystemExit):
+        e2e.main()
+    assert "--start-wait" in capsys.readouterr().err
