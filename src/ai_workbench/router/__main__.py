@@ -122,7 +122,7 @@ def main(argv: list[str] | None = None) -> int:
             args.refused_by,
             quotas,
             profile,
-            cfg,
+            replace(cfg, advisory="off") if lifted else cfg,
             lane,
             spent,
             args.author,

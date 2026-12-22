@@ -585,17 +585,23 @@ def _options(
     return out
 
 
-def _advise(decision: Decision, ctx: Context | None) -> Decision:
+def advisory_now(ctx: Context | None, cfg: RouterConfig) -> str:
+    """Why the platform may only suggest. ``build_context`` applies the "auto" rule; a
+    caller without a context still gets the owner's "on"."""
+    return (ctx.advisory if ctx else "") or ("設定為只給建議" if cfg.advisory == "on" else "")
+
+
+def _advise(decision: Decision, ctx: Context | None, cfg: RouterConfig) -> Decision:
     """Turn the platform's own pick into a suggestion while the router only advises."""
-    provider = decision.provider
-    if provider is None or provider in NO_QUOTA or ctx is None or not ctx.advisory:
+    provider, why = decision.provider, advisory_now(ctx, cfg)
+    if provider is None or provider in NO_QUOTA or not why:
         return decision
     name = SHORT_NAMES.get(provider, provider)
     return replace(
         decision,
         provider=None,
-        reason=ctx.advisory,
-        skipped={**decision.skipped, provider: ctx.advisory},
+        reason=why,
+        skipped={**decision.skipped, provider: why},
         notify=False,
         options=[f"說「現在就做」用 {name}（建議）：{decision.reason}"],
     )
@@ -650,7 +656,8 @@ def choose(
         rule = cfg.rule(provider)
         ok, why, kind = _check3(provider, quotas, rule, task_type, ctx, direct)
         if ok:
-            broke = override and (bool(ctx.advisory) or why.startswith("你直接要的"))
+            lifted = bool(advisory_now(ctx, cfg)) and provider not in NO_QUOTA
+            broke = override and (lifted or why.startswith("你直接要的"))
             decision = Decision(
                 task_type,
                 provider,
@@ -659,7 +666,7 @@ def choose(
                 rule.notify_each_dispatch or broke,
                 override=broke,
             )
-            return decision if direct else _advise(decision, ctx)
+            return decision if direct else _advise(decision, ctx, cfg)
         skipped[provider] = why
         blocked.append((provider, why, kind))
     return Decision(
@@ -805,7 +812,7 @@ def reroute_after_refusal(
         private,
         ctx,
     )
-    return _advise(decision, ctx)
+    return _advise(decision, ctx, cfg or RouterConfig())
 
 
 def _reroute(

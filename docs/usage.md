@@ -81,13 +81,13 @@ OpenUsage 的註解寫：Anthropic 的用量端點每個帳號大約**每小時 
 
 ## 額度到底讀不讀得到（2026-12 實測，#79）
 
-ADR 0017 排在一月的研究，提前做完。數字來自筆電帳本 2026-12-13 到 12-22 的自動讀數；一次「讀取」是同一輪讀所有廠商，電腦關著的時間不算。
+ADR 0017 排在一月的研究，提前做完。數字來自筆電帳本 2026-12-13 到 12-22 的自動讀數；一次「讀取」是同一輪讀所有廠商，手動記的讀數和電腦關著的時間不算。
 
 | 家 | 讀得到嗎 | 用什麼讀 | 條款 |
 | --- | --- | --- | --- |
-| ChatGPT／Codex | **讀得穩**：最近 3 天 67 次全部讀到 | OpenClaw 用 ChatGPT 登入讀 | OpenAI 官方把 OpenClaw 列為[可以用 ChatGPT 方案的程式](https://help.openai.com/articles/20001542)；讀剩餘額度這件事本身沒有寫 |
+| ChatGPT／Codex | **讀得穩**：最近 3 天 69 次讀到 68 次 | OpenClaw 用 ChatGPT 登入讀 | OpenAI 官方把 OpenClaw 列為[可以用 ChatGPT 方案的程式](https://help.openai.com/articles/20001542)；讀剩餘額度這件事本身沒有寫 |
 | Claude | **登入有效時讀得穩**：12-20 重新登入後 46 次全部讀到；12-13 到 12-20 登入失效，一次都沒有 | 目前是 OpenClaw 拿 Claude Code 的登入去讀沒有公開文件的端點 | [官方條款](https://code.claude.com/docs/en/legal-and-compliance)：訂閱登入是給 Claude Code 和 Anthropic 自己的程式用的，所以這個讀法是灰色地帶。官方 CLI 自己有[結構化的用量報告](https://code.claude.com/docs/en/agent-sdk/typescript#sdkusagereport)（標為實驗性），筆電實測不花模型回合、數字和 OpenClaw 一致，下一步改用它 |
-| Muse | **讀不穩**：最近 3 天 67 次只讀到 5 次 | 官方 `muse usage --json` | [官方文件](https://dev.meta.ai/docs/muse-code/subscriptions.md)寫明可以用這個指令看用量，不啟動模型。沒寫能不能定時跑 |
+| Muse | **讀不穩**：最近 3 天 69 次只讀到 5 次 | 官方 `muse usage --json` | [官方文件](https://dev.meta.ai/docs/muse-code/subscriptions.md)寫明可以用這個指令看用量，不啟動模型。沒寫能不能定時跑 |
 | Gemini（沒訂閱） | 沒有測 | `agy usage --json` | **不要定時讀**：[Google 論壇的回覆](https://discuss.ai.google.dev/t/policy-clarification-using-agy-p-usage-output-format-json-for-a-personal-local-dashboard-google-ai-pro/203369)說個人方案不支援程式輪詢（回覆者沒有標示是不是 Google 員工） |
 
 結論：現在可靠的有 ChatGPT 和 Claude 兩家，不可靠的只有 Muse 一家，沒有碰到「兩家讀不到」的停止規則。但 Claude 登入一失效就會碰到，所以規則寫進程式，自動判斷（[router.md](router.md)「讀不穩時只給建議」）。Claude 登入失效的那幾天還在 3 天的統計裡，所以更新後最多幾天內會先「只給建議」，之後自動恢復。

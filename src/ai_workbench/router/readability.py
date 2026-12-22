@@ -4,14 +4,13 @@
 
 Works on the quota ledger alone, so it measures what the router really had to go on.
 
-- A *round* is one automatic reading of all vendors: ledger rows with no gap over
-  ``ROUND_GAP`` between them. No rounds means the computer was off, which is nobody's
-  failure and is left out.
+- A *round* is one automatic reading of all vendors. A new one starts after a gap over
+  ``ROUND_GAP``, or when a vendor's window comes up again in a later minute.
+  No rounds means the computer was off, which is nobody's failure and is left out.
 - A vendor was *readable* in a round when its weekly window has a valid number there.
   ``unverified``, a missing row, a bad number or a window already past its reset all count
   as not readable, never as 0% (ADR 0003).
-- Rounds that hold nothing but one vendor's number are readings somebody typed in; they say
-  nothing about automatic reading.
+- Readings somebody typed in are left out: they say nothing about automatic reading.
 
 A vendor is unreliable below ``[readability] min_share`` over the last ``days``. With
 ``max_unreliable`` or more of them the router only advises: the platform starts nothing by
@@ -87,25 +86,25 @@ def rounds(rows: list[dict], now: datetime, days: float) -> list[list[tuple[date
         t = usage._parse_time(row.get("date", ""))
         if t is None or not since <= t <= now + CLOCK_SLACK:
             continue
-        if (row.get("purpose") or "daily") == "eval":
+        if (row.get("purpose") or "daily") == "eval" or usage.typed_in(row):
             continue
         timed.append((t, row))
     timed.sort(key=lambda x: x[0])
     groups: list[list[tuple[datetime, dict]]] = []
+    seen: dict[tuple[str, str], datetime] = {}
     for t, row in timed:
-        if groups and t - groups[-1][-1][0] <= ROUND_GAP:
-            groups[-1].append((t, row))
-        else:
-            groups.append([(t, row)])
-    return [g for g in groups if _automatic(g)]
+        # Two refreshes running at once write the same minute twice: that is one round.
+        again = t - seen.get(_cell(row), t) >= timedelta(minutes=1)
+        if not groups or t - groups[-1][-1][0] > ROUND_GAP or again:
+            groups.append([])
+            seen = {}
+        groups[-1].append((t, row))
+        seen[_cell(row)] = t
+    return groups
 
 
-def _automatic(group: list[tuple[datetime, dict]]) -> bool:
-    return (
-        len({normalize(row.get("provider", "")) for _, row in group}) > 1
-        or any(row.get("source") == "openclaw" for _, row in group)
-        or any(not _valid(row, t) for t, row in group)
-    )
+def _cell(row: dict) -> tuple[str, str]:
+    return normalize(row.get("provider", "")), row.get("window", "").strip().lower()
 
 
 def measure(rows: list[dict], now: datetime, cfg: RouterConfig) -> list[Readable]:
@@ -115,14 +114,13 @@ def measure(rows: list[dict], now: datetime, cfg: RouterConfig) -> list[Readable
         got = dict.fromkeys(WINDOWS, 0)
         why = ""
         for group in groups:
-            mine = [(t, r) for t, r in group if normalize(r.get("provider", "")) == vendor]
+            cells = {_cell(row): (t, row) for t, row in group}
             for window in WINDOWS:
-                cells = [(t, r) for t, r in mine if r.get("window", "").strip().lower() == window]
-                # The last one decides, as in the router.
-                if cells and _valid(cells[-1][1], cells[-1][0]):
+                t, row = cells.get((vendor, window), (now, {}))
+                if _valid(row, t):
                     got[window] += 1
                 elif window == "weekly":
-                    why = (cells[-1][1].get("source") if cells else "") or "帳本沒有這家的讀數"
+                    why = row.get("source") or "帳本沒有這家的讀數"
         n = len(groups)
         if n < cfg.readable_min_rounds:
             verdict = TOO_FEW
@@ -168,8 +166,8 @@ def report(rows: list[dict], now: datetime, cfg: RouterConfig) -> str:
     limit = cfg.stale_hours * 60
     if every is not None and every > limit:
         out.append(
-            f"・兩次讀數隔 {every:.0f} 分鐘，但讀數 {limit:g} 分鐘就過期："
-            f"約 {1 - limit / every:.0%} 的時間沒有可用讀數，把 usage_refresh_min 調小"
+            f"・兩次讀數通常隔 {every:.0f} 分鐘（中位數），但讀數 {limit:g} 分鐘就過期："
+            f"估計約 {1 - limit / every:.0%} 的時間沒有可用讀數，把 usage_refresh_min 調小"
         )
     reason = advisory_reason(rows, now, cfg)
     out.append(f"分派：{'只給建議（' + reason + '）' if reason else '可以自動派工'}")

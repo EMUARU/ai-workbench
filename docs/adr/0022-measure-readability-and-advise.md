@@ -8,15 +8,15 @@ ADR 0017 says: if two vendors still give no reliable quota data after January, s
 
 What it shows (details, sources and terms in [usage.md](../usage.md)):
 
-- ChatGPT is read every time. Claude is read every time while its sign-in works, and never while it does not (a week in December). Muse reports nothing, not even the weekly number, whenever its 5-hour window is idle, so it was read in 5 of the last 67 rounds.
+- ChatGPT is read practically every time (68 of the last 69 rounds). Claude is read every time while its sign-in works, and never while it does not (a week in December). Muse reports nothing, not even the weekly number, whenever its 5-hour window is idle, so it was read in 5 of the last 69 rounds.
 - Readings came 66 minutes apart but expire after 60, so every vendor was unknown about 9% of the time.
 
 ## Decision
 
-1. **Reliable** means: over the last 3 days, a valid weekly number in at least 90% of the automatic reading rounds. A missing, unverified, malformed or already-reset number is not a reading, and never 0% ([0003](0003-unknown-quota-never-dispatches.md)). Time when nothing was read at all (computer off) is left out. Under 24 rounds there is no verdict.
+1. **Reliable** means: over the last 3 days, a valid weekly number in at least 90% of the automatic reading rounds. A missing, unverified, malformed or already-reset number is not a reading, and never 0% ([0003](0003-unknown-quota-never-dispatches.md)). Readings somebody typed in are left out, and so is time when nothing was read at all (computer off). Under 24 rounds there is no verdict.
 2. The vendors that count are the subscriptions named in `[routes]`, whether or not automatic dispatch is on for them.
 3. **With two or more unreliable vendors the router only advises.** Background dispatch, refusal reroutes and the paid lane become suggestions, and the per-turn router leaves the chat model alone. The owner's direct requests and the local model are not affected. It ends by itself when readings recover.
-4. This applies from now, not from February. It can only make the platform do less.
+4. This applies from now, not from February. For the same readings it can only make the platform do less. (Reading more often, point 6, gives the router fresh numbers more of the time, so outside advisory mode it may dispatch more.)
 5. Everything is a setting: `[dispatch] advisory` (`auto`, `on`, `off`) and `[readability]`.
 6. The default reading interval becomes 30 minutes, which closes the gap.
 7. Prefer the vendor's own command over a borrowed token, and do not poll a vendor that says polling is unsupported (Google, for consumer plans).

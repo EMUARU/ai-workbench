@@ -39,6 +39,7 @@ from ai_workbench.router.readability import (
     measure,
     report,
 )
+from ai_workbench.secretary import orders
 from ai_workbench.secretary.config import SecretaryConfig
 
 NOW = datetime(2027, 1, 20, 12, 0, tzinfo=UTC)
@@ -119,6 +120,27 @@ def test_typed_in_readings_do_not_count_against_the_others_79():
     assert set(verdicts(rows).values()) == {RELIABLE}
 
 
+@pytest.mark.parametrize("source", ["manual", "截圖"])
+def test_a_typed_in_reading_does_not_repair_a_failed_one_79(tmp_path, source):
+    """Found in review: 53 of 60 is unreliable and must stay so."""
+    rows = ledger(n=60, chatgpt=OK, claude=lambda i: OK if i >= 7 else FAIL)
+    path = tmp_path / "q.csv"
+    failed_at = datetime.fromisoformat(rows[0]["date"])
+    reset = (NOW + timedelta(days=3)).isoformat()
+    usage.record_quota(
+        path, failed_at + timedelta(minutes=5), "claude", "weekly", 30, reset, source
+    )
+    claude = measure(rows + usage._rows(path), NOW, CFG)[1]
+    assert (claude.weekly, claude.rounds, claude.verdict) == (53, 60, UNRELIABLE)
+
+
+@pytest.mark.parametrize("every", [1, 5, 10, 33])
+def test_frequent_readings_stay_separate_rounds_79(every):
+    rows = ledger(n=100, every=every, chatgpt=OK, claude=FAIL, muse=FAIL)
+    assert [r.rounds for r in measure(rows, NOW, CFG)] == [100] * 3
+    assert advisory_reason(rows, NOW, CFG)
+
+
 def test_rows_with_a_wrong_time_count_as_missing_79():
     rows = ledger(chatgpt=OK)
     rows += [row("claude", NOW + timedelta(days=30)) for _ in range(60)]
@@ -194,6 +216,20 @@ def test_owner_requests_still_go_through_79():
     assert choose("chat", KNOWN, ctx=ADVISE, direct=True).provider == "chatgpt"
     d = choose("chat", KNOWN, ctx=ADVISE, override=True)
     assert d.provider == "chatgpt" and d.override and d.notify
+
+
+def test_always_advise_holds_without_a_context_79():
+    cfg = replace(CFG, advisory="on")
+    assert choose("chat", KNOWN, cfg).provider is None
+    assert reroute_after_refusal("chat", "hello", ["claude"], KNOWN, {}, cfg).provider is None
+    per_turn = PerTurn(True, {"chatgpt": "openai/m"})
+    assert pick("chat", KNOWN, cfg, per_turn, Context(now=NOW)) is None
+
+
+def test_a_local_override_is_not_an_exception_79():
+    cfg = replace(CFG, routes={**CFG.routes, "chat": ["local"]})
+    normal = choose("chat", KNOWN, cfg, ctx=Context(now=NOW), override=True)
+    assert choose("chat", KNOWN, cfg, ctx=ADVISE, override=True) == normal
 
 
 def test_refusal_reroute_and_paid_lane_are_only_suggested_79():
@@ -322,6 +358,11 @@ def test_report_names_the_gap_between_readings_79():
     assert interval_min(ledger(every=66, chatgpt=OK), NOW, 3) == 66
     assert "9% 的時間沒有可用讀數" in report(ledger(every=66, chatgpt=OK), NOW, CFG)
     assert "沒有可用讀數" not in report(ledger(every=33, chatgpt=OK), NOW, CFG)
+
+
+def test_standing_orders_state_the_real_interval_79():
+    assert "每 45 分鐘自動讀一次" in orders.render(SecretaryConfig(usage_refresh_min=45))
+    assert "自動讀取已關閉" in orders.render(SecretaryConfig(usage_refresh_min=0))
 
 
 def test_default_refresh_leaves_no_gap_79():

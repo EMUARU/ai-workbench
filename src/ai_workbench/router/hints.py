@@ -46,6 +46,7 @@ from ai_workbench.router.dispatch import (
     Context,
     RouterConfig,
     _flag,
+    advisory_now,
     build_context,
     choose,
     lane_from_text,
@@ -136,7 +137,7 @@ def pick(
     task: str, quotas: dict, cfg: RouterConfig, per_turn: PerTurn, ctx: Context
 ) -> Hint | None:
     """The account for this kind of chat, or None to leave the model alone."""
-    if ctx.advisory:  # the router may only suggest (ADR 0022): chat keeps its own model
+    if advisory_now(ctx, cfg):  # the router may only suggest (ADR 0022): chat keeps its own model
         return None
     now = ctx.now or datetime.now(UTC)
     # Unknown never routes, not even in the second pass, where ``direct`` would allow it.

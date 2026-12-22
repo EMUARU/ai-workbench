@@ -77,6 +77,12 @@ MISSING_REASON = {
 # Providers whose readings are typed in by hand when OpenClaw cannot read them.
 MANUAL_SOURCE = {"claude": "claude.ai 設定 → 用量"}
 ERROR_MAX_CHARS = 160
+TYPED = "手動輸入"  # how the note of a typed-in reading starts
+
+
+def typed_in(row: dict) -> bool:
+    """Somebody typed this reading in, so it says nothing about automatic reading."""
+    return row.get("source") == "manual" or (row.get("note") or "").startswith(TYPED)
 
 
 @dataclass(frozen=True)
@@ -145,7 +151,7 @@ def record_quota(
         "used_pct": f"{used_pct:g}",
         "reset_at": reset_at,
         "source": source,
-        "note": note,
+        "note": f"{TYPED}；{note}" if note else TYPED,
     }
     _append(path, QUOTA_FIELDS, [row])
     return row
