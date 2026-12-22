@@ -1,15 +1,16 @@
 # 代理的權限、沙箱與外部連線
 
-> **English summary.** What coding agents may do in this repository, enforced by tools rather than by instructions (Digital Agency guidebook §2.3.1–2.3.3): Claude Code project settings (`.claude/settings.json`: deny/ask/allow rules, bypass mode disabled, sandbox where the OS supports it, a PreToolUse hook), Codex project settings (`.codex/config.toml`: workspace-write, on-request approvals, no network), and a 12-point check before adding any MCP server or connector.
+> **English summary.** What coding agents may do in this repository, enforced by tools rather than by instructions (Digital Agency guidebook §2.3.1–2.3.3): Claude Code project settings (`.claude/settings.json`: deny/ask/allow rules, bypass mode disabled, sandbox where the OS supports it, a PreToolUse hook, a Stop hook that sends Claude back while code changes are unchecked), Codex project settings (`.codex/config.toml`: workspace-write, on-request approvals, no network), and a 12-point check before adding any MCP server or connector.
 
 `AGENTS.md` 是給模型看的指示，模型不一定照做（指南 §2.1.1）。真的不能發生的事，交給工具強制：
 
 | 層 | 檔案 | 擋什麼 |
 | --- | --- | --- |
-| 權限規則 | `.claude/settings.json` 的 `permissions` | 拒絕：讀密鑰與登入資料、強制 push、打開付費通道。詢問：合併 PR、push、刪檔、`git reset --hard`、裝套件、對外下載、WebFetch。允許：只有 lint 與看 git 狀態。`pytest` 和 repo 裡的腳本**不**自動允許：它們執行的是代理自己能改的程式，等於任意執行（Codex 審查指出，原生 Windows 沒有沙箱時尤其危險） |
+| 權限規則 | `.claude/settings.json` 的 `permissions` | 拒絕：讀密鑰與登入資料、強制 push、打開付費通道、`git reset --hard` 與 `git clean`（會丟掉救不回來的修改）。詢問：合併 PR、push、刪檔、裝套件、對外下載、WebFetch。允許：只有 lint 與看 git 狀態。`pytest` 和 repo 裡的腳本**不**自動允許：它們執行的是代理自己能改的程式，等於任意執行（Codex 審查指出，原生 Windows 沒有沙箱時尤其危險） |
 | 關掉「全部略過」 | `disableBypassPermissionsMode: "disable"` | 任何人都不能用 bypassPermissions 模式（指南 §2.3.1 ②） |
 | 沙箱 | `sandbox` | shell 指令只能寫專案資料夾、不能讀 `~/.ssh`、`~/.openclaw` 等、對外連線只允許套件庫與 GitHub、不准跳出沙箱重跑 |
-| Hook | `.claude/hooks/guard_bash.py` | 執行 shell 指令前再檢查一次：push 到 main（含在 main 上直接 `git push`、`HEAD:main`、`git.exe`、`git -C`）、強制 push（`-f`、`-uf`、`+ref`、`--force`）、`--mirror`、`--all`、碰密鑰檔或 `secrets/`、`.ssh/` 資料夾、下載後直接執行、打開付費通道、`rm -rf ~`。會拆開 `bash -c '…'` 與 `eval '…'` 再檢查；付費通道不論 `on` 前面放了哪些選項（`--config r.toml on`）都擋。指令先依引號切成一個個簡單指令再比對，所以引號裡的文字（例如 commit 訊息）不會誤擋；引號不成對就擋。擋下時告訴模型原因（輸出強制 UTF-8，避免 Windows 主控台亂碼） |
+| Hook | `.claude/hooks/guard_bash.py` | 執行 shell 指令前再檢查一次：push 到 main（含在 main 上直接 `git push`、`HEAD:main`、`git.exe`、`git -C`）、強制 push（`-f`、`-uf`、`+ref`、`--force`）、`--mirror`、`--all`、碰密鑰檔或 `secrets/`、`.ssh/` 資料夾、下載後直接執行、打開付費通道、`rm -rf ~`、`git reset --hard`、`git clean`。會拆開 `bash -c '…'` 與 `eval '…'` 再檢查；付費通道不論 `on` 前面放了哪些選項（`--config r.toml on`）都擋。指令先依引號切成一個個簡單指令再比對，所以引號裡的文字（例如 commit 訊息）不會誤擋；例外是單獨一個詞剛好是 `git`、後面接 `clean` 之類的，會寧可多擋；引號不成對就擋。擋下時告訴模型原因（輸出強制 UTF-8，避免 Windows 主控台亂碼） |
+| 收工檢查 | `.claude/hooks/check_on_stop.py` | Claude 要收工時，若和 `origin/main` 比有改到程式（不算 `.md`）：`ruff` 沒過，或目前這份程式沒有一次完整全綠的 `pytest`，就退回去繼續做，最多 3 次，之後放行並告訴主人「不算完成」。hook 只跑 `ruff` 和唯讀的 `git`，從 `PATH` 找、不看目前資料夾；**不自己跑 `pytest`**：hook 不受權限規則和沙箱限制，而測試檔是代理能改的。`tests/conftest.py` 在完整全綠後記下檔案指紋，hook 只比對 |
 | Codex | `.codex/config.toml` | `workspace-write`＋`on-request`＋不開網路；不用 `danger-full-access` |
 | GitHub | `main` 分支保護 | 必須 PR、四項 CI 必過、管理員也適用、禁止 force push。這是最後一道、也是模型改不掉的一道 |
 
@@ -18,6 +19,8 @@
 - **原生 Windows 沒有沙箱。** Claude Code 的沙箱只支援 macOS、Linux、WSL2（[官方文件](https://code.claude.com/docs/en/sandboxing)）。主人的筆電是 Windows，所以那裡只有權限規則、hook 和 GitHub 保護三層。要有沙箱就在 WSL2 裡跑 Claude Code。
 - **所以沒有設 `failIfUnavailable`。** 設了的話，沙箱不能用的環境會拒絕啟動，等於筆電上的 Claude Code 打不開。
 - **Hook 是輔助。** 字串比對可以被繞過（指南 §2.3.2 ③）。目前會處理：多行指令、反斜線續行、`bash -c`／`cmd /c`／`eval`、`$(…)` 與反引號、餵給 shell 的 heredoc；不會處理：變數展開（`b=main; git push origin $b`）、別名、腳本檔裡的指令。真正的保護是登入資料不讓代理拿到、以及 GitHub 的分支保護。`--force-with-lease` 推到自己的分支刻意不擋，交給權限規則問主人（重開已合併的分支要用）；推到 main 照擋。2026-12-19 用 Hypothesis 把已知會擋的指令包進 13 種 shell 寫法（`env`、`sudo`、`&&`、`;`、`||`、子 shell、`if`、`$(…)`、`bash -c`、`eval`…）驗證仍會擋（`tests/test_guard_bypass.py`），找到並修掉兩個繞過：`eval`、`lane --config … on`。
+- **收工檢查是提醒，不是保證。** 紀錄是普通檔案，可以偽造；3 次後會放行；只改 `.md` 不檢查；分開跑部分測試不算完整一次。Codex 和雲端 thread 不套用。真正的關卡是 CI。
+- **禁止清單沒有涵蓋所有會丟修改的指令。** `git checkout -- .`、`git restore`、`git stash drop` 仍照一般權限詢問。
 - **沒有 managed settings。** 指南建議組織用管理端設定讓使用者無法放寬（§2.3.2 ②）。一人專案沒有管理端；主人自己可以在 `.claude/settings.local.json` 放寬，這是有意的。
 - **雲端工作階段不套用這些設定。** Claude Code 在 claude.ai 專案的雲端 thread 不讀 repo 的 `.claude/settings.json`（[官方文件](https://code.claude.com/docs/en/settings#settings-in-cloud-sessions)）；那裡由雲端環境自己的網路與權限規則管。
 - **路徑萬用字元在沙箱裡不完全支援。** `claude doctor` 會警告 `Read(**/auth*.json)` 這類樣式在 Linux／WSL 的沙箱可能被忽略；它們對 Read 工具的權限規則仍然有效，shell 指令的部分由 `sandbox.filesystem.denyRead` 的明確資料夾與 hook 補上。
