@@ -95,7 +95,7 @@ before=$(in_box 'wc -l </fake/pushes')
 # 當作上次設定到一半就斷了：工具限制還沒套用
 key='jq -r .gateway.auth.token /home/aiw/.openclaw/openclaw.json'
 token=$(in_box "$key")
-in_box "rm /var/lib/aiw-onboarded; $u openclaw config unset tools.elevated"
+in_box "rm /var/lib/aiw-onboarded; $u sh -c 'cd ~/.openclaw && jq \"del(.tools.elevated)\" openclaw.json >x && cat x >openclaw.json && rm x'"
 docker exec "${proxy[@]}" $box bash /opt/ai-workbench/deploy/cloud/install.sh >/dev/null
 must "重跑一次不會壞、不會重複通知" "for i in \$(seq 90); do [ \$(systemctl show -P ActiveState aiw-join) = inactive ] && break; sleep 5; done; [ \$(systemctl show -P Result aiw-join) = success ] && [ \$(wc -l </fake/pushes) = $before ] && ! ufw status | grep -q '^22/tcp'"
 must "設定到一半斷掉，重跑會補上工具限制" "$u openclaw config get tools.elevated.enabled --json | grep -qx false"
