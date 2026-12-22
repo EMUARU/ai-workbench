@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import re
 import shutil
@@ -79,6 +80,13 @@ def free_port() -> int:
         return s.getsockname()[1]
 
 
+def seconds(text: str) -> float:
+    value = float(text)
+    if not (math.isfinite(value) and value > 0):
+        raise argparse.ArgumentTypeError(f"{text} is not a number of seconds above 0")
+    return value
+
+
 class Lab:
     def __init__(self, node: str, openclaw: str, root: Path):
         self.root, self.base = root, [node, openclaw]
@@ -139,18 +147,22 @@ class Lab:
         }
         self.config.write_text(json.dumps(data), encoding="utf-8")
 
-    def start(self) -> None:
+    def start(self, wait_s: float) -> None:
         log = self.root / "gateway.log"
         with log.open("w") as fh:
             self.gateway = subprocess.Popen(  # noqa: S603
                 [*self.base, "gateway", "run"], env=self.env, stdout=fh, stderr=subprocess.STDOUT
             )
-        for _ in range(120):
-            time.sleep(1)
+        end, text = time.monotonic() + wait_s, ""
+        while time.monotonic() < end:
+            time.sleep(min(1, wait_s))
+            stopped = self.gateway.poll() is not None  # before reading: nothing is missed
             text = re.sub(r"\x1b\[\d+m", "", log.read_text(encoding="utf-8", errors="replace"))
-            if re.search(r"\[gateway\] ready", text):
+            if stopped:
+                raise RuntimeError("the test Gateway stopped: " + text[-1500:])
+            if re.search(r"\[gateway\] ready", text) and self.gateway.poll() is None:
                 return
-        raise RuntimeError("the test Gateway did not start: " + text[-1500:])
+        raise RuntimeError(f"the test Gateway was not ready in {wait_s:g} s: " + text[-1500:])
 
     def quota(self, chatgpt: float, claude: float, age_min: float = 0) -> None:
         """Writes a ledger and lets the real router turn it into hints."""
@@ -233,6 +245,10 @@ def main() -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--openclaw", required=True, help="openclaw.mjs of the version to test")
     p.add_argument("--node", default=shutil.which("node"), help="node.exe that OpenClaw needs")
+    p.add_argument(
+        "--start-wait", type=seconds, default=300, metavar="S",
+        help="seconds to wait for the test Gateway (a busy Windows laptop took 117)",
+    )  # fmt: skip
     args = p.parse_args()
     server = ThreadingHTTPServer(("127.0.0.1", 0), Vendors)
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -242,7 +258,7 @@ def main() -> int:
         try:
             lab.write_config(server.server_address[1])
             lab.install()
-            lab.start()
+            lab.start(args.start_wait)
             for name, ok, detail in checks(lab):
                 failed += not ok
                 print(f"{'ok  ' if ok else 'FAIL'} {name}: {detail}", flush=True)
