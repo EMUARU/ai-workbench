@@ -122,28 +122,28 @@ def test_a_missing_week_is_not_taken_for_zero(tmp_path, capsys, missing):
 )
 def test_a_wrong_row_is_reported_with_its_line(tmp_path, capsys, row):
     assert main([str(_write(tmp_path, ["2026-W50,1,2,0", row]))], TODAY) == 2
-    assert "第 3 行" in capsys.readouterr().err
+    assert "從第 3 行開始的這一筆" in capsys.readouterr().err
 
 
 def test_a_week_far_in_the_future_is_not_a_crash(tmp_path):
     assert main([str(_write(tmp_path, ["9999-W52,1,2,0"]))], TODAY) == 0
 
 
-def test_an_open_quote_is_reported_where_it_starts(tmp_path, capsys):
+def test_an_open_quote_is_reported_with_the_start_of_its_row(tmp_path, capsys):
     """The quote swallows the rest of the file; the last line is not the wrong one."""
     good = [f"{w},1,2,0" for w in WEEKS]
     head = '"week,voluntary_chats,chats,corrections\n'
     assert main([str(_write(tmp_path, good, head))], TODAY) == 2
-    assert "第 1 行" in capsys.readouterr().err
+    assert "從第 1 行開始的這一筆" in capsys.readouterr().err
     rows = [good[0], f'"{good[1]}', *good[2:]]
     assert main([str(_write(tmp_path, rows))], TODAY) == 2
-    assert "第 3 行" in capsys.readouterr().err
+    assert "從第 3 行開始的這一筆" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("head", ["", "week,chats\n", '"week,voluntary_chats\n', '"week"x,chats\n'])
 def test_a_wrong_header_is_reported_as_line_1(tmp_path, capsys, head):
     assert main([str(_write(tmp_path, [], head))], TODAY) == 2
-    assert "第 1 行" in capsys.readouterr().err
+    assert "從第 1 行開始的這一筆" in capsys.readouterr().err
 
 
 def test_a_repeated_week_a_wrong_header_or_no_file_is_an_error(tmp_path, capsys):

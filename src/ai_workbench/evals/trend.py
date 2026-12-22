@@ -84,9 +84,9 @@ def read_weeks(path: Path, today: date) -> list[Week]:
                     raise ValueError("這一週寫了兩次")
                 weeks[week.monday] = week
         except csv.Error:
-            raise ValueError(f"第 {line} 行：引號或格式不對") from None
+            raise ValueError(f"從第 {line} 行開始的這一筆：引號或格式不對") from None
         except ValueError as error:
-            raise ValueError(f"第 {line} 行：{error}") from None
+            raise ValueError(f"從第 {line} 行開始的這一筆：{error}") from None
     return [w for day, w in sorted(weeks.items()) if day <= _last_finished(today)]
 
 
