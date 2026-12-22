@@ -312,7 +312,7 @@ class PrepState:
             # A damaged file must not stop the watcher; keep it for a look.
             self.path.replace(self.path.with_name(self.path.name + ".broken"))
             data = {}
-        return {k: data.get(k, {}) for k in ("started", "done", "failed", "tries")}
+        return {k: data.get(k, {}) for k in ("started", "done", "failed")}
 
     def claim(self, key: str, now: datetime) -> bool:
         """Mark ``key`` started unless someone already did (True = this caller owns it)."""
@@ -326,14 +326,9 @@ class PrepState:
                     del data["done"][k]
                     data["started"].pop(k, None)
                     data["failed"].pop(k, None)
-                    data["tries"].pop(k, None)
             data["started"][key] = now.isoformat(timespec="seconds")
-            data["tries"][key] = data["tries"].get(key, 0) + 1
             _write_json(self.path, data)
         return True
-
-    def tried(self, key: str) -> int:
-        return self.load()["tries"].get(key, 0)
 
     def mark_failed(self, key: str, reason: str, now: datetime) -> None:
         """Over, without a result. Not tried again: the brief says why."""

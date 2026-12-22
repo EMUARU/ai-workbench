@@ -9,7 +9,10 @@ is limited by its tool list, not by its instructions:
 - It gets the job as text and answers with text. This program, not the agent, writes the
   draft file and records the decision.
 - After a run the tools OpenClaw says it was given are checked too. One that is not in
-  the list, or no list at all, and the result does not become a decision.
+  the list, or no list at all, and the result does not become a decision. This only sees
+  OpenClaw's own tools: what the model's runtime declares by itself (ChatGPT's
+  ``apply_patch``) is not in that list, and is held back by OpenClaw giving the turn no
+  place to run it. That was tried on the laptop; see docs/secretary.md.
 
 What it can still do is look things up, so text it was given can end up in a search or an
 address: only the job's own title and instructions are given to it. Its draft and the
@@ -19,6 +22,7 @@ decision come from someone who read the web, and are marked as outside content.
 from __future__ import annotations
 
 import json
+import os
 import re
 from dataclasses import dataclass
 from datetime import datetime
@@ -32,11 +36,12 @@ from ai_workbench.secretary.prep import DecisionStore, PrepJob, PrepState, _data
 WEB_TOOLS = frozenset({"web_search", "web_fetch"})
 TOOL_KEYS = frozenset({"allow", "deny", "fs"})  # others can add tools back
 RUN_TIMEOUT_S = 1800.0
-MAX_TRIES = 3
+DEFAULT_WORKSPACE = "~/.openclaw/workspace"  # an agent without one uses this
 MAX_DRAFT = 60_000
 MAX_QUESTION, MAX_OPTION, MAX_OPTIONS = 200, 100, 4
 _BLOCK = re.compile(r"```json[ \t]*\r?\n(.*?)\r?\n```\s*\Z", re.DOTALL)
-_LINK = re.compile(r"https?:|www\.", re.IGNORECASE)
+# A scheme, a Markdown link, or anything a phone could turn into a link (name.tld).
+_LINK = re.compile(r"[a-z][a-z0-9+.-]+:\S|//|\]\(|[\w-]+\.[a-z]{2,}", re.IGNORECASE)
 
 
 # --- is the agent really limited ----------------------------------------------------------
@@ -46,21 +51,26 @@ def config_file(cfg: SecretaryConfig) -> Path:
     return Path(cfg.openclaw_config or Path.home() / ".openclaw" / "openclaw.json")
 
 
-def problem(cfg: SecretaryConfig) -> str:
-    """Why this agent must not be used, or "" when its settings are tight enough."""
-    path = config_file(cfg)
+def _folder(path: str) -> str:
+    return os.path.normcase(os.path.realpath(os.path.expanduser(path)))
+
+
+def _agent_problem(path: Path, name: str) -> str:
     try:
         agents = json.loads(path.read_text(encoding="utf-8"))["agents"]
         entries = agents["entries"]
-        agent = entries[cfg.prep_agent]
+        agent = entries[name]
         tools = agent["tools"]
         allow = tools["allow"]
-        system_agent = agents.get("defaults", {}).get("systemAgent", {}).get("agentId", "main")
-        others = [e.get("workspace") for k, e in entries.items() if k != cfg.prep_agent]
-        others.append(agents.get("defaults", {}).get("workspace"))
+        defaults = agents.get("defaults", {})
+        system_agent = defaults.get("systemAgent", {}).get("agentId", "main")
+        own = agent.get("workspace")
+        others = [e.get("workspace") for k, e in entries.items() if k != name]
+        shared = {_folder(w) for w in (*others, defaults.get("workspace"), DEFAULT_WORKSPACE) if w}
+        alone = bool(own) and _folder(own) not in shared
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
-        return f"讀不到 {cfg.prep_agent} 的工具清單（{type(exc).__name__}）"
-    if cfg.prep_agent in ("main", system_agent):
+        return f"讀不到 {name} 的工具清單（{type(exc).__name__}）"
+    if name in ("main", system_agent):
         return "不能用主代理"
     if not isinstance(allow, list) or not allow:
         return "tools.allow 要列出工具"
@@ -72,9 +82,25 @@ def problem(cfg: SecretaryConfig) -> str:
         return f"tools 有不認得的設定：{', '.join(unknown)}"
     if agent.get("skills") != []:
         return "skills 要是空的 []"
-    if not agent.get("workspace") or agent["workspace"] in others:
-        return "要有自己的 workspace"
-    return ""
+    return "" if alone else "要有自己的 workspace"
+
+
+def problem(cfg: SecretaryConfig) -> str:
+    """Why this agent must not be used, or "" when its settings are tight enough.
+
+    Both the settings file and OpenClaw's copy of the last settings its Gateway accepted
+    are checked: an edit can sit in the file for minutes before the Gateway uses it.
+    """
+    path = config_file(cfg)
+    if why := _agent_problem(path, cfg.prep_agent):
+        return why
+    why = _agent_problem(path.with_name(path.name + ".last-good"), cfg.prep_agent)
+    return f"Gateway 套用中的設定：{why}" if why else ""
+
+
+def ready(system: System, cfg: SecretaryConfig) -> bool:
+    """Is the Gateway up? Asked before a job is claimed, so a restart costs no job."""
+    return system.run([cfg.openclaw, "health"], 120).rc == 0
 
 
 # --- one run ------------------------------------------------------------------------------
@@ -108,7 +134,8 @@ def message(job: PrepJob) -> str:
 ```json
 {{"done": true}}
 ```
-問題 {MAX_QUESTION} 字內、2 到 {MAX_OPTIONS} 個選項、每個 {MAX_OPTION} 字內，都不要放網址。
+問題 {MAX_QUESTION} 字內、2 到 {MAX_OPTIONS} 個選項、每個 {MAX_OPTION} 字內。
+都不要放網址、連結或帶點的檔名。
 """
 
 
@@ -190,17 +217,18 @@ def prepare(system: System, cfg: SecretaryConfig, state: PrepState, job: PrepJob
     finally:
         ask.unlink(missing_ok=True)
     if res.rc != 0:
+        # Not tried again: the Gateway may have the job and still be working on it.
         reason = "超過時間" if res.timed_out else f"OpenClaw 結束碼 {res.rc}"
-        if state.tried(job.key) < MAX_TRIES:
-            state.unclaim(job.key)  # the next check tries again
-        else:
-            state.mark_failed(job.key, reason, system.now())
+        state.mark_failed(job.key, reason, system.now())
         return reason
     reply = read_reply(res.out)
     if reply.error:
         state.mark_failed(job.key, reply.error, system.now())
         return reply.error
     draft, end = split(reply.text)
+    if not draft:
+        state.mark_failed(job.key, "代理沒有寫草稿", system.now())
+        return "代理沒有寫草稿"
     _save(path, job, draft)
     if end is None:
         reason = f"有草稿但沒有可用的決定，草稿在 {path}"

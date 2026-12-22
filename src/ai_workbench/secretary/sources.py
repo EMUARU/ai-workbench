@@ -429,16 +429,22 @@ def preparations(system: System, cfg: SecretaryConfig, now: datetime) -> list[It
     state = PrepState(cfg)
     data = state.load()
     if cfg.prep_agent and (why := prep_agent.problem(cfg)):
-        title = f"準備代理的設定不安全，沒有開始任何準備：{why}"
-        return [Item("prep", "agent-settings", title, Urgency.INFO)]
+        title = f"準備代理的設定不安全，不開始準備：{why}"
+        unsafe = [Item("prep", "agent-settings", title, Urgency.INFO)]
+    else:
+        unsafe = []
     recent = now - timedelta(days=1)
     return [
-        Item("prep", key, f"準備超過 {cfg.prep_hours:g} 小時沒有回報：{key}", Urgency.INFO)
-        for key, _ in state.silent(cfg, now)
-    ] + [
-        Item("prep", f"{key}:failed", f"準備沒有完成：{key}（{reason}）", Urgency.INFO)
-        for key, reason in data["failed"].items()
-        if key in data["done"] and datetime.fromisoformat(data["done"][key]) >= recent
+        *unsafe,
+        *(
+            Item("prep", key, f"準備超過 {cfg.prep_hours:g} 小時沒有回報：{key}", Urgency.INFO)
+            for key, _ in state.silent(cfg, now)
+        ),
+        *(
+            Item("prep", f"{key}:failed", f"準備沒有完成：{key}（{reason}）", Urgency.INFO)
+            for key, reason in data["failed"].items()
+            if key in data["done"] and datetime.fromisoformat(data["done"][key]) >= recent
+        ),
     ]
 
 

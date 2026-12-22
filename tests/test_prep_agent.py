@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -16,7 +17,7 @@ from ai_workbench.secretary.sources import decisions, preparations
 
 MON_10 = datetime(2026, 12, 21, 2, 0, tzinfo=UTC)  # Monday 10:00 Taipei
 KEY = "routine:scan:2026-12-21"
-ASK = '{"question": "先看哪一家？", "options": ["甲", "乙"], "recommend": 2}'
+ASK = '{"question": "先看哪一家？10:30 出發", "options": ["甲", "乙"], "recommend": 2}'
 
 
 def openclaw(agent: dict | None = None, **tools) -> dict:
@@ -42,11 +43,14 @@ def answer(text: str, tools=("web_search", "web_fetch"), status="ok") -> str:
 class FakeSystem:
     def __init__(self, out="", rc=0):
         self.t, self.out, self.rc, self.calls, self.asked = MON_10, out, rc, [], []
+        self.up = True
 
     def now(self):
         return self.t
 
     def run(self, cmd, timeout_s, cwd=None):
+        if cmd[1:] == ["health"]:
+            return CmdResult(0 if self.up else 1)
         self.calls.append(cmd)
         if "--message-file" in cmd:
             ask = Path(cmd[cmd.index("--message-file") + 1])
@@ -56,7 +60,8 @@ class FakeSystem:
 
 @pytest.fixture
 def cfg(tmp_path):
-    (tmp_path / "openclaw.json").write_text(json.dumps(openclaw()), encoding="utf-8")
+    for name in ("openclaw.json", "openclaw.json.last-good"):
+        (tmp_path / name).write_text(json.dumps(openclaw()), encoding="utf-8")
     routine = {"id": "scan", "title": "看展覽", "days": ["mon"], "at": "10:00"}
     return SecretaryConfig(
         state_dir=str(tmp_path / "state"),
@@ -114,6 +119,10 @@ def test_done_needs_no_decision(cfg):
         openclaw({"skills": ["github"]}),
         openclaw({"skills": None}),
         openclaw({"workspace": "D:/w/main"}),
+        openclaw(
+            {"workspace": "d:\\W\\MAIN"} if sys.platform == "win32" else {"workspace": "D:/w//main"}
+        ),
+        openclaw({"workspace": "~/.openclaw/workspace"}),
         openclaw({"workspace": ""}),
         openclaw({"tools": {}}),
         {"agents": {"entries": {"main": {}}}},
@@ -144,6 +153,7 @@ def test_the_main_agent_is_never_used(cfg):
         json.dumps({"status": "ok", "result": {"payloads": [{"text": "x"}], "meta": {}}}),
         answer(f"x\n```json\n{ASK}\n```", status="error"),
         answer(""),
+        answer('```json\n{"done": true}\n```'),
         "not json",
     ],
 )
@@ -168,6 +178,9 @@ def test_a_reply_that_cannot_be_trusted_makes_no_decision(cfg, out):
         '{"question": "q", "options": "ab", "recommend": 1}',
         '{"question": "到 https://evil.example 登入？", "options": ["a", "b"], "recommend": 1}',
         '{"question": "q", "options": ["a", "www.evil.example"], "recommend": 1}',
+        '{"question": "q", "options": ["a", "evil.example/login"], "recommend": 1}',
+        '{"question": "q", "options": ["a", "[b](file:///C:/x)"], "recommend": 1}',
+        '{"question": "寄到 mailto:x@y", "options": ["a", "b"], "recommend": 1}',
         json.dumps({"question": "q" * 201, "options": ["a", "b"], "recommend": 1}),
         "[]",
     ],
@@ -180,13 +193,49 @@ def test_a_draft_without_a_usable_decision_is_kept_and_named(cfg, block):
     assert "草稿在" in preparations(sys, cfg, MON_10)[0].title
 
 
-def test_openclaw_down_is_tried_three_times_then_said_in_one_brief_day(cfg):
-    sys = FakeSystem(rc=1)
-    for _ in range(5):
-        tick(cfg, sys)
-    assert len(sys.calls) == prep_agent.MAX_TRIES
-    assert "OpenClaw 結束碼 1" in preparations(sys, cfg, MON_10)[0].title
-    assert preparations(sys, cfg, MON_10 + timedelta(days=2)) == []
+def test_openclaw_down_waits_and_a_failed_run_is_not_repeated(cfg):
+    sys_ = FakeSystem(rc=1)
+    sys_.up = False
+    assert run(["prep", "tick"], sys_, cfg)[0] == 1
+    assert sys_.calls == [] and prep.PrepState(cfg).load()["started"] == {}
+    sys_.up = True
+    for _ in range(3):
+        tick(cfg, sys_)
+    assert len(sys_.calls) == 1  # the Gateway may still be working on it
+    assert "OpenClaw 結束碼 1" in preparations(sys_, cfg, MON_10)[0].title
+    assert preparations(sys_, cfg, MON_10 + timedelta(days=2)) == []
+
+
+def test_settings_the_gateway_still_uses_count_too(cfg):
+    good = Path(cfg.openclaw_config)
+    used = good.with_name("openclaw.json.last-good")
+    used.write_text(json.dumps(openclaw(allow=["exec"])), encoding="utf-8")
+    assert "Gateway" in prep_agent.problem(cfg)
+    used.unlink()
+    assert prep_agent.problem(cfg)
+
+
+def test_the_check_is_repeated_before_the_next_job(cfg):
+    cfg.prep_routines.append(cfg.prep_routines[0] | {"id": "two"})
+    sys_ = FakeSystem(answer('x\n```json\n{"done": true}\n```'))
+    real = sys_.run
+
+    def loosen(cmd, timeout_s, cwd=None):
+        res = real(cmd, timeout_s)
+        if "--message-file" in cmd:
+            Path(cfg.openclaw_config).write_text(json.dumps(openclaw(allow=["exec"])), "utf-8")
+        return res
+
+    sys_.run = loosen
+    assert run(["prep", "tick"], sys_, cfg)[0] == 1
+    assert len(sys_.calls) == 1
+
+
+def test_an_earlier_failure_is_still_shown_when_the_settings_are_unsafe(cfg):
+    tick(cfg, FakeSystem("not json"))
+    Path(cfg.openclaw_config).unlink()
+    titles = [i.title for i in preparations(None, cfg, MON_10)]
+    assert len(titles) == 2 and "不安全" in titles[0] and "沒有完成" in titles[1]
 
 
 def test_a_crash_in_one_job_is_named_and_the_next_still_runs(cfg, monkeypatch):
@@ -210,7 +259,7 @@ def test_the_records_of_an_old_state_file_still_load(cfg):
     path.parent.mkdir(parents=True)
     path.write_text('{"started": {"a": "2026-12-21T00:00:00+00:00"}, "done": {}}', "utf-8")
     state = prep.PrepState(cfg)
-    assert state.tried("a") == 0 and "a" in state.load()["started"]
+    assert "a" in state.load()["started"] and state.load()["failed"] == {}
 
 
 def test_settings(tmp_path):

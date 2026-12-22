@@ -596,9 +596,14 @@ def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[in
         except ValueError as exc:
             return 1, f"[prep] 設定有誤：{exc}"
         started, failed = [], []
-        if cfg.prep_agent and (why := prep_agent.problem(cfg)):
-            return 1, f"準備代理的設定不安全，沒有開始任何準備：{why}"
         for job in jobs_now:
+            # Asked before every job: the one before may have taken half an hour.
+            if cfg.prep_agent:
+                if why := prep_agent.problem(cfg):
+                    return 1, f"準備代理的設定不安全，不開始準備：{why}"
+                if not prep_agent.ready(system, cfg):
+                    return 1, "OpenClaw 沒有回應，下次檢查再開始準備"
+                now = system.now()
             # Claim first: a second watcher or a manual tick cannot start it twice, and a
             # crash after the handoff leaves it started (named in the brief), not repeated.
             if not state.claim(job.key, now):
