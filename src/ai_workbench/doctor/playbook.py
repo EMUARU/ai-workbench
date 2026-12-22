@@ -6,13 +6,14 @@ sign-in, money, or an outward action is never automated: it becomes the owner st
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from ai_workbench.doctor.checks import check_gateway
+from ai_workbench.doctor.checks import check_gateway, check_secretary
 from ai_workbench.doctor.config import DoctorConfig
 from ai_workbench.doctor.model import Status
 from ai_workbench.doctor.state import DoctorState
@@ -179,17 +180,50 @@ def _cleanup(ctx: Ctx) -> tuple[bool, str]:
     return True, f"清掉 {removed} 個舊暫存檔"
 
 
+SECRETARY_STARTS_PER_HOUR = 3
+SECRETARY_START_S = 60
+
+
+def _start_secretary(ctx: Ctx) -> tuple[bool, str]:
+    """Start the watcher the way the Startup shortcut does, and see it take its lock."""
+    now = ctx.sys.now()
+    recent = [
+        t
+        for t in ctx.state.secretary_starts
+        if now - datetime.fromisoformat(t) < timedelta(hours=1)
+    ]
+    if len(recent) >= SECRETARY_STARTS_PER_HOUR:
+        return False, "一小時內已啟動 3 次還是一直結束，不再啟動"
+    ctx.state.secretary_starts = [*recent, now.isoformat()]
+    # The same interpreter as doctor: both live in one environment, pythonw has no window.
+    cmd = [sys.executable, "-m", "ai_workbench.secretary"]
+    res = ctx.sys.launch([*cmd, "--config", ctx.cfg.secretary_config, "watch"])
+    if res.rc != 0:
+        return False, f"啟動失敗：{_tail(res.err)}"
+    start = ctx.sys.monotonic()
+    while ctx.sys.monotonic() - start < SECRETARY_START_S:
+        if check_secretary(ctx.sys, ctx.cfg, None).status is Status.OK:
+            return True, "已重新啟動"
+        ctx.sys.sleep(1)
+    return False, "啟動了但馬上結束"
+
+
 RESTART = Step("重啟 Gateway", 1, _restart_gateway, restarts_gateway=True)
 # Not budgeted as a step: waiting for one that is already booting is always allowed.
 START = Step("啟動 Gateway", 1, _start_if_absent)
 DOCTOR = Step("openclaw doctor --fix 後重啟", 2, _doctor_fix_then_restart, restarts_gateway=True)
 TAILSCALE_UP = Step("tailscale up 重新連線", 2, _tailscale_up)
 INSTALL_GH = Step("用 winget 重新安裝 gh", 2, _install_gh)
+START_SECRETARY = Step("啟動祕書背景程序", 1, _start_secretary)
 CLEANUP = Step("清理暫存檔", 2, _cleanup)
 
 
 def _reboot(cfg: DoctorConfig) -> str:
     return "把筆電重新開機。開機後平台會自己啟動，並在 5 分鐘內再檢查一次。"
+
+
+def _ask_claude_secretary(cfg: DoctorConfig) -> str:
+    return "在對話裡跟 Claude 說「祕書背景程序起不來，幫我在筆電上修」。"
 
 
 PLAYBOOK: dict[str, Plan] = {
@@ -231,6 +265,8 @@ PLAYBOOK: dict[str, Plan] = {
         ),
     ),
     "gh_offline": Plan(act_when_degraded=False),
+    "secretary_down": Plan([START_SECRETARY], _ask_claude_secretary),
+    "secretary_config_bad": Plan([], _ask_claude_secretary),
     "disk_low": Plan([CLEANUP], act_when_degraded=True),
     "disk_full": Plan(
         [CLEANUP],

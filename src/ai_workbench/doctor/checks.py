@@ -199,12 +199,31 @@ def check_disk(sys: System, cfg: DoctorConfig, _: datetime | None) -> CheckResul
     return CheckResult(name, Status.OK)
 
 
+def check_secretary(sys: System, cfg: DoctorConfig, _: datetime | None) -> CheckResult:
+    """The secretary's background watcher is running (it holds a lock while it lives)."""
+    # Imported here: the secretary package itself imports doctor's modules.
+    from ai_workbench.secretary import watcher
+    from ai_workbench.secretary.config import load_config
+
+    name = "secretary"
+    try:
+        up = watcher.alive(load_config(cfg.secretary_config))
+    except (OSError, ValueError) as exc:
+        detail = f"讀不到祕書設定（{type(exc).__name__}）"
+        return CheckResult(name, Status.FAIL, "secretary_config_bad", detail)
+    if up:
+        return CheckResult(name, Status.OK)
+    return CheckResult(name, Status.FAIL, "secretary_down", "祕書背景程序沒有在跑")
+
+
 def enabled_checks(cfg: DoctorConfig) -> list[Check]:
     checks: list[Check] = [check_gateway, check_tailscale]
     if cfg.check_model_auth:
         checks.append(check_model_auth)
     if cfg.check_gh:
         checks.append(check_gh)
+    if cfg.secretary_config:
+        checks.append(check_secretary)
     checks.append(check_disk)
     return checks
 
@@ -214,5 +233,6 @@ CHECKS_BY_NAME: dict[str, Check] = {
     "tailscale": check_tailscale,
     "model_auth": check_model_auth,
     "github": check_gh,
+    "secretary": check_secretary,
     "disk": check_disk,
 }

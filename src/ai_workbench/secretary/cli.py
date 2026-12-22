@@ -47,6 +47,7 @@ from ai_workbench.secretary import (
     prep,
     push,
     sign_ins,
+    watcher,
     work,
 )
 from ai_workbench.secretary.commitments import CommitmentStore, parse_when
@@ -367,6 +368,49 @@ def _rest(system: System, cfg: SecretaryConfig) -> None:
             print(f"outbox failed: {exc!r}", file=sys.stderr, flush=True)
 
 
+def _watch(system: System, cfg: SecretaryConfig) -> None:
+    renew = cfg.claude_login_renew and _vendor_on(cfg, "claude")
+    if renew:
+        threading.Thread(
+            target=claude_login.keep_fresh,
+            args=(Path(cfg.state_dir) / "claude-login.log",),
+            daemon=True,
+        ).start()
+    last_refresh = float("-inf")
+    while True:
+        try:
+            code, out = run(["checkin", "--notify"], system, cfg)
+            if '"fire": true' in out:
+                print(out, flush=True)
+        except Exception as exc:  # noqa: BLE001 - the watcher itself must never die
+            print(f"secretary checkin failed: {exc!r}", file=sys.stderr, flush=True)
+        if cfg.prep_enabled:
+            try:
+                run(["prep", "tick"], system, cfg)
+            except Exception as exc:  # noqa: BLE001
+                print(f"prep tick failed: {exc!r}", file=sys.stderr, flush=True)
+        if cfg.platform_activity_poll:
+            try:
+                poll_platform_activity(system, cfg)
+            except Exception as exc:  # noqa: BLE001
+                print(f"activity poll failed: {exc!r}", file=sys.stderr, flush=True)
+        if cfg.usage_refresh_min and time.monotonic() - last_refresh >= cfg.usage_refresh_min * 60:
+            last_refresh = time.monotonic()
+            try:
+                # no model call: OpenClaw reads its own usage bars
+                guard = claude_login.not_renewing if renew else nullcontext
+                with guard():
+                    refresh_usage(system, cfg, scheduled=True)
+            except Exception as exc:  # noqa: BLE001
+                print(f"usage refresh failed: {exc!r}", file=sys.stderr, flush=True)
+        for remind in (_remind_claude_login, _remind_sign_ins):
+            try:
+                remind(system, cfg)
+            except Exception as exc:  # noqa: BLE001
+                print(f"sign-in reminder failed: {exc!r}", file=sys.stderr, flush=True)
+        _rest(system, cfg)
+
+
 def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[int, str]:
     args = _parser().parse_args(argv)
     now = system.now()
@@ -395,49 +439,11 @@ def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[in
         return _usage(args, system, cfg)
 
     if args.cmd == "watch":
-        renew = cfg.claude_login_renew and _vendor_on(cfg, "claude")
-        if renew:
-            threading.Thread(
-                target=claude_login.keep_fresh,
-                args=(Path(cfg.state_dir) / "claude-login.log",),
-                daemon=True,
-            ).start()
-        last_refresh = float("-inf")
-        while True:
-            try:
-                code, out = run(["checkin", "--notify"], system, cfg)
-                if '"fire": true' in out:
-                    print(out, flush=True)
-            except Exception as exc:  # noqa: BLE001 - the watcher itself must never die
-                print(f"secretary checkin failed: {exc!r}", file=sys.stderr, flush=True)
-            if cfg.prep_enabled:
-                try:
-                    run(["prep", "tick"], system, cfg)
-                except Exception as exc:  # noqa: BLE001
-                    print(f"prep tick failed: {exc!r}", file=sys.stderr, flush=True)
-            if cfg.platform_activity_poll:
-                try:
-                    poll_platform_activity(system, cfg)
-                except Exception as exc:  # noqa: BLE001
-                    print(f"activity poll failed: {exc!r}", file=sys.stderr, flush=True)
-            if (
-                cfg.usage_refresh_min
-                and time.monotonic() - last_refresh >= cfg.usage_refresh_min * 60
-            ):
-                last_refresh = time.monotonic()
-                try:
-                    # no model call: OpenClaw reads its own usage bars
-                    guard = claude_login.not_renewing if renew else nullcontext
-                    with guard():
-                        refresh_usage(system, cfg, scheduled=True)
-                except Exception as exc:  # noqa: BLE001
-                    print(f"usage refresh failed: {exc!r}", file=sys.stderr, flush=True)
-            for remind in (_remind_claude_login, _remind_sign_ins):
-                try:
-                    remind(system, cfg)
-                except Exception as exc:  # noqa: BLE001
-                    print(f"sign-in reminder failed: {exc!r}", file=sys.stderr, flush=True)
-            _rest(system, cfg)
+        try:
+            with watcher.running(cfg):
+                _watch(system, cfg)
+        except TimeoutError:
+            return 0, "已經有一個祕書背景程序在跑，這個不啟動"
 
     if args.cmd in ("reply", "ack"):
         text = ""
