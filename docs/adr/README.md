@@ -36,6 +36,7 @@ The current direction is in four records. Read them first; the rest explain how 
 | [0019](0019-position-as-a-product.md) | Position the project as a product, one user first | Accepted |
 | [0020](0020-service-team-not-a-secretary.md) | A service team for the owner (one head of staff who owns outcomes, six responsibilities, themes are cosmetic), not a secretary | Accepted |
 | [0021](0021-compare-windows-on-chat-research-and-use.md) | Compare windows on chat quality, research quality and which window the owner actually opens, not only finished issues | Accepted |
+| [0023](0023-cloud-trial-is-a-second-window.md) | The January cloud trial is a second, separate window: no sync, no way back to the laptop, non-private by absence, disposable host | Accepted |
 
 ## Plans that were dropped
 

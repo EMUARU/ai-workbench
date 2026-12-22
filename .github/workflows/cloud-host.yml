@@ -1,0 +1,24 @@
+name: Cloud host
+
+# The trial host's real install scripts on a real OpenClaw (#64). Tailscale and the phone
+# push are fake; no account is signed in and no model is called.
+on:
+  pull_request:
+    paths: ["deploy/cloud/**", "scripts/e2e_cloud_host.sh", ".github/workflows/cloud-host.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: shellcheck -x -P SCRIPTDIR -S warning deploy/cloud/*.sh deploy/cloud/units/*.sh scripts/e2e_cloud_host.sh
+      - name: Tailscale installs from its own package source
+        run: >
+          docker run --rm -v "$PWD/deploy/cloud:/cloud:ro" ubuntu:24.04 bash -c
+          'apt-get update -qq && apt-get install -y -qq curl ca-certificates >/dev/null
+          && . /cloud/lib.sh && install_tailscale && tailscale version'
+      - run: scripts/e2e_cloud_host.sh

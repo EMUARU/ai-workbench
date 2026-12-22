@@ -1,0 +1,16 @@
+[Unit]
+Description=Join Tailscale, then start the Gateway and the secretary
+Wants=network-online.target
+After=network-online.target tailscaled.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/opt/ai-workbench/deploy/cloud/join.sh
+TimeoutStartSec=infinity
+# 沒做完就再來一次；可能會再推一則核准連結，所以隔久一點
+Restart=on-failure
+RestartSec=30min
+
+[Install]
+WantedBy=multi-user.target

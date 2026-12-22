@@ -20,6 +20,7 @@
 - 換廠商不必改程式：`secretary.toml` 的 `[vendors.<id>]` 可以停用、啟用或新增一家，用量總表、額度讀取、登入檢查和桌面登入選單都照它。內建 Gemini，預設關閉。說明見 `docs/vendors.md`。
 - AI 登入失效提醒：Claude 到期前每天推播一次；ChatGPT、Codex、Muse 連續 3 次檢查失敗就推播。桌面捷徑 `scripts/windows/ai-relogin.ps1` 可重新登入四種工具。說明見 `docs/usage.md`。
 - 祕書每小時從官方 `muse usage --json` 讀 Muse 的 5 小時與每週額度（#65）。視窗還沒用過、讀數過舊或已過重設時間時記為不明，不當成 0%。
+- 一月雲端主機試用的安裝腳本與操作手冊（#64、#81、ADR 0023）：貼一段文字就裝好 OpenClaw、祕書、Tailscale、健康檢查、每日備份與還原。雲端是另一個獨立窗口，不和筆電同步，只談非私密的事。CI 會在容器裡從頭裝一次。真的主機還沒開。說明見 `docs/cloud-trial.md`。
 - 每輪聊天自動選模型（#88，預設關閉）：`router.hints` 在每次讀完額度後寫 `route-hints.json`，OpenClaw 外掛 `plugins/per-turn-router` 依它換這一輪的模型。讀數不明不換、主人在對話裡選過的模型不動、到停派門檻就不再自動選、選到的模型掛掉會退回原本的並冷卻 15 分鐘。`scripts/e2e_per_turn.py` 用真的 OpenClaw 加假模型測整條路徑。說明見 `docs/router-per-turn.md`。另外修正：帳本裡時間不對的讀數（例如在未來）不再被當成新鮮讀數，那個額度視窗會停止自動派到下一筆正常讀數為止，背景派工也適用；`router.toml` 可以是帶 BOM 的 UTF-8。
 - `scripts/e2e_per_turn.py` 等測試 Gateway 的時間從 120 秒改成 300 秒，可用 `--start-wait` 調整；Gateway 中途停掉會馬上說，不再等到時間到（#88）。
 - `docs/router-per-turn.md`（#88）：每輪對話經 OpenClaw `before_model_resolve` 走分派規則的研究。結論是自己寫薄外掛、讀 `router` 先寫好的檔案；證明不用過期讀數、延遲有上限（要設 hook 逾時，預設沒有）、出錯回到原模型、不進付費通道；列出筆電要確認的四件事。

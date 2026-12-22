@@ -1,0 +1,9 @@
+[Unit]
+Description=AI Workbench cloud daily backup
+OnFailure=aiw-backup-failed.service
+
+[Service]
+Type=oneshot
+Environment=PATH=/opt/node/bin:/opt/openclaw/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/opt/ai-workbench/deploy/cloud/backup.sh
+TimeoutStartSec=1800
