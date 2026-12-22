@@ -191,6 +191,36 @@ def test_a_link_to_another_folder_is_not_followed(cfg, repo, tmp_path):
     assert git(repo, "branch", "--list", "laptop") == ""
 
 
+@pytest.mark.parametrize("rules", [".git/info/exclude", ".gitignore"])
+def test_files_ignored_only_on_the_laptop_stay_there(cfg, repo, tmp_path, rules):
+    data = tmp_path / "data"
+    with (data / rules).open("a", encoding="utf-8") as fh:  # not committed
+        fh.write("\n/config/private.txt\n")
+    (data / "config" / "private.txt").write_text("PASSWORD=correct-horse", encoding="utf-8")
+    (data / "config" / "新設定.toml").write_text("y = 1\n", encoding="utf-8")
+    ok, note = backup.run(Machine(), cfg)
+    assert ok, note
+    files = git(repo, "ls-tree", "-r", "-z", "--name-only", "laptop").split("\0")
+    assert "config/private.txt" not in files and "config/新設定.toml" in files
+
+
+def test_a_file_deleted_on_the_laptop_leaves_the_branch(cfg, repo, tmp_path):
+    (tmp_path / "data" / "config" / "a.toml").unlink()
+    ok, note = backup.run(Machine(), cfg)
+    assert ok, note
+    assert "config/a.toml" not in git(repo, "ls-tree", "-r", "--name-only", "laptop").split("\n")
+
+
+def test_a_repo_without_the_four_folders_uploads_nothing(cfg, repo, tmp_path):
+    data = tmp_path / "data"
+    (data / "config").rename(data / "other")
+    (data / "secretary").rename(tmp_path / "gone")
+    cfg.quota_ledger = str(tmp_path / "ledger" / "quota-daily.csv")
+    ok, note = backup.run(Machine(), cfg)
+    assert not ok and "沒有要上傳的資料夾" in note
+    assert git(repo, "branch", "--list", "laptop") == ""
+
+
 def test_an_upload_without_the_work_record_is_a_failure(cfg, repo, tmp_path):
     (tmp_path / "data" / "secretary" / ".gitignore").write_text("*.jsonl\n", encoding="utf-8")
     ok, note = backup.run(Machine(), cfg)

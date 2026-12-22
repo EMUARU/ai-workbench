@@ -196,13 +196,21 @@ def _push(system: System, cfg: SecretaryConfig, lines: Path | None) -> str:
         for key in ("user.name", "user.email"):
             git(new, "config", key, git(repo, "config", key).out.strip())
         present = [name for name in FOLDERS if (repo / name).is_dir()]
+        if not present:  # git would read an empty list as "everything"
+            raise BackupError("data_repo 裡沒有要上傳的資料夾")
         for name in present:
             _no_links(repo / name)
             if (new / name).exists():
                 shutil.rmtree(new / name)
-            shutil.copytree(
-                repo / name, new / name, ignore=shutil.ignore_patterns("*.sqlite3*", "*.part")
-            )
+        # The live repo picks the files: its ignore rules may be local or not committed.
+        listed = git(
+            repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *present
+        ).out
+        for name in sorted(set(listed.split("\0")) - {""}):
+            source, target = repo / name, new / name
+            if source.is_file() and ".sqlite3" not in source.name and source.suffix != ".part":
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source, target)
         git(new, "add", "--all", "--", *present)
         if lines:
             staged = git(new, "show", f":{inside}", ok=(0, 128))
