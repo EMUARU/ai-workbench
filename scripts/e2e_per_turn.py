@@ -35,6 +35,9 @@ enabled = true
 [per_turn.models]
 chatgpt = "fakegpt/g1"
 claude = "fakeclaude/c1"
+[per_turn.providers]
+chatgpt = "fakegpt"
+claude = "fakeclaude"
 [per_turn.agents]
 main = "chat"
 """
@@ -168,6 +171,18 @@ class Lab:
         self.rpc("agent.wait", {"runId": run, "timeoutMs": 140_000})
         return Vendors.calls[before:], time.monotonic() - start
 
+    def last_reply(self, session: str) -> str:
+        """Which vendor answered the last message, as the chat history shows it."""
+        history = json.loads(self.rpc("chat.history", {"sessionKey": session, "limit": 10}))
+        answer = "nobody"
+        for message in history["messages"]:
+            if message.get("role") == "user":
+                answer = "nobody"  # only what comes after the last message counts
+            elif message.get("model") != "delivery-mirror":  # OpenClaw's own notices
+                found = re.search(r"from-(\w+)", json.dumps(message.get("content")))
+                answer = found.group(1) if found else answer
+        return answer
+
     def rpc(self, method: str, params: dict) -> str:
         return self.cli(
             "gateway", "call", method, "--token", self.token, "--timeout", "145000",
@@ -180,7 +195,9 @@ def checks(lab: Lab):
 
     def turn(name, session, want, message="hi"):
         calls, seconds = lab.send(session, message)
-        return name, calls == want, f"{calls} {seconds:.1f}s"
+        reply = lab.last_reply(session)
+        ok = calls == want and reply == want[-1]
+        return name, ok, f"{calls}, answer from {reply}, {seconds:.1f}s"
 
     yield turn("no hints file: normal model", "agent:main:a", ["fakegpt"])
     lab.quota(chatgpt=60, claude=10)
@@ -196,8 +213,10 @@ def checks(lab: Lab):
     yield turn("another conversation still routed", "agent:main:c", ["fakeclaude"])
     Vendors.status["fakeclaude"] = 500
     calls, seconds = lab.send("agent:main:d", "hi")
-    ok = calls[:1] == ["fakeclaude"] and calls[-1:] == ["fakegpt"]
-    yield "Claude down: the turn is answered by the normal model", ok, f"{calls} {seconds:.1f}s"
+    reply = lab.last_reply("agent:main:d")
+    ok = calls[:1] == ["fakeclaude"] and calls[-1:] == ["fakegpt"] and reply == "fakegpt"
+    detail = f"{len(calls)} calls, answer from {reply}, {seconds:.1f}s"
+    yield "Claude down: the turn is answered by the normal model", ok, detail
     yield turn("next turn goes straight to the normal model", "agent:main:d", ["fakegpt"])
 
 

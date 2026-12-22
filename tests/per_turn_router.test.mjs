@@ -145,18 +145,56 @@ test("no change when the owner's pick cannot be checked", async () => {
   assert.equal(await router().resolve({ ...CTX, modelId: undefined }), undefined);
 });
 
-test("a failing provider is left alone for the cooldown", async () => {
+test("a failing model is left alone for the cooldown", async () => {
   await save(hints({ valid_until: at(120) }));
   const r = router({ cooldownMinutes: 10 });
-  r.modelCallEnded({ provider: "anthropic", outcome: "error", failureKind: "aborted" });
+  const call = (over) => r.modelCallEnded({ provider: "anthropic", model: "claude-x", runId: "1", ...over });
+  call({ outcome: "error", failureKind: "aborted" });
   assert.deepEqual(await r.resolve(CTX), TO_CLAUDE); // the owner pressed stop
-  r.modelCallEnded({ provider: "anthropic", outcome: "error" });
+  call({ outcome: "error", model: "claude-other" });
+  assert.deepEqual(await r.resolve(CTX), TO_CLAUDE); // another model's failure
+  call({ outcome: "error" });
+  assert.equal(await r.resolve(CTX), undefined);
+  call({ outcome: "completed", runId: "2" }); // another conversation, maybe started earlier
+  call({ outcome: "completed", model: "claude-other" });
   assert.equal(await r.resolve(CTX), undefined);
   clock = NOW + 10 * MIN;
   assert.deepEqual(await r.resolve(CTX), TO_CLAUDE);
-  r.modelCallEnded({ provider: "anthropic", outcome: "error" });
-  r.modelCallEnded({ provider: "anthropic", outcome: "completed" });
+  call({ outcome: "error" });
+  call({ outcome: "completed" }); // the same turn got through on a retry
   assert.deepEqual(await r.resolve(CTX), TO_CLAUDE);
+});
+
+test("a hint that ends while the session is being read is not used", async () => {
+  await save(hints());
+  const slow = (step) => {
+    const r = createRouter({
+      config: { hintsFile: file, allowedProviders: ["anthropic"] },
+      readSession: async () => step(r),
+      readHostConfig: () => hostConfig,
+      log() {},
+      now: () => clock,
+    });
+    return r.resolve(CTX);
+  };
+  assert.equal(await slow(() => void (clock = NOW + 30 * MIN)), undefined);
+  clock = NOW;
+  const fail = { provider: "anthropic", model: "claude-x", runId: "1", outcome: "error" };
+  assert.equal(await slow((r) => r.modelCallEnded(fail)), undefined);
+});
+
+test("a broken logger or host config leaves the model alone", async () => {
+  await save(hints());
+  const boom = () => {
+    throw new Error("boom");
+  };
+  for (const broken of [{ log: boom }, { readHostConfig: boom }]) {
+    const r = createRouter({
+      config: { hintsFile: file, allowedProviders: ["anthropic"] },
+      readSession: async () => ({}), readHostConfig: () => ({}), log() {}, now: () => clock, ...broken,
+    });
+    assert.equal(await r.resolve(CTX), undefined);
+  }
 });
 
 test("logs a change once, without any message text", async () => {

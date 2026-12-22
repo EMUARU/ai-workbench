@@ -75,6 +75,7 @@ KINDS = ("subscription", "api")
 TIERS = ("strong", "standard", "light")
 PACE_SLACK = 0.15  # an account may run this share of its weekly budget ahead of pace
 WEEK = timedelta(days=7)
+CLOCK_SLACK = timedelta(minutes=5)  # a reading may be this far ahead of the clock
 
 
 @dataclass(frozen=True)
@@ -199,8 +200,7 @@ def load_config(path: Path) -> RouterConfig:
     An id may be anything: ``claude``, ``claude-api``, ``gemini-pro``... The ledger rows
     and routes use the same id.
     """
-    with path.open("rb") as fh:
-        data = tomllib.load(fh)
+    data = tomllib.loads(path.read_text(encoding="utf-8-sig"))
     disp = data.get("dispatch") or {}
     stop = _number("dispatch", disp, "stop_at_weekly_pct", 70, 1, 100)
     stale = _number("dispatch", disp, "stale_hours", 1, 0.1, 24 * 30)
@@ -251,6 +251,8 @@ def latest_quota(rows: list[dict], now: datetime, stale_hours: float) -> dict:
     for row in rows:
         t = usage._parse_time(row.get("date", ""))
         if t is None or row.get("purpose", "daily") == "eval":
+            continue
+        if t - now > CLOCK_SLACK:  # a wrong clock or date must not pass as fresh later on
             continue
         key = (normalize(row.get("provider", "")), row.get("window", "").strip().lower())
         if key not in latest or t >= latest[key][0]:

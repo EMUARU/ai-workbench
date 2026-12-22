@@ -71,6 +71,9 @@ auto_dispatch = false   # manual only until its usage can be read
 # A model the owner picks in a conversation always wins over this.
 [per_turn]
 enabled = false
+# Chat may use the reserve, but automatic choice stops at stop_at_weekly_pct like the rest of
+# the platform. true = it may go on until the quota is used up.
+allow_past_stop = false
 
 # Which subscription accounts chat may use, and the OpenClaw model for each. Listing an
 # account here is your consent to use it for chat, whatever its auto_dispatch says.
@@ -78,7 +81,13 @@ enabled = false
 # chatgpt = "openai/MODEL"
 # claude = "anthropic/MODEL"
 
+# The OpenClaw provider of each account; the model above must be from it. Known already for
+# chatgpt (openai) and claude (anthropic).
+[per_turn.providers]
+# muse = "PROVIDER"
+
 # OpenClaw agent -> route in [routes]. An agent that is not listed is never touched.
+# "private" can only be "private"; give any other private agent that route too.
 [per_turn.agents]
 main = "chat"
 private = "private"

@@ -71,7 +71,35 @@ def test_moves_to_claude_when_chatgpt_passes_its_line():
 
 def test_owner_chat_may_use_the_reserve_when_no_account_is_under_its_line():
     # The reserve is kept *for* the owner, so the owner's own chat is what may use it.
-    assert pick(weekly(chatgpt=80, claude=69)).account == "chatgpt"
+    assert pick(weekly(chatgpt=60, claude=69)).account == "chatgpt"
+
+
+def test_automatic_choice_stops_at_the_stop_threshold():
+    """GPT review of #113, item 3: the 70% stop rule also holds for chat."""
+    assert pick(weekly(chatgpt=80, claude=69)).account == "claude"
+    assert pick(weekly(chatgpt=70, claude=90)) is None
+
+
+def test_owner_can_let_chat_go_past_the_stop_threshold():
+    past = replace(PER_TURN, allow_past_stop=True)
+    assert pick(weekly(chatgpt=80, claude=90), per_turn=past).account == "chatgpt"
+    assert pick(weekly(chatgpt=100, claude=100), per_turn=past) is None
+
+
+def test_hint_ends_when_a_five_hour_reading_it_used_gets_stale():
+    """GPT review of #113, item 5."""
+    old = NOW - timedelta(minutes=50)
+    quotas = weekly(chatgpt=10) | {("chatgpt", "5h"): q(10, read=old)}
+    assert pick(quotas).valid_until == NOW + timedelta(minutes=10)
+    # Same when the reading is what ruled out the account before it in the route.
+    quotas = weekly(chatgpt=10, claude=10) | {("chatgpt", "5h"): q(99, read=old)}
+    h = pick(quotas)
+    assert (h.account, h.valid_until) == ("claude", NOW + timedelta(minutes=10))
+
+
+def test_an_account_later_in_the_route_does_not_shorten_the_hint():
+    quotas = weekly(chatgpt=10) | {("claude", "weekly"): q(10, read=NOW - timedelta(minutes=59))}
+    assert pick(quotas).valid_until == NOW + timedelta(minutes=50)
 
 
 def test_full_five_hour_window_moves_the_chat_even_into_the_reserve():
@@ -134,7 +162,7 @@ def worlds(draw):
     order = draw(st.permutations(names))
     cfg = RouterConfig(routes={"chat": list(order), "private": list(order)}, providers=providers)
     models = {n: f"v/{n}" for n in draw(st.sets(st.sampled_from(names)))}
-    return quotas, cfg, hints.PerTurn(True, models, {"main": "chat"})
+    return quotas, cfg, hints.PerTurn(True, models, {"main": "chat"}, draw(st.booleans()))
 
 
 @settings(max_examples=600, deadline=None)
@@ -149,7 +177,7 @@ def test_hint_invariants(world):
             name in per_turn.models
             and week is not None
             and week.used_pct is not None
-            and week.used_pct < 100
+            and week.used_pct < (100 if per_turn.allow_past_stop else 70)
             and not (five and five.used_pct is not None and five.used_pct >= FIVE_HOUR_FULL_PCT)
         )
 
@@ -197,6 +225,15 @@ def test_template_loads_and_is_off():
         '[accounts.pay]\nkind = "api"\nmonthly_cap_usd = 5\n[per_turn.models]\npay = "x/y"',
         '[accounts.low]\n[lanes.low_restriction]\nprovider = "low"\n[per_turn.models]\nlow = "x/y"',
         '[per_turn.agents]\nmain = "nonsense"',
+        # GPT review of #113, item 1: the private agent only ever follows the private route
+        '[per_turn.agents]\nprivate = "chat"',
+        # item 2: the readings of one vendor must never send chat to another
+        '[per_turn.models]\nchatgpt = "anthropic/claude-x"',
+        '[per_turn.models]\nmuse = "meta/m"',  # which provider it is was not said
+        '[per_turn.models]\nmuse = "openai/m"\n[per_turn.providers]\nmuse = "openai"',
+        '[per_turn.models]\nchatgpt = "x/a"\nclaude = "x/b"\n'
+        '[per_turn.providers]\nchatgpt = "x"\nclaude = "x"',
+        '[per_turn]\nallow_past_stop = "yes"',
         '[per_turn.agents]\nmain = "review"',  # a review needs an author
         "[per_turn]\nenable = true",  # typo
     ],
@@ -205,6 +242,19 @@ def test_bad_settings_are_errors(tmp_path, bad):
     path = _write(tmp_path, bad)
     with pytest.raises(ValueError):
         hints.load_per_turn(path, load_config(path))
+
+
+def test_a_provider_can_be_named_for_any_account(tmp_path):
+    path = _write(
+        tmp_path, '[per_turn.models]\nmuse = "meta/m"\n[per_turn.providers]\nmuse = "meta"'
+    )
+    assert hints.load_per_turn(path, load_config(path)).models == {"muse": "meta/m"}
+
+
+def test_settings_saved_with_a_bom_still_load(tmp_path):
+    path = tmp_path / "router.toml"
+    path.write_text(TOML, encoding="utf-8-sig")
+    assert hints.load_per_turn(path, load_config(path)).enabled is True
 
 
 # --- the file -------------------------------------------------------------------------
@@ -224,6 +274,24 @@ def _row(provider, used, window="weekly"):
 def test_latest_quota_keeps_the_reading_time():
     rows = [{"date": READ.isoformat(), "provider": "claude", "window": "weekly", "used_pct": "5"}]
     assert latest_quota(rows, NOW, 1)[("claude", "weekly")].read_at == READ
+
+
+def test_a_reading_from_the_future_is_ignored():
+    """GPT review of #113, item 4: it must not turn into a fresh reading later on."""
+
+    def rows(*items):
+        return [
+            {"date": t.isoformat(), "provider": "claude", "window": "weekly", "used_pct": pct}
+            for t, pct in items
+        ]
+
+    ahead = NOW + timedelta(hours=9)
+    assert latest_quota(rows((ahead, "5")), NOW, 1) == {}
+    assert latest_quota(rows((ahead, "5")), NOW + timedelta(hours=3), 1) == {}
+    # An honest older reading is not hidden by it, and a clock a minute off is fine.
+    assert latest_quota(rows((READ, "7"), (ahead, "5")), NOW, 1)[("claude", "weekly")].used_pct == 7
+    near = NOW + timedelta(minutes=1)
+    assert latest_quota(rows((near, "5")), NOW, 1)[("claude", "weekly")].used_pct == 5
 
 
 def test_refresh_writes_one_entry_per_agent(tmp_path):
@@ -253,7 +321,17 @@ def test_turning_it_off_clears_the_file(tmp_path):
     assert json.loads(out.read_text())["agents"] == {}
 
 
-@pytest.mark.parametrize("text", ["not toml [", '[per_turn]\nenabled = "yes"'])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "not toml [",
+        '[per_turn]\nenabled = "yes"',
+        "routes = 1",  # GPT review of #113, item 9
+        "dispatch = 1",
+        "lanes = 1",
+        "accounts = 1",
+    ],
+)
 def test_broken_settings_clear_the_file_and_say_so(tmp_path, text):
     ledger, out = _ledger(tmp_path, _row("chatgpt", 10)), tmp_path / "h.json"
     hints.refresh(ledger, _write(tmp_path, TOML), out, NOW)
@@ -296,6 +374,21 @@ def test_every_usage_refresh_rewrites_the_hints(tmp_path):
     hints.refresh(ledger, config, out, NOW)
     system, cfg = _secretary(tmp_path, router_config=str(config), route_hints=str(out))
     assert "聊天自動選模型" in cli.refresh_usage(system, cfg)
+    assert json.loads(out.read_text())["agents"] == {}
+
+
+def test_a_reading_typed_in_by_hand_rewrites_the_hints(tmp_path):
+    """GPT review of #113, item 6."""
+    out, config = tmp_path / "h.json", _write(tmp_path, TOML)
+    ledger = _ledger(tmp_path, _row("chatgpt", 10))
+    hints.refresh(ledger, config, out, NOW)
+    system, cfg = _secretary(tmp_path, router_config=str(config), route_hints=str(out))
+    args = SimpleNamespace(
+        action="quota", provider="chatgpt", window="weekly", pct=95.0, reset="", source="", note=""
+    )
+    code, text = cli._usage(args, system, cfg)
+    assert code == 0
+    assert "聊天自動選模型" in text
     assert json.loads(out.read_text())["agents"] == {}
 
 

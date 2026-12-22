@@ -12,11 +12,15 @@ Rules, on top of ``dispatch.choose``:
 - Off unless ``[per_turn] enabled = true``. Only accounts named in ``[per_turn.models]``
   are used, and only subscriptions: a chat turn can never reach a paid API or the lane.
 - An unknown or stale weekly reading never changes the model (ADR 0003).
+- Each account is tied to one OpenClaw provider, so one vendor's readings can never send
+  chat to another.
 - First choice is an account under the platform's own line. When none is, the owner's
-  chat may use the reserve, which is kept for exactly that; hard limits always hold.
+  chat may use the reserve, which is kept for exactly that, up to ``stop_at_weekly_pct``
+  (``allow_past_stop = true``: up to the hard limits, which always hold).
   ``auto_dispatch`` is about background work, so it does not matter here.
-- A hint ends when anything it was based on may have changed: the reading gets stale, or
-  a window of a listed account resets. After that the chat uses its normal model.
+- A hint ends when anything it was based on may have changed: a reading of the chosen
+  account, or of one ruled out before it, gets stale or resets. After that the chat uses
+  its normal model.
 """
 
 from __future__ import annotations
@@ -31,6 +35,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from ai_workbench import vendors
 from ai_workbench.router import usage
 from ai_workbench.router.dispatch import (
     NO_QUOTA,
@@ -55,6 +60,7 @@ class PerTurn:
     enabled: bool = False
     models: dict[str, str] = field(default_factory=dict)  # account id -> "provider/model"
     agents: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_AGENTS))  # -> task type
+    allow_past_stop: bool = False
 
 
 @dataclass(frozen=True)
@@ -72,17 +78,30 @@ def _table(raw: dict, key: str) -> dict[str, str]:
     return value
 
 
+def _provider_of(account: str, named: dict[str, str]) -> str:
+    """The one OpenClaw provider whose allowance this account's readings describe."""
+    builtin = {k: v["openclaw"] for k, v in vendors.BUILTIN.items() if v.get("openclaw")}
+    provider = named.get(account) or builtin.get(account)
+    if not provider:
+        raise ValueError(f"[per_turn.providers] say which OpenClaw provider {account} is")
+    if any(provider == p for other, p in builtin.items() if other != account):
+        raise ValueError(f"[per_turn.providers] {provider} belongs to another account")
+    return provider
+
+
 def load_per_turn(path: Path, cfg: RouterConfig) -> PerTurn:
     """``[per_turn]`` from router.toml. A mistake is an error, never a guess."""
     text = path.read_text(encoding="utf-8-sig")
     raw = tomllib.loads(text).get("per_turn", {})
     if not isinstance(raw, dict):
         raise ValueError("[per_turn] must be a table")
-    unknown = set(raw) - {"enabled", "models", "agents"}
+    unknown = set(raw) - {"enabled", "allow_past_stop", "models", "providers", "agents"}
     if unknown:
         raise ValueError(f"[per_turn] unknown setting: {', '.join(sorted(unknown))}")
     lane = lane_from_text(text).provider
+    named = {normalize(k): v.strip() for k, v in _table(raw, "providers").items()}
     models = {}
+    owner_of: dict[str, str] = {}
     for name, ref in _table(raw, "models").items():
         account = normalize(name)
         rule = cfg.providers.get(account)
@@ -91,12 +110,23 @@ def load_per_turn(path: Path, cfg: RouterConfig) -> PerTurn:
         provider, _, model = ref.strip().partition("/")
         if not provider or not model:
             raise ValueError(f"[per_turn.models] {name} must be provider/model, got {ref!r}")
+        if provider != _provider_of(account, named):
+            raise ValueError(f"[per_turn.models] {name} cannot use {provider}")
+        if owner_of.setdefault(provider, account) != account:
+            raise ValueError(f"[per_turn.providers] {provider} is named for two accounts")
         models[account] = f"{provider}/{model}"
     agents = _table(raw, "agents") or DEFAULT_AGENTS
     for agent, task in agents.items():
         if task not in cfg.routes or task == "review":
             raise ValueError(f"[per_turn.agents] {agent}: {task!r} cannot be used for chat")
-    return PerTurn(_flag("per_turn", raw, "enabled", False), models, dict(agents))
+        if agent == "private" and task != "private":  # would get around private_local_only
+            raise ValueError("[per_turn.agents] private must follow the private route")
+    return PerTurn(
+        _flag("per_turn", raw, "enabled", False),
+        models,
+        dict(agents),
+        _flag("per_turn", raw, "allow_past_stop", False),
+    )
 
 
 def pick(
@@ -110,28 +140,42 @@ def pick(
         for name in per_turn.models
         if (week := quotas.get((name, "weekly"))) and week.used_pct is not None and week.read_at
     }
+
+    def only(names: set[str]) -> dict[str, list[str]]:
+        return {t: [p for p in order if p in names] for t, order in cfg.routes.items()}
+
     chat = replace(
         cfg,
-        routes={t: [p for p in order if p in known] for t, order in cfg.routes.items()},
+        routes=only(known),
         providers={
             name: replace(rule, auto_dispatch=True) if name in known else rule
             for name, rule in cfg.providers.items()
         },
     )
     decision = choose(task, quotas, chat, ctx=ctx)
+    used = set(decision.skipped)  # accounts whose readings shaped the choice
     if decision.provider is None:
+        reserve = {
+            name
+            for name in known
+            if per_turn.allow_past_stop
+            or quotas[(name, "weekly")].used_pct < cfg.rule(name).stop_at_weekly_pct
+        }
+        chat = replace(chat, routes=only(reserve))
         decision = choose(task, quotas, chat, ctx=ctx, direct=True)
     account = decision.provider
     if account is None:
         return None
-    # min(..., now): a reading dated in the future must not stretch the hint.
-    read_at = min(quotas[(account, "weekly")].read_at, now)
-    ends = [read_at + timedelta(hours=cfg.stale_hours)]
-    ends += [
-        quota.reset_at
-        for (name, _window), quota in quotas.items()
-        if name in per_turn.models and quota.reset_at is not None and quota.reset_at > now
-    ]
+    used.add(account)
+    ends = []
+    for (name, window), quota in quotas.items():
+        if name not in used or quota.used_pct is None or quota.read_at is None:
+            continue
+        # min(..., now): a clock slightly ahead must not stretch the hint.
+        fresh_for = min(5.0, cfg.stale_hours) if window == "5h" else cfg.stale_hours
+        ends.append(min(quota.read_at, now) + timedelta(hours=fresh_for))
+        if quota.reset_at is not None and quota.reset_at > now:
+            ends.append(quota.reset_at)
     return Hint(account, per_turn.models[account], min(ends), decision.reason)
 
 
@@ -191,7 +235,7 @@ def refresh(ledger: Path, config: Path, out: Path, now: datetime, tz: str = "Asi
                 name = SHORT_NAMES.get(hint.account, hint.account)
                 parts.append(f"{agent} 用 {name}（{hint.reason}）")
             note = "聊天自動選模型：" + "，".join(parts)
-    except (ValueError, OSError) as exc:
+    except Exception as exc:  # noqa: BLE001 - whatever is wrong, the old hint must not stay
         hints = {}
         note = f"聊天自動選模型：設定讀不懂，先用原本的模型（{type(exc).__name__}）"
     _write(out, hints, now)
