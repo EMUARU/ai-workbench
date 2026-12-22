@@ -375,13 +375,15 @@ def _remind_sign_ins(system: System, cfg: SecretaryConfig) -> list[str]:
 
 
 FLUSH_EVERY_S = 120
+# One push asks ntfy (15 s) and then sends (15 s); a little more to write down the answer.
+STOP_WAIT_S = 40.0
 
 
 def _look_after_pushes(system: System, cfg: SecretaryConfig, stop: threading.Event) -> None:
     """Until the watcher ends: every 2 minutes, send what the phone is owed."""
     while not stop.is_set():
         try:
-            outbox.tend(cfg, system)
+            outbox.tend(cfg, system, stop.is_set)
         except Exception as exc:  # noqa: BLE001 - the watcher itself must never die
             print(f"outbox failed: {exc!r}", file=sys.stderr, flush=True)
         stop.wait(FLUSH_EVERY_S)
@@ -460,6 +462,10 @@ def _watch(system: System, cfg: SecretaryConfig) -> None:
             time.sleep(cfg.interval_min * 60)
     finally:
         stop.set()
+        # Let a push that is on its way be written down, or the next watcher has to ask
+        # ntfy about it first. Bounded: if it takes longer, that is what happens.
+        if pusher is not None and pusher.is_alive():
+            pusher.join(STOP_WAIT_S)
 
 
 def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[int, str]:

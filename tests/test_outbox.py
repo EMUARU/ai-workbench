@@ -14,10 +14,12 @@ import sqlite3
 import subprocess
 import sys
 import threading
+import time
 import urllib.parse
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from hypothesis import given, settings
@@ -1121,3 +1123,238 @@ def test_a_brief_ntfy_keeps_refusing_does_not_hold_up_its_work(calm, ntfy, monke
     for k in range(30):
         outbox.tend(calm, Sys(NOON + (3 + 2 * k) * MIN))
     assert [m["title"] for m in ntfy.got] == [f"祕書：{tid} 做好了，等你確認"]
+
+
+# --- follow-ups (#58) --------------------------------------------------------------
+
+
+class Stop(BaseException):
+    """What ends the watcher, like Ctrl+C."""
+
+
+def _stop_during_a_push(cfg, ntfy, monkeypatch, finish, finish_after_s=None):
+    """Two pushes are owed; the watcher is told to end while the first is on its way."""
+    for tid in (_verified(cfg), _verified(cfg)):
+        _deliver_and_die(cfg, tid, NOON, monkeypatch)
+    sending = threading.Event()
+
+    def send(*a):
+        sending.set()
+        assert finish.wait(30)
+        return ntfy.send(*a)
+
+    def end_it(_):
+        assert sending.wait(10)
+        if finish_after_s is not None:
+            threading.Timer(finish_after_s, finish.set).start()
+        raise Stop
+
+    monkeypatch.setattr(push, "SEND", send)
+    monkeypatch.setattr(cli_module, "backup", None)  # its error is caught; keeps this short
+    # cli's own sleep only: waiting for a file lock sleeps too, in the push thread as well.
+    clock = SimpleNamespace(sleep=end_it, monotonic=time.monotonic)
+    monkeypatch.setattr(cli_module, "time", clock)
+    # Only the push thread pushes here.
+    real = outbox.tend
+
+    def tend(*a, **k):
+        return real(*a, **k) if threading.current_thread().name == "pushes" else []
+
+    monkeypatch.setattr(outbox, "tend", tend)
+    with pytest.raises(Stop):
+        run(["watch"], Sys(), cfg)
+
+
+def test_the_watcher_waits_for_a_push_on_its_way_and_begins_no_other(calm, ntfy, monkeypatch):
+    _stop_during_a_push(calm, ntfy, monkeypatch, threading.Event(), finish_after_s=0.3)
+    state = _state(calm)  # read right after the watcher ended
+    assert len(ntfy.got) == 1 and len(state.sent) == 1
+    (left,) = state.pending.values()
+    assert "push_at" not in left  # not begun, so the next watcher just sends it
+
+
+def test_a_stuck_push_does_not_keep_the_watcher_alive(calm, ntfy, monkeypatch):
+    monkeypatch.setattr(cli_module, "STOP_WAIT_S", 0.2)
+    began, finish = time.monotonic(), threading.Event()
+    try:
+        _stop_during_a_push(calm, ntfy, monkeypatch, finish)
+        assert time.monotonic() - began < 10  # the push itself would hang for 30 s
+        assert ntfy.got == [] and len(_state(calm).pending) == 2
+    finally:
+        finish.set()
+        for t in threading.enumerate():
+            if t.name == "pushes":
+                t.join(10)
+
+
+@pytest.mark.parametrize("bad", [None, [], ["W1211-1"], "W1211-1", 3, {"W1211-1": None}])
+def test_an_unreadable_carried_list_does_not_stop_pushes(calm, ntfy, bad):
+    tid = _verified(calm)
+    path = outbox.state_path(calm)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"carried": bad}), encoding="utf-8")
+    _deliver(calm, tid)
+    _watch(calm, NOON + 2 * MIN)
+    assert len(ntfy.got) == 1 and list(_state(calm).carried) == [tid]
+
+
+@pytest.mark.parametrize("bad", [None, 3, "soon", "2026-12-10T12:00:00"])
+def test_an_unreadable_start_time_does_not_silence_finished_work(calm, ntfy, bad):
+    tid = _verified(calm)
+    path = outbox.state_path(calm)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"work_since": bad}), encoding="utf-8")
+    _deliver(calm, tid)
+    _watch(calm, NOON + 2 * MIN)
+    assert len(ntfy.got) == 1
+
+
+def test_a_broken_carried_entry_leaves_the_others_as_they_are(calm, ntfy, monkeypatch):
+    told, unclear = _verified(calm), _verified(calm)
+    path = outbox.state_path(calm)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    carried = {told: NOON.isoformat(), unclear: None}
+    path.write_text(json.dumps({"carried": carried}), encoding="utf-8")
+    for tid in (told, unclear):
+        _deliver(calm, tid)
+    _watch(calm, NOON + 2 * MIN)
+    assert [m["title"] for m in ntfy.got] == [f"祕書：{unclear} 做好了，等你確認"]
+    after = _state(calm).carried
+    assert after[told] == carried[told] and set(after) == {told, unclear}
+
+
+def test_work_waits_its_turn_even_when_more_is_delivered_every_day(calm, ntfy, monkeypatch):
+    """One push a day, two waiting, one more each day: nobody is passed over."""
+    calm.max_interrupts_per_day = 1
+    day = 24 * 60 * MIN
+    second, first = _verified(calm), _verified(calm)  # delivery counts, not the id
+    _deliver_and_die(calm, first, NOON, monkeypatch)
+    _deliver_and_die(calm, second, NOON + MIN, monkeypatch)
+    order = [first, second]
+    for k in range(4):
+        if k:
+            order.append(_verified(calm, NOON + k * day))
+            _deliver_and_die(calm, order[-1], NOON + k * day, monkeypatch)
+        outbox.tend(calm, Sys(NOON + k * day + 2 * MIN))
+    assert [m["title"] for m in ntfy.got] == [f"祕書：{t} 做好了，等你確認" for t in order[:4]]
+
+
+@pytest.mark.parametrize("edge", ["quiet hours end", "midnight"])
+@pytest.mark.parametrize("calls_before", range(5))
+def test_one_look_uses_one_time_for_all_work(calm, ntfy, monkeypatch, edge, calls_before):
+    """The clock passes the edge between two pieces of work: the later one must not get
+    the only push of the day because the first was looked at a moment too early."""
+    calm.max_interrupts_per_day = 1
+    if edge == "midnight":  # today's push is used, tomorrow's is not
+        calm.quiet_start = calm.quiet_end = "00:00"
+        _deliver(calm, _verified(calm))
+        at = datetime(2026, 12, 11, 16, 0, tzinfo=UTC)
+    else:
+        at = datetime(2026, 12, 12, 0, 0, tzinfo=UTC)  # 08:00 Taipei
+    first, second = _verified(calm), _verified(calm)
+    _deliver_and_die(calm, first, NOON + MIN, monkeypatch)
+    _deliver_and_die(calm, second, NOON + 2 * MIN, monkeypatch)
+
+    class Ticking(Sys):
+        def now(self):
+            self.t += timedelta(seconds=1)
+            return self.t
+
+    outbox._edit(calm, lambda sec: sec.watch_work(NOON))  # not the first look
+    outbox.announce_work(calm, Ticking(at - timedelta(seconds=calls_before + 1)))
+    outbox.announce_work(calm, Sys(at + MIN))
+    assert [i["work"] for i in _state(calm).pending.values()] == [first]
+
+
+def test_told_to_end_while_waiting_for_the_lock_no_push_begins(calm, ntfy, monkeypatch):
+    ntfy.mode = "refuse"
+    _deliver(calm, _verified(calm))
+    ntfy.mode, stop, asked = "ok", threading.Event(), []
+    real_get, real_locked = WorkStore.get, outbox.locked
+
+    def get(self, tid):  # the last thing looked up before the push begins
+        asked.append(tid)
+        return real_get(self, tid)
+
+    @contextlib.contextmanager
+    def locked(path, *a):
+        with real_locked(path, *a):
+            if asked:
+                stop.set()
+            yield
+
+    monkeypatch.setattr(WorkStore, "get", get)
+    monkeypatch.setattr(outbox, "locked", locked)
+    assert outbox.flush(calm, Sys(NOON + 5 * MIN), stop.is_set) == []
+    assert stop.is_set() and ntfy.got == []
+    (left,) = _state(calm).pending.values()
+    assert "push_at" not in left
+
+
+def test_after_a_damaged_start_time_older_work_still_rings(calm, ntfy, monkeypatch):
+    """Delivered two days ago and never told: "from now on" would leave it out for good."""
+    _deliver_and_die(calm, _verified(calm), NOON, monkeypatch)
+    path = outbox.state_path(calm)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"work_since": "soon"}), encoding="utf-8")
+    _watch(calm, NOON + 2 * 24 * 60 * MIN)
+    assert len(ntfy.got) == 1
+
+
+def test_told_to_end_while_asking_ntfy_no_push_begins(calm, ntfy, monkeypatch):
+    ntfy.mode = "down"  # an attempt without an answer: the next look asks ntfy first
+    _deliver(calm, _verified(calm))
+    ntfy.mode = "ok"
+    before, stop = _state(calm).pending, threading.Event()
+
+    def fetch(*a):
+        stop.set()
+        return ntfy.fetch(*a)
+
+    monkeypatch.setattr(push, "FETCH", fetch)
+    later = Sys(NOON + 5 * MIN)
+    assert outbox.flush(calm, later, stop.is_set) == []
+    assert stop.is_set() and ntfy.got == [] and _state(calm).pending == before
+    assert len(outbox.flush(calm, later)) == 1  # the next watcher sends it
+
+
+def _slow_record(monkeypatch, sys_, until):
+    """After the work record is read, waiting for the state's lock ends at ``until``."""
+    real_snapshot, real_locked, read = WorkStore.snapshot, outbox.locked, []
+
+    def snapshot(self):
+        read.append(1)
+        return real_snapshot(self)
+
+    @contextlib.contextmanager
+    def locked(path, *a):
+        with real_locked(path, *a):
+            if read:
+                sys_.t = until
+            yield
+
+    monkeypatch.setattr(WorkStore, "snapshot", snapshot)
+    monkeypatch.setattr(outbox, "locked", locked)
+
+
+def test_work_announced_after_midnight_is_paid_for_by_the_new_day(calm, ntfy, monkeypatch):
+    calm.quiet_start = calm.quiet_end = "00:00"  # no quiet hours
+    calm.max_interrupts_per_day = 1
+    noon = _verified(calm)
+    _deliver(calm, noon)  # today's one is used
+    late = datetime(2026, 12, 11, 15, 59, 59, tzinfo=UTC)  # 23:59:59 Taipei
+    _deliver_and_die(calm, _verified(calm), NOON, monkeypatch)
+    sys_ = Sys(late)
+    _slow_record(monkeypatch, sys_, late + timedelta(seconds=2))
+    outbox.announce_work(calm, sys_)
+    assert _state(calm).fired == {"2026-12-11": {"normal": 1}, "2026-12-12": {"normal": 1}}
+
+
+def test_work_is_not_announced_when_quiet_hours_began_meanwhile(calm, ntfy, monkeypatch):
+    before = datetime(2026, 12, 11, 14, 59, 59, tzinfo=UTC)  # 22:59:59 Taipei
+    calm.quiet_start = "23:00"
+    _deliver_and_die(calm, _verified(calm), NOON, monkeypatch)
+    sys_ = Sys(before)
+    _slow_record(monkeypatch, sys_, before + timedelta(seconds=2))
+    outbox.announce_work(calm, sys_)
+    assert _state(calm).pending == {} and _state(calm).fired == {}

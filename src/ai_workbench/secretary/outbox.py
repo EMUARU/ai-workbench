@@ -16,6 +16,7 @@ docs/proofs/outbox.md.
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -93,6 +94,13 @@ def _work_batch(t: Task) -> str:
     return f"work-{t.id}-{t.evidence[-1]['run'][:12]}"
 
 
+def _delivered_at(t: Task) -> float:
+    try:
+        return datetime.fromisoformat(t.history[-1]["at"]).timestamp()
+    except (ValueError, TypeError, KeyError, IndexError, OverflowError, OSError):
+        return 0.0  # an odd record is skipped anyway
+
+
 def announce_work(cfg: SecretaryConfig, system: System) -> None:
     """Owe one push for each delivered piece of work the owner has not heard about.
 
@@ -100,24 +108,39 @@ def announce_work(cfg: SecretaryConfig, system: System) -> None:
     right after recording the delivery is made up for by the next run."""
     if not push.enabled(cfg):
         return
-    state, now = _load(cfg), system.now()
+    state = _load(cfg)
     if not state.work_since:
-        _edit(cfg, lambda sec: sec.watch_work(now))
+        _edit(cfg, lambda sec: sec.watch_work(system.now()))
     try:
         tasks = WorkStore(cfg.work_file).snapshot().tasks.values()
     except (OSError, ValueError, sqlite3.Error):
         return  # the brief already reports an unreadable record
     done = [t for t in tasks if t.state == "delivered" and not t.problems and t.evidence]
+    # First delivered, first told: with a short budget no work is passed over for good.
+    done.sort(key=_delivered_at)
     known = state.pending.keys() | state.sent.keys()
+    waiting = []
     for t in done:
         try:
             if (batch := _work_batch(t)) in known or t.id in state.carried:
                 continue
             since = datetime.fromisoformat(t.history[-1]["at"])
-            args = (batch, t.id, push.work_title(cfg, t.id), _evidence(t), since, now)
-            _edit(cfg, lambda sec, args=args: sec.announce(*args))
+            if since.tzinfo is None:
+                continue
+            waiting.append((batch, t.id, push.work_title(cfg, t.id), _evidence(t), since))
         except (ValueError, TypeError, KeyError, IndexError):
             continue  # one odd record must not hold up the others; the brief lists it
+
+    def announce_all(sec: Secretary) -> None:
+        # One time for all, read under the lock. Under the lock: what came before can pass
+        # midnight (whose budget pays?) or the start of quiet hours. One: if the edge fell
+        # between two of them, a later delivery could take the push the first one waits for.
+        now = system.now()
+        for args in waiting:
+            sec.announce(*args, now)
+
+    if waiting:
+        _edit(cfg, announce_all)
 
 
 def _answered(cfg: SecretaryConfig, tid: str) -> bool | None:
@@ -128,14 +151,20 @@ def _answered(cfg: SecretaryConfig, tid: str) -> bool | None:
         return None
 
 
-def tend(cfg: SecretaryConfig, system: System) -> list[str]:
+def _never() -> bool:
+    return False
+
+
+def tend(cfg: SecretaryConfig, system: System, stopping: Callable[[], bool] = _never) -> list[str]:
     """One look at everything the phone is still owed."""
     announce_work(cfg, system)
-    return flush(cfg, system)
+    return flush(cfg, system, stopping)
 
 
-def flush(cfg: SecretaryConfig, system: System) -> list[str]:
-    """Push everything that is due. Returns the batches ntfy accepted."""
+def flush(cfg: SecretaryConfig, system: System, stopping: Callable[[], bool] = _never) -> list[str]:
+    """Push everything that is due. Returns the batches ntfy accepted.
+
+    Once ``stopping()`` is true no further push begins; the next run sends the rest."""
     if not push.enabled(cfg):
         return []
     if not _load(cfg).pending:
@@ -145,14 +174,18 @@ def flush(cfg: SecretaryConfig, system: System) -> list[str]:
         # One pusher at a time. The system frees this lock when its holder dies.
         with locked(state_path(cfg).with_name("push")):
             for batch in Secretary(cfg, _load(cfg)).due(system.now()):
-                if _push_one(cfg, system, batch):
+                if stopping():
+                    break
+                if _push_one(cfg, system, batch, stopping):
                     done.append(batch)
     except TimeoutError:
         pass  # another process is pushing; the watcher looks again soon
     return done
 
 
-def _push_one(cfg: SecretaryConfig, system: System, batch: str) -> bool:
+def _push_one(
+    cfg: SecretaryConfig, system: System, batch: str, stopping: Callable[[], bool]
+) -> bool:
     # Looked up again for each one: the pushes before it took time, and quiet hours may
     # have begun.
     state = _load(cfg)
@@ -174,7 +207,8 @@ def _push_one(cfg: SecretaryConfig, system: System, batch: str) -> bool:
             _edit(cfg, lambda sec: sec.cancel(batch, "老闆已經確認"))
         if answered is not False:  # unknown: the next round asks again
             return False
-    if not _edit(cfg, lambda sec: sec.push_begins(batch, system.now())):
+    # Asked last, under the lock: the questions above and the wait for the lock take time.
+    if not _edit(cfg, lambda sec: not stopping() and sec.push_begins(batch, system.now())):
         return False
     body = "" if info.get("result_at") else NOT_READY
     answer = push.attempt(cfg, info["title"], info["priority"], body, batch)

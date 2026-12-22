@@ -37,6 +37,7 @@ from ai_workbench.secretary.model import Item, Urgency
 
 TOLD_KEEP_DAYS = 14
 BRIEF_ROWS_PER_SOURCE = 15
+ALL_WORK = "1970-01-01T00:00:00+00:00"  # a ``work_since`` that leaves nothing out
 REFUSALS_TO_LET_GO = 4  # of a brief's push, about 14 minutes: its work then rings by itself
 
 SOURCE_TITLES = {
@@ -106,13 +107,17 @@ class State:
         if not path.exists():
             return cls()
         data = json.loads(path.read_text(encoding="utf-8"))
+        # Damaged here means "not told yet" and "look at all work": work may ring a second
+        # time (within the daily cap), but it is never kept quiet.
+        carried, since = data.get("carried"), data.get("work_since", "")
+        carried = carried if isinstance(carried, dict) else {}
         return cls(
             told=data.get("told", {}),
             pending=_batches(data.get("pending", {})),
             fired=data.get("fired", {}),
             sent=_batches(data.get("sent", {})),
-            carried=data.get("carried", {}),
-            work_since=data.get("work_since", ""),
+            carried={tid: at for tid, at in carried.items() if _time_ok(at)},
+            work_since=since if since == "" or _time_ok(since) else ALL_WORK,
         )
 
     def save(self, path: Path) -> None:
