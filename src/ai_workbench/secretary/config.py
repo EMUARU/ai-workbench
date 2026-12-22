@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import tomllib
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from ai_workbench import vendors
 
@@ -169,6 +169,21 @@ _SECTIONS = {
 }
 
 
+# [paths] that name a file or folder; the others are commands, looked up on PATH.
+_FILES = _SECTIONS["paths"] - {"gh", "openclaw", "self_command"}
+
+
+def _anchor(cfg: SecretaryConfig, folder: Path) -> None:
+    """Relative paths, the defaults too, count from the settings file's folder: the
+    watcher, the agent's commands and doctor start in different folders, and must not
+    each keep their own work record."""
+    for key in _FILES:
+        value = getattr(cfg, key)
+        absolute = PureWindowsPath(value).is_absolute() or PurePosixPath(value).is_absolute()
+        if value and not absolute:
+            setattr(cfg, key, str(folder / value))
+
+
 def load_config(path: str | Path | None) -> SecretaryConfig:
     """Load settings; unknown keys are an error so typos do not pass silently."""
     cfg = SecretaryConfig()
@@ -194,4 +209,5 @@ def load_config(path: str | Path | None) -> SecretaryConfig:
             if key not in allowed:
                 raise ValueError(f"unknown key {section}.{key}")
             setattr(cfg, key, value)
+    _anchor(cfg, Path(path).absolute().parent)
     return cfg
