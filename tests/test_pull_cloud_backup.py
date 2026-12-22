@@ -71,8 +71,8 @@ class Laptop:
         """The first try was this many days ago."""
         (self.dest / "since").write_text(f"{datetime.now() - timedelta(days=days):%Y%m%d}")
 
-    def run(self, pack: str = "", *, push_exit: int = 0, scp_exit: int = 0) -> int:
-        env = os.environ | {
+    def env(self, pack: str = "", *, push_exit: int = 0, scp_exit: int = 0) -> dict[str, str]:
+        return os.environ | {
             "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}",
             "STUB_PACK": pack,
             "STUB_REMOTE": str(self.remote),
@@ -80,9 +80,12 @@ class Laptop:
             "STUB_PUSH_EXIT": str(push_exit),
             "STUB_SCP_EXIT": str(scp_exit),
         }
+
+    def run(self, pack: str = "", *extra: str, **exits: int) -> int:
         push = self.bin / ("push.cmd" if os.name == "nt" else "push")
         command = [SHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(SCRIPT)]
-        command += ["-Dest", str(self.dest), "-Secretary", str(push)]
+        command += ["-Dest", str(self.dest), "-Secretary", str(push), *extra]
+        env = self.env(pack, **exits)
         return subprocess.run(command, env=env, capture_output=True, timeout=90).returncode
 
     @property
@@ -96,7 +99,9 @@ class Laptop:
 
 @pytest.fixture
 def laptop(tmp_path):
-    return Laptop(tmp_path)
+    folder = tmp_path / "with space"
+    folder.mkdir()
+    return Laptop(folder)
 
 
 def test_a_fresh_pack_is_kept_and_nobody_is_told(laptop):
@@ -140,3 +145,24 @@ def test_an_undelivered_push_is_tried_again(laptop):
     laptop.run()
     laptop.run()
     assert laptop.pushed == 2
+
+
+def test_the_scheduled_launcher_is_valid_and_starts_this_script(laptop):
+    assert laptop.run("", "-WriteLauncher") == 0
+    assert not (laptop.dest / "pull.log").exists()  # writing it does not pull
+    launcher = laptop.dest / "pull.vbs"
+    text = launcher.read_text(encoding="utf-16").strip()
+    before, after = 'WScript.Quit CreateObject("WScript.Shell").Run("', '", 0, True)'
+    assert text.startswith(before)
+    assert text.endswith(after)
+    literal = text[len(before) : -len(after)]
+    assert '"' not in literal.replace('""', "")  # every quote inside is doubled
+    command = literal.replace('""', '"')
+    assert f'-File "{SCRIPT}"' in command
+    assert f'-Dest "{laptop.dest}"' in command
+
+    if os.name == "nt":
+        name = laptop.remote_pack(0)
+        run = ["cscript.exe", "//B", "//Nologo", str(launcher)]
+        assert subprocess.run(run, env=laptop.env(name), timeout=90).returncode == 0
+        assert laptop.packs == [name]

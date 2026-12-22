@@ -15,7 +15,8 @@ param(
   [string] $Dest      = 'D:\AI_Workbench\backups\cloud',
   [string] $Secretary = 'D:\AI_Workbench\bin\secretary.cmd',
   [int]    $Keep      = 7,
-  [switch] $Install
+  [switch] $Install,
+  [switch] $WriteLauncher   # 只產生 pull.vbs 就結束（測試用）
 )
 $ErrorActionPreference = 'Stop'
 $task = 'AI Workbench Cloud Backup'
@@ -25,12 +26,17 @@ $since = Join-Path $Dest 'since'   # 從哪天開始等備份；一次都沒成�
 $today = Get-Date -Format 'yyyyMMdd'
 if ($Install -or -not (Test-Path $since)) { Set-Content $since $today }
 
-if ($Install) {
+if ($Install -or $WriteLauncher) {
   # 工作排程直接開 powershell.exe 會閃一下黑視窗，所以由 wscript 用隱藏視窗啟動
   $run = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -CloudHost $CloudHost -Dest `"$Dest`" -Secretary `"$Secretary`" -Keep $Keep"
   $launcher = Join-Path $Dest 'pull.vbs'
-  "WScript.Quit CreateObject(`"WScript.Shell`").Run(`"$($run.Replace('"', '""'))`", 0, True)" |
-    Set-Content $launcher -Encoding Unicode
+  # 引號要在外面先換好：寫在字串裡的 $(...) 時，PowerShell 5.1 不會變成兩個
+  $quoted = $run.Replace('"', '""')
+  "WScript.Quit CreateObject(`"WScript.Shell`").Run(`"$quoted`", 0, True)" | Set-Content $launcher -Encoding Unicode
+}
+if ($WriteLauncher) { exit 0 }
+
+if ($Install) {
   Register-ScheduledTask -TaskName $task -Force `
     -Action (New-ScheduledTaskAction -Execute 'wscript.exe' -Argument "//B //Nologo `"$launcher`"") `
     -Trigger (New-ScheduledTaskTrigger -Daily -At '12:30') `
