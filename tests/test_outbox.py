@@ -42,7 +42,7 @@ class Sys:
     def now(self):
         return self.t
 
-    def run(self, cmd, timeout_s):
+    def run(self, cmd, timeout_s, cwd=None):
         self.handed += 1
         return CmdResult(self.rc)
 
@@ -237,8 +237,8 @@ def _watch(cfg, start, rounds=6):
         now = start + 2 * k * MIN
         if k % 15 == 0:
             _checkin(cfg, Sys(now))
-        elif outbox.waiting(cfg):
-            outbox.flush(cfg, Sys(now))
+        else:
+            outbox.tend(cfg, Sys(now))
 
 
 @pytest.mark.parametrize("kill_at", range(1, 7))
@@ -468,3 +468,102 @@ def test_the_watcher_looks_after_a_waiting_push_between_check_ins(cfg, ntfy, mon
     cli._rest(sys_, cfg)
     assert clock[0] == 30 * 60 and len(ntfy.got) == 1
     assert _state(cfg).sent.popitem()[1]["accepted_at"] == (NOON + 10 * MIN).isoformat()
+
+
+# --- finished work (#50): one push per delivery, inside the daily cap ------------
+
+
+def _verified(cfg, now=NOON) -> str:
+    out = run(["work", "add", "修好 MLAS 測試", "--check", "check --token abc"], Sys(now), cfg)[1]
+    tid = out.split("：")[0].split()[-1]
+    run(["work", "start", tid, "--executor", "codex"], Sys(now), cfg)
+    run(["work", "executed", tid], Sys(now), cfg)
+    assert run(["work", "verify", tid], Sys(now), cfg)[0] == 0
+    return tid
+
+
+def _deliver(cfg, tid, now=NOON):
+    return run(["work", "deliver", tid, "--where", "https://example.com/pr/7"], Sys(now), cfg)
+
+
+@pytest.fixture
+def calm(tmp_path):
+    return _cfg(tmp_path)  # nothing else to tell
+
+
+def test_delivered_work_pushes_once_and_keeps_the_evidence_at_home(calm, ntfy):
+    tid = _verified(calm)
+    assert ntfy.got == []
+    _deliver(calm, tid)
+    _watch(calm, NOON + 2 * MIN)
+    (sent,) = ntfy.got
+    assert sent["title"] == f"祕書：{tid} 做好了，等你確認"
+    assert "MLAS" not in json.dumps(sent, ensure_ascii=False) and "example" not in str(sent)
+    text = run(["outbox", "--last", "1"], Sys(), calm)[1]
+    assert "https://example.com/pr/7" in text and "第 1 項結束碼 0" in text
+    assert "SHA-256" in text and "abc" not in text
+
+
+@pytest.mark.parametrize("kill_at", range(1, 10))
+def test_killed_while_delivering_work(tmp_path, server, kill_at):
+    # save notice, save "push begun", push, save "accepted"; 9 is past the end. The
+    # delivery itself is one SQLite transaction before all of these.
+    url, got = server
+    cfg = _cfg(tmp_path, url)
+    tid = _verified(cfg)
+    argv = ("work", "deliver", tid, "--where", "pr/7")
+    assert _killed(cfg, tmp_path, NOON, kill_at, *argv) == (kill_at <= 8)
+    _watch(cfg, NOON + 2 * MIN)
+    assert len(got) == 1 and tid in got[0]["title"]
+
+
+def test_work_never_exceeds_the_daily_cap_and_the_brief_has_the_rest(calm, ntfy):
+    for _ in range(5):
+        _deliver(calm, _verified(calm))
+    _watch(calm, NOON + 2 * MIN)
+    assert len(ntfy.got) == calm.max_interrupts_per_day == 3
+    assert run(["brief"], Sys(NOON + 60 * MIN), calm)[1].count("做好了，等你確認") == 5
+
+
+def test_urgent_items_and_work_share_one_budget(cfg, ntfy):
+    cfg.max_interrupts_per_day = 1
+    batch = _checkin(cfg, Sys())["batch"]
+    run(["reply", batch], Sys(NOON + MIN), cfg)
+    _deliver(cfg, _verified(cfg))
+    _watch(cfg, NOON + 2 * MIN)
+    assert [m["sequence_id"] for m in ntfy.got] == [batch]
+
+
+@pytest.mark.parametrize(
+    "done, first_look",
+    [
+        (datetime(2026, 12, 11, 17, 0, tzinfo=UTC), 0),  # 01:00: quiet hours
+        (datetime(2026, 12, 11, 12, 0, tzinfo=UTC), 62),  # 20:00, laptop back after 21:00 brief
+    ],
+)
+def test_work_the_brief_covers_is_not_pushed(calm, ntfy, monkeypatch, done, first_look):
+    tid = _verified(calm, done)
+    monkeypatch.setattr(outbox, "announce_work", lambda *a: None)  # killed right after deliver
+    _deliver(calm, tid, done)
+    monkeypatch.undo()
+    monkeypatch.setattr(push, "SEND", ntfy.send)
+    outbox.tend(calm, Sys(done + first_look * MIN))
+    assert ntfy.got == []
+
+
+def test_accepted_work_is_not_announced(calm, ntfy):
+    calm.ntfy_enabled = False
+    tid = _verified(calm)
+    _deliver(calm, tid)
+    run(["work", "accept", tid, "--ref", "chat"], Sys(), calm)
+    calm.ntfy_enabled = True
+    outbox.tend(calm, Sys(NOON + MIN))
+    assert ntfy.got == []
+
+
+def test_a_broken_work_record_does_not_stop_other_pushes(cfg, ntfy):
+    Path(cfg.work_file).write_text("not a database", encoding="utf-8")
+    batch = _checkin(cfg, Sys())["batch"]
+    run(["reply", batch], Sys(NOON + MIN), cfg)
+    outbox.tend(cfg, Sys(NOON + 2 * MIN))
+    assert len(ntfy.got) == 1

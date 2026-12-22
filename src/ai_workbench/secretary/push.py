@@ -129,3 +129,7 @@ BRIEF_TITLES = {kind: f"{_persona.LEGACY_CHIEF}：{label}" for kind, label in BR
 
 def brief_title(kind: str, persona: _persona.Persona = _persona.LEGACY) -> str:
     return f"{persona.chief}：{BRIEF_KINDS[kind]}"
+
+
+def work_title(cfg: SecretaryConfig, task_id: str) -> str:
+    return f"{_persona.from_config(cfg).chief}：{task_id} 做好了，等你確認"

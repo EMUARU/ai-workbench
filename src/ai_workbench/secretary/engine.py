@@ -154,8 +154,10 @@ class Secretary:
     def _pending_fps(self) -> set[str]:
         return {fp for info in self.state.pending.values() for fp in info["fps"]}
 
-    def _open_batch(self, prefix: str, items: list[Item], now: datetime, kind: str = "") -> str:
-        batch = f"{prefix}-{now.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
+    def _open_batch(
+        self, prefix: str, items: list[Item], now: datetime, kind: str = "", batch: str = ""
+    ) -> str:
+        batch = batch or f"{prefix}-{now.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
         self.state.pending[batch] = {
             "at": now.isoformat(timespec="seconds"),
             "fps": [i.fingerprint for i in items],
@@ -210,6 +212,24 @@ class Secretary:
             # allowed out during quiet hours: critical, or claimed under the quiet-hours rules
             "night": priority >= 5 or in_quiet_hours(self.cfg, now),
         }
+
+    def announce(self, batch: str, title: str, text: str, since: datetime, now: datetime) -> bool:
+        """Owe one push for work finished at ``since``; ``batch`` names it, so once only.
+
+        False when the next brief says it instead: a brief time has passed since, it is
+        quiet hours, or today's ``max_interrupts_per_day`` is used up."""
+        if batch in self.state.pending or batch in self.state.sent:
+            return False
+        if in_quiet_hours(self.cfg, now) or next_brief(self.cfg, since) <= now:
+            return False
+        d, c = self.cfg.max_interrupts_per_day, self.cfg.max_critical_per_day
+        capped = bool(d or c)
+        if capped and self._used(now).get("normal", 0) >= d:
+            return False
+        self._open_batch("", [], now, "normal" if capped else "", batch)
+        self.arm(batch, title, 3, text, now)
+        self.save_result(batch, text, now)
+        return True
 
     def save_result(self, batch: str, text: str, now: datetime) -> str:
         """Returns "saved" (now push it), "told" (no push owed), "sent" or "unknown"."""

@@ -35,7 +35,8 @@ def _decisions(cfg: SecretaryConfig) -> str:
   再 `{cmd} work start <ID> --executor <誰>`。驗收條件由你寫，不讓做事的模型自己定。
 - 做完執行 `{cmd} work executed <ID>`，再由你執行 `{cmd} work verify <ID>`：
   它自己跑驗收條件，沒有通過 verify 不能說完成，沒過就退回重做。
-- 通過後 `{cmd} work deliver <ID> --where <位置>`；老闆說可以才
+- 通過後 `{cmd} work deliver <ID> --where <位置>`（PR 就寫 PR 連結）。它會自己推播到手機，
+  你在對話裡回報工作編號、位置、每項驗收的結束碼和產出雜湊；老闆說可以才
   `{cmd} work accept <ID> --ref "<老闆在哪裡說的>"`。
 - 標成「紀錄有問題」的工作不要再動，報給老闆。
 

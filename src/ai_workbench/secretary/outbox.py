@@ -15,6 +15,7 @@ docs/proofs/outbox.md.
 
 from __future__ import annotations
 
+import sqlite3
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -23,6 +24,7 @@ from ai_workbench.secretary import push
 from ai_workbench.secretary.config import SecretaryConfig
 from ai_workbench.secretary.engine import Secretary, State
 from ai_workbench.secretary.prep import locked
+from ai_workbench.secretary.work import Task, WorkStore
 
 # ntfy shows a message to pollers some seconds after accepting it, and a request we lost
 # sight of may still be on its way: "not there" counts only after this long.
@@ -69,6 +71,55 @@ def reply(cfg: SecretaryConfig, system: System, batch: str, text: str = "") -> s
     return "已存好；推播還沒成功，背景會再送，不用重做"
 
 
+def _evidence(t: Task) -> str:
+    """What the owner needs to check the work. No command arguments: they can hold paths
+    or tokens (review F13); ``work show`` has them."""
+    ev = t.evidence[-1]
+    checks = "、".join(f"第 {n} 項結束碼 {r['rc']}" for n, r in enumerate(ev["checks"], 1))
+    return "\n".join(
+        (
+            f"{t.id} 做好了，等你確認：{t.goal}",
+            f"- 位置：{t.where}",
+            f"- 驗收全過：{checks}",
+            f"- 產出 SHA-256：{t.digest or '（沒有指定產出檔）'}",
+            f"- 驗收時間：{ev['at']}",
+        )
+    )
+
+
+def _work_batch(t: Task) -> str:
+    return f"work-{t.id}-{t.evidence[-1]['run'][:12]}"
+
+
+def announce_work(cfg: SecretaryConfig, system: System) -> None:
+    """Owe one push for each delivered piece of work the owner has not heard about.
+
+    Read from the work record, not from the ``deliver`` command, so a command that died
+    right after recording the delivery is made up for by the next run."""
+    if not push.enabled(cfg):
+        return
+    try:
+        tasks = WorkStore(cfg.work_file).snapshot().tasks.values()
+    except (OSError, ValueError, sqlite3.Error):
+        return  # the brief already reports an unreadable record
+    done = [t for t in tasks if t.state == "delivered" and not t.problems and t.evidence]
+    state = _load(cfg)
+    known = state.pending.keys() | state.sent.keys()
+    now = system.now()
+    for t in done:
+        if (batch := _work_batch(t)) in known:
+            continue
+        since = datetime.fromisoformat(t.history[-1]["at"])
+        args = (batch, push.work_title(cfg, t.id), _evidence(t), since, now)
+        _edit(cfg, lambda sec, args=args: sec.announce(*args))
+
+
+def tend(cfg: SecretaryConfig, system: System) -> list[str]:
+    """One look at everything the phone is still owed."""
+    announce_work(cfg, system)
+    return flush(cfg, system)
+
+
 def flush(cfg: SecretaryConfig, system: System) -> list[str]:
     """Push everything that is due. Returns the batches ntfy accepted."""
     if not push.enabled(cfg):
@@ -107,13 +158,6 @@ def _push_one(cfg: SecretaryConfig, system: System, batch: str) -> bool:
     if answer == push.REFUSED:
         _edit(cfg, lambda sec: sec.push_refused(batch))
     return False
-
-
-def waiting(cfg: SecretaryConfig) -> bool:
-    """True while something still has to be pushed (the watcher then looks more often)."""
-    if not push.enabled(cfg):
-        return False
-    return any(i.get("title") for i in _load(cfg).pending.values())
 
 
 def _stage(info: dict) -> str:

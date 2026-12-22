@@ -357,13 +357,12 @@ FLUSH_EVERY_S = 120
 
 
 def _rest(system: System, cfg: SecretaryConfig) -> None:
-    """Wait for the next check-in; while a push is owed, look after it every 2 minutes."""
+    """Wait for the next check-in; look after owed pushes every 2 minutes."""
     end = time.monotonic() + cfg.interval_min * 60
     while (left := end - time.monotonic()) > 0:
         time.sleep(min(FLUSH_EVERY_S, left))
         try:
-            if outbox.waiting(cfg):
-                outbox.flush(cfg, system)
+            outbox.tend(cfg, system)
         except Exception as exc:  # noqa: BLE001 - the watcher itself must never die
             print(f"outbox failed: {exc!r}", file=sys.stderr, flush=True)
 
@@ -454,7 +453,7 @@ def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[in
 
     if args.cmd in ("checkin", "brief"):
         if args.cmd == "brief" or args.notify:
-            outbox.flush(cfg, system)  # what an earlier process left unfinished goes first
+            outbox.tend(cfg, system)  # what an earlier process left unfinished goes first
         # The watcher, the agent's reply and the briefs are separate processes: each
         # load-decide-save holds the lock. Slow work (sources, OpenClaw) stays outside it.
         items = collect(system, cfg, now)
@@ -594,6 +593,7 @@ def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[in
                 ), f"{t.id} 驗收{'通過' if ev['passed'] else '沒過，退回'}：{ev['why']}"
             elif args.action == "deliver":
                 t = store.deliver(args.id, args.where, local_now)
+                outbox.tend(cfg, system)
             elif args.action == "reopen":
                 t = store.reopen(args.id, local_now, args.why)
             elif args.action == "accept":
