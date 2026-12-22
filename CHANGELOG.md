@@ -64,6 +64,7 @@
 
 ### Fixed
 
+- 晚間收尾不再誤報「準備代理的設定不安全」：OpenClaw 會替它啟動的程式設 `OPENCLAW_STATE_DIR`，值就是平常的資料夾時不算換了設定檔；指到別處、換了家目錄或設定組仍然不開始準備。
 - ADR 0020 狀態由 Proposed 改為 Accepted：決定與實作（#93、#95、#100–#102）主人已同意合併，表頭與 ADR 索引之前沒跟上。
 - 自我修復不再多開一份 Gateway：登入後先等 Gateway 自己的開機啟動項（`boot_grace_s`），啟動前先確認沒有監督程式在跑，並改用 OpenClaw 的隱藏啟動檔（`gateway_launcher`）。之前開機時會多出第二份監督程式，每 33 秒跳出一個終端機視窗。
 - 筆電實測找到的問題：`scopes render` 補上 `agents.defaults.systemAgent`（兩個代理時 OpenClaw 需要）並讓一般代理用關鍵字搜尋；`scopes scan`／`audit` 在日文或中文編碼的 Windows 不再因字元當掉；`audit` 讀不到設定時說出 OpenClaw 的原因，不再誤報「沒有代理」。文件補上：Claude Code 要新版、Gateway 執行中不能用 `--method cli` 登入、`memory index` 要在 Gateway 停止時跑；拒答評測寫上 ChatGPT 實測結果。

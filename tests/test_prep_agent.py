@@ -280,6 +280,21 @@ def test_an_openclaw_pointed_elsewhere_is_refused(cfg, monkeypatch):
     assert "OPENCLAW_CONFIG_PATH" in prep_agent.problem(cfg)
 
 
+def test_the_usual_places_named_out_loud_are_not_elsewhere(cfg, monkeypatch, tmp_path):
+    """The Gateway sets OPENCLAW_STATE_DIR itself, so a job it starts has it."""
+    monkeypatch.setenv("OPENCLAW_STATE_DIR", str(tmp_path / "x" / ".." / ".openclaw"))
+    monkeypatch.setenv("OPENCLAW_CONFIG_PATH", str(tmp_path / ".openclaw" / "openclaw.json"))
+    assert prep_agent.problem(cfg) == ""
+    monkeypatch.setenv("OPENCLAW_STATE_DIR", str(tmp_path / "other"))
+    assert "OPENCLAW_STATE_DIR" in prep_agent.problem(cfg)
+
+
+@pytest.mark.parametrize("key", ["OPENCLAW_HOME", "OPENCLAW_PROFILE"])
+def test_another_home_or_profile_is_always_refused(cfg, monkeypatch, tmp_path, key):
+    monkeypatch.setenv(key, str(tmp_path / ".openclaw"))
+    assert key in prep_agent.problem(cfg)
+
+
 @pytest.mark.parametrize(
     "bad",
     ["惡意.公司", "example。com", "a．b", "10.0.0.1/x", "甲\u202e乙", "甲\u200b乙", "甲\u2028乙"],
