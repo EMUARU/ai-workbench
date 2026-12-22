@@ -627,8 +627,10 @@ def test_wrong_types_do_not_break_checkin_or_brief(tmp_path, monkeypatch, bad):
             return CmdResult(0)
 
     cli_run(["commit", "add", "x", "--due", "+30m"], Sys(), cfg)
-    assert cli_run(["brief", "--kind", "morning"], Sys(), cfg)[0] == 0
+    code, out = cli_run(["brief", "--kind", "morning"], Sys(), cfg)
+    assert code == 0
     assert cli_run(["checkin", "--notify"], Sys(), cfg)[0] == 0
+    cli_run(["reply", out.split(" --file")[0].split()[-1]], Sys(), cfg)  # #58: then push
     assert sent and all(m["title"].startswith("祕書：") for m in sent)
 
 
@@ -728,7 +730,8 @@ def test_brief_push_payload_uses_the_persona(tmp_path, monkeypatch, kind):
             return CmdResult(1)
 
     cli_run(["commit", "add", "x", "--due", "+30m"], Sys(), cfg)
-    cli_run(["brief", "--kind", kind], Sys(), cfg)
+    out = cli_run(["brief", "--kind", kind], Sys(), cfg)[1]
+    cli_run(["reply", out.split(" --file")[0].split()[-1]], Sys(), cfg)  # #58: then push
     assert sent and sent[-1]["title"] == f"阿福：{push.BRIEF_KINDS[kind]}"
 
 
