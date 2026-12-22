@@ -47,13 +47,13 @@ if ($Install) {
 $log = Join-Path $Dest 'pull.log'
 $part = Join-Path $Dest '.part'
 $opts = @('-o', 'BatchMode=yes', '-o', 'ConnectTimeout=20')
-$pack = '^aiw-\d{8}-\d{6}$'
-function Get-Packs { @(Get-ChildItem $Dest -Directory | Where-Object { $_.Name -match $pack } | Sort-Object Name) }
+$pack = '^aiw-[0-9]{8}-[0-9]{6}$'
+function Get-Packs { @(Get-ChildItem $Dest -Directory | Where-Object { $_.Name -cmatch $pack } | Sort-Object Name) }
 
 $failed = $false
 try {
   $name = & ssh @opts "aiw@$CloudHost" 'ls -1 backups | grep -E ''^aiw-[0-9]{8}-[0-9]{6}$'' | tail -n 1'
-  if ($LASTEXITCODE -ne 0 -or $name -notmatch $pack) { throw '連不上雲端主機，或那邊還沒有備份' }
+  if ($LASTEXITCODE -ne 0 -or $name -cnotmatch $pack) { throw '連不上雲端主機，或那邊還沒有備份' }
   if (-not (Test-Path (Join-Path $Dest $name))) {
     if (Test-Path $part) { Remove-Item $part -Recurse -Force }
     & scp @opts -q -r "aiw@${CloudHost}:backups/$name" $part
@@ -78,8 +78,8 @@ try {
 }
 
 # 抓取成功也要看日期：雲端停止備份時，每天都會「成功」抓到同一包舊的
-$dates = @((Get-Content $since -TotalCount 1).Trim()) + @(Get-Packs | ForEach-Object { $_.Name.Substring(4, 8) })
-$newest = $dates | Sort-Object | Select-Object -Last 1
+$last = Get-Packs | Select-Object -Last 1
+$newest = if ($last) { $last.Name.Substring(4, 8) } else { (Get-Content $since -TotalCount 1).Trim() }
 if ($newest -lt (Get-Date).AddDays(-3).ToString('yyyyMMdd')) {
   $failed = $true
   Add-Content $log "$(Get-Date -Format s) 超過 3 天沒有新的備份" -Encoding UTF8

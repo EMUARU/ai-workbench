@@ -193,3 +193,28 @@ def test_writing_the_launcher_again_keeps_the_waiting_date(laptop):
     laptop.run("", "-WriteLauncher")
     laptop.run()
     assert laptop.pushed == 1
+
+
+def test_a_file_listed_twice_is_refused_even_when_all_files_are_there(laptop):
+    name = laptop.remote_pack(0)
+    sums = laptop.remote / name / "SHA256SUMS"
+    lines = sums.read_text().splitlines()
+    sums.write_text("\n".join([*lines, lines[0]]) + "\n", newline="\n")
+    assert laptop.run(name) == 1
+    assert laptop.packs == []
+
+
+def test_full_width_digits_are_not_a_pack_name(laptop):
+    odd = laptop.dest / "aiw-2026１２１２-033000"
+    odd.mkdir()
+    for days in range(1, 9):
+        (laptop.dest / pack_name(days)).mkdir()
+    assert laptop.run(laptop.remote_pack(0)) == 0
+    assert odd.exists()
+
+
+def test_an_old_pack_counts_even_without_a_waiting_date(laptop):
+    """Such as right after installing again."""
+    (laptop.dest / pack_name(5)).mkdir()
+    assert laptop.run() == 1
+    assert laptop.pushed == 1
