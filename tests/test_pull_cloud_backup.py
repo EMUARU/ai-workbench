@@ -211,6 +211,7 @@ def test_full_width_digits_are_not_a_pack_name(laptop):
         (laptop.dest / pack_name(days)).mkdir()
     assert laptop.run(laptop.remote_pack(0)) == 0
     assert odd.exists()
+    assert len(laptop.packs) == 7 + 1
 
 
 def test_an_old_pack_counts_even_without_a_waiting_date(laptop):
