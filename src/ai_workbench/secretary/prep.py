@@ -193,6 +193,7 @@ class Decision:
     created: str = ""
     status: str = "open"  # open, answered, dropped
     answer: int = 0
+    untrusted: bool = False  # written by the restricted agent after reading the web
 
 
 class DecisionStore:
@@ -241,7 +242,13 @@ class DecisionStore:
         return [d for d in self.all().values() if d.status == "open"]
 
     def add(
-        self, question: str, options: list[str], recommend: int, now: datetime, prep_key: str = ""
+        self,
+        question: str,
+        options: list[str],
+        recommend: int,
+        now: datetime,
+        prep_key: str = "",
+        untrusted: bool = False,
     ) -> Decision:
         options = [_data(o) for o in options if str(o).strip()]
         question = _data(question)
@@ -264,6 +271,7 @@ class DecisionStore:
                 recommend,
                 prep_key,
                 now.isoformat(timespec="minutes"),
+                untrusted=untrusted,
             )
             self._append({"op": "add", **asdict(d)})
         return d
@@ -304,7 +312,7 @@ class PrepState:
             # A damaged file must not stop the watcher; keep it for a look.
             self.path.replace(self.path.with_name(self.path.name + ".broken"))
             data = {}
-        return {"started": data.get("started", {}), "done": data.get("done", {})}
+        return {k: data.get(k, {}) for k in ("started", "done", "failed", "tries")}
 
     def claim(self, key: str, now: datetime) -> bool:
         """Mark ``key`` started unless someone already did (True = this caller owns it)."""
@@ -317,9 +325,23 @@ class PrepState:
                 if datetime.fromisoformat(at) < cutoff:
                     del data["done"][k]
                     data["started"].pop(k, None)
+                    data["failed"].pop(k, None)
+                    data["tries"].pop(k, None)
             data["started"][key] = now.isoformat(timespec="seconds")
+            data["tries"][key] = data["tries"].get(key, 0) + 1
             _write_json(self.path, data)
         return True
+
+    def tried(self, key: str) -> int:
+        return self.load()["tries"].get(key, 0)
+
+    def mark_failed(self, key: str, reason: str, now: datetime) -> None:
+        """Over, without a result. Not tried again: the brief says why."""
+        with locked(self.path):
+            data = self.load()
+            data["failed"][key] = reason
+            data["done"].setdefault(key, now.isoformat(timespec="seconds"))
+            _write_json(self.path, data)
 
     def unclaim(self, key: str) -> None:
         with locked(self.path):

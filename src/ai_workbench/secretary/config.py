@@ -102,6 +102,10 @@ class SecretaryConfig:
     prep_hours: float = 4.0  # upper bound on how long one preparation takes
     brief_times: list[str] = field(default_factory=lambda: ["08:30", "21:00"])  # jobs.py
     prep_routines: list[dict] = field(default_factory=list)
+    # The OpenClaw agent that prepares. It must be limited to web tools (prep_agent.py).
+    # Empty: the main agent hands the job to a sub-agent, held back only by its rules.
+    prep_agent: str = ""
+    openclaw_config: str = ""  # empty: ~/.openclaw/openclaw.json
 
     # [backup]
     backup_keep_days: int = 14
@@ -145,6 +149,7 @@ _SECTIONS = {
         "route_hints",
         "backup_dir",
         "data_repo",
+        "openclaw_config",
     },
     "time": {"timezone", "quiet_start", "quiet_end"},
     "github": {"github_enabled", "github_login", "github_repos"},
@@ -181,7 +186,7 @@ _SECTIONS = {
         "ntfy_message",
     },
     "rules": {"auto", "ask", "never"},
-    "prep": {"prep_enabled", "prep_hours", "brief_times", "prep_routines"},
+    "prep": {"prep_enabled", "prep_hours", "brief_times", "prep_routines", "prep_agent"},
     "backup": {"backup_keep_days", "backup_push"},
     "persona": {"theme", "owner_title", "names"},
 }
