@@ -63,7 +63,8 @@ def _time_ok(text: object) -> bool:
 def _batch_ok(info: object) -> bool:
     if not (isinstance(info, dict) and _time_ok(info.get("at"))):
         return False
-    if not isinstance(info.get("fps"), list):
+    fps = info.get("fps")
+    if not (isinstance(fps, list) and all(isinstance(fp, str) for fp in fps)):
         return False
     times = ("result_at", "push_at", "push_first", "push_end", "retry_at", "accepted_at")
     if not all(_time_ok(info[k]) for k in times if k in info):
@@ -269,7 +270,7 @@ class Secretary:
         if info is None:
             return "unknown"
         info.setdefault("result_at", now.isoformat(timespec="seconds"))
-        if text or "result" not in info:  # a later full reply replaces a bare ``ack``
+        if text or "result" not in info:  # the latest text counts; a bare ``ack`` adds none
             info["result"] = text
         if batch in self.state.sent:
             return "sent"
@@ -294,7 +295,7 @@ class Secretary:
 
     def push_begins(self, batch: str, now: datetime) -> bool:
         info = self.state.pending.get(batch)
-        if info is None:
+        if info is None or batch not in self.due(now):  # quiet hours may just have begun
             return False
         info["push_at"] = now.isoformat(timespec="seconds")
         info.setdefault("push_first", info["push_at"])
@@ -303,7 +304,7 @@ class Secretary:
 
     def push_unanswered(self, batch: str, now: datetime) -> None:
         if batch in self.state.pending:
-            self.state.pending[batch]["push_end"] = now.isoformat(timespec="seconds")
+            self.state.pending[batch]["push_end"] = now.isoformat()
 
     def push_refused(self, batch: str, now: datetime) -> None:
         info = self.state.pending.get(batch)

@@ -605,6 +605,7 @@ def test_refusals_are_retried_less_and_less_often(cfg, ntfy, monkeypatch):
         {"at": "2026-12-11T04:00:00", "fps": []},  # no time zone
         {"at": "2026-12-11T04:00:00+00:00", "fps": [], "title": "x"},
         {"at": "2026-12-11T04:00:00+00:00", "fps": [], "result_at": None},
+        {"at": "2026-12-11T04:00:00+00:00", "fps": [[]]},
     ],
 )
 def test_one_broken_entry_does_not_hold_up_the_others(cfg, ntfy, bad):
@@ -645,3 +646,79 @@ def test_outbox_starts_with_what_rang_last(cfg, ntfy):
     run(["reply", second], Sys(NOON + 2 * MIN), cfg)
     run(["reply", first], Sys(NOON + 3 * MIN), cfg)
     assert first in run(["outbox", "--last", "1"], Sys(), cfg)[1]
+
+
+# --- found in the recheck of #110 -----------------------------------------------
+
+
+def test_the_two_minutes_are_not_a_second_short(cfg, ntfy, monkeypatch):
+    batch, sys_ = _checkin(cfg, Sys())["batch"], Sys(NOON + MIN)
+
+    def breaks_off(*a):
+        sys_.t += timedelta(seconds=10.9)
+        raise TimeoutError
+
+    monkeypatch.setattr(push, "SEND", breaks_off)
+    run(["reply", batch], sys_, cfg)
+    monkeypatch.setattr(push, "SEND", ntfy.send)
+    ended = sys_.t
+    sys_.t = ended + timedelta(seconds=119.5)
+    assert outbox.flush(cfg, sys_) == []
+    sys_.t = ended + timedelta(seconds=120)
+    assert outbox.flush(cfg, sys_) == [batch]
+
+
+def test_the_latest_reply_counts(cfg, ntfy, tmp_path):
+    """A corrected reply replaces the text; it does not ring again."""
+    batch = _checkin(cfg, Sys())["batch"]
+    for text in ("先寫的", "改過的"):
+        run(["reply", batch, "--file", _reply_file(tmp_path, text)], Sys(NOON + MIN), cfg)
+    assert _state(cfg).sent[batch]["result"] == "改過的" and len(ntfy.got) == 1
+
+
+def test_quiet_hours_beginning_while_ntfy_is_asked_hold_the_push(cfg, ntfy, monkeypatch):
+    late = datetime(2026, 12, 11, 14, 50, tzinfo=UTC)  # 22:50 Taipei
+    batch, sys_ = _checkin(cfg, Sys(late))["batch"], Sys(late + MIN)
+    ntfy.mode = "down"
+    run(["reply", batch], sys_, cfg)
+    ntfy.mode = "ok"
+    sys_.t = late + 9 * MIN  # 22:59
+
+    def slow(*a):
+        sys_.t += 2 * MIN
+        return ntfy.fetch(*a)
+
+    monkeypatch.setattr(push, "FETCH", slow)
+    assert outbox.flush(cfg, sys_) == [] and ntfy.got == []
+    sys_.t = datetime(2026, 12, 12, 0, 0, tzinfo=UTC)  # 08:00
+    assert outbox.flush(cfg, sys_) == [batch]
+
+
+def test_the_push_thread_is_started_again_and_ends_with_the_watcher(cfg, ntfy, monkeypatch):
+    from ai_workbench.secretary import cli
+
+    class Stop(BaseException):
+        pass
+
+    stops, rounds = [], []
+
+    def dies_once(system, cfg, stop):
+        stops.append(stop)
+        if len(stops) > 1:
+            stop.wait(10)
+
+    def next_round(_):
+        rounds.append(1)
+        for _ in range(200):  # the first thread is gone before round 2
+            if len(rounds) > 1 or not any(t.name == "pushes" for t in threading.enumerate()):
+                break
+            threading.Event().wait(0.01)
+        if len(rounds) == 3:
+            assert not stops[-1].is_set()
+            raise Stop
+
+    monkeypatch.setattr(cli, "_look_after_pushes", dies_once)
+    monkeypatch.setattr(cli.time, "sleep", next_round)
+    with pytest.raises(Stop):
+        run(["watch"], Sys(), cfg)
+    assert len(stops) == 2 and stops[-1].is_set()  # started again once, then told to end
