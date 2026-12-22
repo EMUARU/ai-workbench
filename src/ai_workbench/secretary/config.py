@@ -26,6 +26,8 @@ class SecretaryConfig:
     # Both set: rewrite the per-turn route hints after every usage refresh (#88)
     router_config: str = ""
     route_hints: str = ""
+    # Daily copy of the work record; empty: off
+    backup_dir: str = ""
 
     # [time]
     timezone: str = "Asia/Taipei"
@@ -100,6 +102,9 @@ class SecretaryConfig:
     brief_times: list[str] = field(default_factory=lambda: ["08:30", "21:00"])  # jobs.py
     prep_routines: list[dict] = field(default_factory=list)
 
+    # [backup]
+    backup_keep_days: int = 14
+
     # [quota]
     claude_login_renew: bool = False  # renew the Claude Code sign-in before it expires
 
@@ -136,6 +141,7 @@ _SECTIONS = {
         "spend_ledger",
         "router_config",
         "route_hints",
+        "backup_dir",
     },
     "time": {"timezone", "quiet_start", "quiet_end"},
     "github": {"github_enabled", "github_login", "github_repos"},
@@ -173,6 +179,7 @@ _SECTIONS = {
     },
     "rules": {"auto", "ask", "never"},
     "prep": {"prep_enabled", "prep_hours", "brief_times", "prep_routines"},
+    "backup": {"backup_keep_days"},
     "persona": {"theme", "owner_title", "names"},
 }
 

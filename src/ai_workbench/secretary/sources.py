@@ -14,6 +14,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from ai_workbench.doctor.system import System
+from ai_workbench.secretary import backup
 from ai_workbench.secretary.commitments import CommitmentStore
 from ai_workbench.secretary.config import SecretaryConfig
 from ai_workbench.secretary.model import Item, Urgency
@@ -454,6 +455,22 @@ def delegated_work(system: System, cfg: SecretaryConfig, now: datetime) -> list[
     return items
 
 
+def backups(system: System, cfg: SecretaryConfig, now: datetime) -> list[Item]:
+    """Only trouble is named: the last run failed, or there is none, or none for days."""
+    seen = backup.last(cfg)
+    if not cfg.backup_dir:
+        return []
+    if not seen:
+        title = "還沒有備份紀錄（剛打開的話，背景程序下一輪就會做）"
+    elif seen.get("ok") is not True:
+        title = f"每日備份失敗：{_clip(seen.get('note'))}"
+    elif now - datetime.fromisoformat(seen["at"]) > timedelta(days=backup.STALE_DAYS):
+        title = f"已經超過 {backup.STALE_DAYS} 天沒有備份"
+    else:
+        return []
+    return [Item("platform", "backup", title, Urgency.INFO)]
+
+
 COLLECTORS: dict[str, Collector] = {
     "budget": budget_notice,
     "github": github,
@@ -465,6 +482,7 @@ COLLECTORS: dict[str, Collector] = {
     "decision": decisions,
     "prep": preparations,
     "work": delegated_work,
+    "backup": backups,
 }
 
 

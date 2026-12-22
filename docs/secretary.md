@@ -113,6 +113,15 @@ secretary work reopen <ID> [--why ...] | deliver <ID> [--where <位置>] | accep
 secretary work list | show <ID>
 ```
 
+## 每日備份（預設關）
+
+設了 `[paths] backup_dir`，背景程序每天做一次；`secretary backup` 立刻做。
+
+1. 用 SQLite 自己的備份功能複製 `work_file`，檢查後留 `backup_keep_days` 天（預設 14）。最新一份不會刪。紀錄若少了任何一份舊備份已有的內容（例如誤刪後重新開始），就停下並報失敗，不會蓋掉舊備份。
+2. 匯出成 `work-export.jsonl`（放在 `work_file` 旁邊），並當場還原一次比對。還原：`secretary backup --restore <匯出檔> <新檔名>`，不會覆蓋既有檔案。
+
+失敗會在下一輪再試；到了晨報還沒恢復，晨報會寫出來，自己恢復的就不提。備份只留在這台電腦：擋得住誤刪和檔案壞掉，擋不住硬碟壞掉。
+
 ## 安裝（筆電）
 
 1. 複製範本到私有 repo 並修改：`config/templates/secretary.example.toml` → `ai-workbench-data/config/secretary.toml`
