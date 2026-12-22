@@ -25,10 +25,10 @@ from pathlib import Path
 
 MAX_TRIES = 3
 PASSED_FILE = "ai-workbench-tests-passed"
-# Names that may hold logins: the name counts, the file is never opened.
+# Names that may hold logins: name, size and time count, the file is never opened.
 PRIVATE = re.compile(
     r"(^|/)(\.env[^/]*|[^/]*(auth|credential|secret|token)[^/]*\.json|[^/]*\.(pem|key)"
-    r"|id_[^/]*|[^/.]*credentials|(secrets|\.ssh|\.openclaw|\.codex/auth)/.*)$",
+    r"|id_(rsa|dsa|ecdsa|ed25519)[^/]*|[^/.]*credentials|(secrets|\.ssh|\.openclaw|\.codex/auth)/.*)$",
     re.IGNORECASE,
 )
 STATE_FILE = "ai-workbench-stop-{}.json"
@@ -40,11 +40,14 @@ def _tool(name: str) -> str | None:
     Windows also looks in the current folder, which is the project, unless told not to.
     """
     os.environ["NODEFAULTCURRENTDIRECTORYINEXEPATH"] = "1"
-    here = os.path.normcase(os.getcwd())
+    project = {
+        os.path.normcase(os.path.normpath(folder))
+        for folder in (os.getcwd(), os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
+    }
     folders = [
         folder
         for folder in os.environ.get("PATH", "").split(os.pathsep)
-        if os.path.isabs(folder) and os.path.normcase(os.path.normpath(folder)) != here
+        if os.path.isabs(folder) and os.path.normcase(os.path.normpath(folder)) not in project
     ]
     found = shutil.which(name, path=os.pathsep.join(folders))
     return os.path.abspath(found) if found else None
@@ -89,7 +92,8 @@ def fingerprint(root: Path) -> str:
         path = root / name
         digest.update(b"\0" + name.encode("utf-8", "surrogateescape") + b"\0")
         if PRIVATE.search(name):
-            digest.update(b"not read")
+            info = path.lstat() if os.path.lexists(path) else None
+            digest.update(repr(info and (info.st_size, info.st_mtime_ns)).encode())
         elif path.is_symlink():  # where it points, not what is there
             digest.update(b"link" + os.fsencode(path.readlink()))
         elif path.is_file():

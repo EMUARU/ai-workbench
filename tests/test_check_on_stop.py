@@ -157,6 +157,14 @@ def test_files_that_may_hold_logins_are_never_opened(repo, monkeypatch):
     monkeypatch.setattr(Path, "open", lambda p, *a, **k: opened.append(p.name) or real(p, *a, **k))
     assert hook.fingerprint(repo)
     assert opened == []
+    before = hook.fingerprint(repo)
+    (repo / "server.key").write_text("longer", encoding="utf-8")
+    assert hook.fingerprint(repo) != before
+
+
+def test_ordinary_names_are_compared_by_contents():
+    for name in ("src/id_generator.py", "src/auth.py", "tests/test_credentials.py", "tokens.py"):
+        assert not hook.PRIVATE.search(name)
 
 
 def test_a_link_counts_by_its_target_name_not_its_contents(repo, tmp_path):
