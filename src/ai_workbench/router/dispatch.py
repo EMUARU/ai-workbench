@@ -242,6 +242,7 @@ class Quota:
     used_pct: float | None
     why_unknown: str = ""
     reset_at: datetime | None = None
+    read_at: datetime | None = None  # when the reading was taken (known readings only)
 
 
 def latest_quota(rows: list[dict], now: datetime, stale_hours: float) -> dict:
@@ -272,7 +273,7 @@ def latest_quota(rows: list[dict], now: datetime, stale_hours: float) -> dict:
         elif now - t > timedelta(hours=limit):
             out[key] = Quota(None, f"讀數已超過 {limit:g} 小時")
         else:
-            out[key] = Quota(pct, reset_at=reset)
+            out[key] = Quota(pct, reset_at=reset, read_at=t)
     return out
 
 

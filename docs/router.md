@@ -103,4 +103,4 @@ API 帳號（`kind = "api"`）一定要有 `monthly_cap_usd`，沒有上限、�
 
 ## 每輪對話
 
-聊天的每一輪也想走這些規則，研究見 [router-per-turn.md](router-per-turn.md)（#88，尚未實作）。
+聊天的每一輪也可以依這些規則選模型：`[per_turn]` 加上 OpenClaw 外掛，預設關閉，見 [router-per-turn.md](router-per-turn.md)（#88）。

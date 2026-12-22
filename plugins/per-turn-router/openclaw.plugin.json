@@ -1,0 +1,34 @@
+{
+  "id": "per-turn-router",
+  "name": "Per-turn router",
+  "description": "Uses the model ai-workbench's router picked for each chat turn, from fresh quota readings",
+  "activation": { "onStartup": true },
+  "contracts": { "conversationAccess": ["read"] },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["hintsFile", "allowedProviders"],
+    "properties": {
+      "hintsFile": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Full path of route-hints.json"
+      },
+      "allowedProviders": {
+        "type": "array",
+        "items": { "type": "string", "minLength": 1 },
+        "description": "OpenClaw provider ids chat may be switched to. Subscriptions only."
+      },
+      "cooldownMinutes": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1440,
+        "description": "After a provider fails, do not switch to it for this long (default 15)"
+      },
+      "defaultPickMeansAuto": {
+        "type": "boolean",
+        "description": "true: picking Default in a conversation turns automatic choice back on"
+      }
+    }
+  }
+}

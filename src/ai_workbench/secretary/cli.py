@@ -34,7 +34,7 @@ from zoneinfo import ZoneInfo
 
 from ai_workbench import vendors
 from ai_workbench.doctor.system import RealSystem, System
-from ai_workbench.router import usage
+from ai_workbench.router import hints, usage
 from ai_workbench.secretary import (
     claude_login,
     claude_reminder,
@@ -239,6 +239,20 @@ def refresh_usage(system: System, cfg: SecretaryConfig, *, scheduled: bool = Fal
             sign_ins.record(Path(cfg.state_dir) / "sign-ins.json", watched)
         except OSError as exc:
             print(f"sign-in checks not saved: {type(exc).__name__}", file=sys.stderr)
+    if cfg.router_config and cfg.route_hints:
+        # After the gaps are recorded, so a failed read also ends the last hint.
+        try:
+            notes.append(
+                hints.refresh(
+                    quota_path,
+                    Path(cfg.router_config),
+                    Path(cfg.route_hints),
+                    system.now(),
+                    cfg.timezone,
+                )
+            )
+        except OSError as exc:
+            notes.append(f"聊天自動選模型的檔案寫不進去（{type(exc).__name__}）")
     note = "；".join(notes)
     stamp = system.now().astimezone(ZoneInfo(cfg.timezone)).strftime("%m/%d %H:%M")
     path = Path(cfg.state_dir) / "usage-refresh.txt"
