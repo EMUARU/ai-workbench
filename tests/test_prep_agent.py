@@ -176,6 +176,7 @@ def test_a_reply_that_cannot_be_trusted_makes_no_decision(cfg, out):
     [
         "{}",
         "not json",
+        '{"done": 1}',
         '{"question": "q", "options": ["a"], "recommend": 1}',
         '{"question": "q", "options": ["a", "b"], "recommend": 3}',
         '{"question": "q", "options": ["a", "b"], "recommend": true}',
@@ -279,7 +280,10 @@ def test_an_openclaw_pointed_elsewhere_is_refused(cfg, monkeypatch):
     assert "OPENCLAW_CONFIG_PATH" in prep_agent.problem(cfg)
 
 
-@pytest.mark.parametrize("bad", ["惡意.公司", "example。com", "a．b", "甲\u202e乙", "甲\u200b乙"])
+@pytest.mark.parametrize(
+    "bad",
+    ["惡意.公司", "example。com", "a．b", "10.0.0.1/x", "甲\u202e乙", "甲\u200b乙", "甲\u2028乙"],
+)
 def test_hidden_marks_and_other_domains_are_refused(bad):
     assert not prep_agent._plain(bad)
 

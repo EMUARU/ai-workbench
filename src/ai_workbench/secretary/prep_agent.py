@@ -45,13 +45,14 @@ _BLOCK = re.compile(r"```json[ \t]*\r?\n((?:(?!```).)*?)\r?\n```\s*\Z", re.DOTAL
 # A scheme, a Markdown link, or what a phone could turn into a link (name.tld, also with
 # full-width dots and names that are not ASCII).
 _LINK = re.compile(
-    r"[a-z][a-z0-9+.-]+:\S|//|\]\(|\w[.\uff0e\uff61][^\W\d]|\w\u3002[a-z]", re.IGNORECASE
+    r"[a-z][a-z0-9+.-]+:\S|//|\]\(|\w[.\uff0e\uff61][^\W\d]|\w\u3002[a-z]|\d+(?:\.\d+){3}",
+    re.IGNORECASE,
 )
 
 
 def _plain(text: str) -> bool:
     """No link, and nothing invisible that changes how the rest is shown."""
-    hidden = any(unicodedata.category(c) in ("Cc", "Cf") for c in text)
+    hidden = any(unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp") for c in text)
     return not hidden and not _LINK.search(text)
 
 
@@ -183,7 +184,7 @@ def split(text: str) -> tuple[str, dict | None]:
         end = json.loads(m.group(1))
     except ValueError:
         return draft, None
-    if end == {"done": True}:
+    if isinstance(end, dict) and end.get("done") is True and len(end) == 1:
         return draft, end
     try:
         question, options, recommend = end["question"], end["options"], end["recommend"]
