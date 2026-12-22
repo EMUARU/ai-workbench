@@ -2,7 +2,8 @@
 
 1. ``work_file`` is copied with SQLite's own backup call, so a copy taken during a write
    is still whole. The copy is checked, kept in ``backup_dir`` and dropped after
-   ``backup_keep_days``. The newest copy is never dropped.
+   ``backup_keep_days``. The newest copy is never dropped. A record that lost something the
+   last backup has (deleted and started again, say) is refused, so it cannot replace it.
 2. The copy is written out as JSON lines next to ``work_file`` and rebuilt from them once,
    to prove that the text alone is enough to restore the record.
 
@@ -17,6 +18,7 @@ import re
 import sqlite3
 import tempfile
 import time
+from collections.abc import Iterator
 from contextlib import closing, suppress
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -73,27 +75,52 @@ def copy_work(cfg: SecretaryConfig, today: date) -> Path | None:
     part.unlink(missing_ok=True)
     try:
         _copy(source, part)
-        _rows(part)
+        _continues(cfg, _rows(part))
         part.replace(target)
     finally:
         part.unlink(missing_ok=True)
     return target
 
 
-def _had_one(cfg: SecretaryConfig) -> bool:
-    """A record was backed up before, so a missing one is a loss and not a first run."""
-    return Path(cfg.work_file).with_name("work-export.jsonl").exists() or any(
-        _NAME.fullmatch(p.name) for p in Path(cfg.backup_dir).glob("work-*.sqlite3")
-    )
-
-
-def drop_old(cfg: SecretaryConfig, today: date) -> None:
+def _dated(cfg: SecretaryConfig) -> dict[date, Path]:
     found = {}
     for path in Path(cfg.backup_dir).glob("work-*.sqlite3"):
         match = _NAME.fullmatch(path.name)
         if match:
             with suppress(ValueError):  # 2026-02-30 is somebody else's file
                 found[date.fromisoformat(match[1])] = path
+    return found
+
+
+def _export_path(cfg: SecretaryConfig) -> Path:
+    return Path(cfg.work_file).with_name("work-export.jsonl")
+
+
+def _known(cfg: SecretaryConfig) -> Iterator[tuple[Path, list[tuple[int, str]]]]:
+    """What earlier backups hold: the newest readable copy, and the export."""
+    for _, path in sorted(_dated(cfg).items(), reverse=True):
+        with suppress(sqlite3.Error, BackupError):  # unreadable: nothing in it to lose
+            yield path, _rows(path)
+            break
+    lines = _export_path(cfg)
+    if lines.exists():
+        with suppress(BackupError, ValueError):
+            yield lines, _read(lines)
+
+
+def _continues(cfg: SecretaryConfig, rows: list[tuple[int, str]]) -> None:
+    """The record only ever grows. One that does not start with everything already backed
+    up is a new or older file, and must not take the place of the last good copy."""
+    for path, before in _known(cfg):
+        if rows[: len(before)] != before:
+            raise BackupError(
+                f"工作紀錄少了備份裡已有的內容，沒有覆蓋備份。要找回就從 {path} 還原；"
+                f"確定不要舊的，就把它移到別的資料夾"
+            )
+
+
+def drop_old(cfg: SecretaryConfig, today: date) -> None:
+    found = _dated(cfg)
     limit = today - timedelta(days=cfg.backup_keep_days)
     for day in sorted(found)[:-1]:
         if day <= limit:
@@ -111,18 +138,24 @@ def export(copy: Path, target: Path) -> None:
     part.replace(target)
 
 
+def _read(lines: Path) -> list[tuple[int, str]]:
+    rows = []
+    for r in (json.loads(x) for x in lines.read_text(encoding="utf-8").split("\n") if x):
+        seq, body = (r.get("seq"), r.get("body")) if isinstance(r, dict) else (None, None)
+        if type(seq) is not int or not -(2**63) <= seq < 2**63 or not isinstance(body, str):
+            raise BackupError("匯出檔裡有看不懂的一筆")
+        rows.append((seq, body))
+    return rows
+
+
 def restore(lines: Path, target: Path) -> int:
     """Build a new work record from an export. Never writes over an existing file."""
     if target.exists():
         raise BackupError(f"{target} 已經存在，不覆蓋；請換一個檔名")
-    rows = [json.loads(x) for x in lines.read_text(encoding="utf-8").split("\n") if x]
-    for r in rows:
-        seq, body = (r.get("seq"), r.get("body")) if isinstance(r, dict) else (None, None)
-        if type(seq) is not int or not -(2**63) <= seq < 2**63 or not isinstance(body, str):
-            raise BackupError("匯出檔裡有看不懂的一筆")
+    rows = _read(lines)
     with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
         new = Path(tmp) / "new.sqlite3"
-        _build(new, [(r["seq"], r["body"]) for r in rows])
+        _build(new, rows)
         target.hardlink_to(new)  # unlike a rename, refuses an existing file everywhere
     return len(rows)
 
@@ -188,12 +221,12 @@ def _run(system: System, cfg: SecretaryConfig) -> tuple[bool, str]:
     notes: list[str] = []
     try:
         copy = copy_work(cfg, today)
-        if copy is None and _had_one(cfg):
+        if copy is None and any(rows for _, rows in _known(cfg)):
             raise BackupError(f"工作紀錄不見了：{cfg.work_file}；舊的備份還在 {cfg.backup_dir}")
         if copy is None:
             notes.append("還沒有工作紀錄")
         else:
-            lines = Path(cfg.work_file).with_name("work-export.jsonl")
+            lines = _export_path(cfg)
             export(copy, lines)
             _prove(copy, lines)
             drop_old(cfg, today)

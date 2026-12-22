@@ -92,7 +92,7 @@ def test_once_a_day_and_again_after_a_failure(cfg):
     assert backup.due(cfg, NOW)
 
 
-def test_trouble_is_named_in_the_brief(cfg):
+def test_trouble_is_named_in_the_brief(cfg, tmp_path):
     system = Machine()
     assert "還沒有備份" in sources.backups(system, cfg, NOW)[0].title
     assert sources.backups(system, replace(cfg, backup_dir=""), NOW) == []
@@ -103,9 +103,9 @@ def test_trouble_is_named_in_the_brief(cfg):
     Path(cfg.work_file).unlink()
     backup.run(system, cfg)
     assert "每日備份失敗" in sources.backups(system, cfg, NOW)[0].title
-    WorkStore(cfg.work_file).add("x", [["python", "-V"]], now=NOW)
+    backup.restore(tmp_path / "data" / "secretary" / "work-export.jsonl", Path(cfg.work_file))
     backup.run(system, cfg)
-    assert sources.backups(system, cfg, NOW) == []  # it fixed itself: nothing to do
+    assert sources.backups(system, cfg, NOW) == []  # it works again: nothing to do
 
 
 def test_a_work_record_that_disappeared_is_a_failure(cfg, tmp_path):
@@ -128,6 +128,35 @@ def test_a_leftover_link_is_not_written_through(cfg, tmp_path):
     ok, note = backup.run(Machine(), cfg)
     assert ok, note
     assert other.read_text(encoding="utf-8") == "keep"
+
+
+@pytest.mark.parametrize("export_lost", [False, True])
+def test_a_record_started_again_does_not_replace_the_good_copy(cfg, tmp_path, export_lost):
+    want = WorkStore(cfg.work_file).all()
+    copy = tmp_path / "backups" / "work-2026-12-22.sqlite3"
+    lines = tmp_path / "data" / "secretary" / "work-export.jsonl"
+    assert backup.run(Machine(), cfg)[0]
+    Path(cfg.work_file).unlink()
+    if export_lost:
+        lines.unlink()
+    WorkStore(cfg.work_file).add("新的", [["python", "-V"]], now=NOW)
+    ok, note = backup.run(Machine(), cfg)
+    assert not ok and "沒有覆蓋備份" in note and str(copy) in note
+    assert WorkStore(copy).all() == want
+    if not export_lost:
+        backup.restore(lines, tmp_path / "back.sqlite3")
+        assert WorkStore(tmp_path / "back.sqlite3").all() == want
+        lines.rename(tmp_path / "old.jsonl")
+    copy.rename(tmp_path / "old.sqlite3")  # the owner lets the old one go
+    assert backup.run(Machine(), cfg)[0]
+
+
+def test_a_record_that_grew_is_backed_up_over_the_same_day(cfg, tmp_path):
+    assert backup.run(Machine(), cfg)[0]
+    WorkStore(cfg.work_file).add("第二件", [["python", "-V"]], now=NOW)
+    assert backup.run(Machine(), cfg)[0]
+    copy = tmp_path / "backups" / "work-2026-12-22.sqlite3"
+    assert WorkStore(copy).all() == WorkStore(cfg.work_file).all()
 
 
 def test_an_old_copy_in_use_as_the_live_record_is_never_dropped(cfg, tmp_path):
