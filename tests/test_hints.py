@@ -5,7 +5,9 @@ Expected values come from docs/router-per-turn.md, properties 1-6.
 
 from __future__ import annotations
 
+import functools
 import json
+import threading
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -14,13 +16,14 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from ai_workbench.router import hints
+from ai_workbench.router import hints, usage
 from ai_workbench.router.dispatch import (
     FIVE_HOUR_FULL_PCT,
     Context,
     ProviderRule,
     Quota,
     RouterConfig,
+    choose,
     latest_quota,
     load_config,
 )
@@ -276,22 +279,77 @@ def test_latest_quota_keeps_the_reading_time():
     assert latest_quota(rows, NOW, 1)[("claude", "weekly")].read_at == READ
 
 
-def test_a_reading_from_the_future_is_ignored():
-    """GPT review of #113, item 4: it must not turn into a fresh reading later on."""
+def _rows(*items, window="weekly"):
+    return [
+        {
+            "date": t if isinstance(t, str) else t.isoformat(),
+            "provider": "chatgpt",
+            "window": window,
+            "used_pct": pct,
+        }
+        for t, pct in items
+    ]
 
-    def rows(*items):
-        return [
-            {"date": t.isoformat(), "provider": "claude", "window": "weekly", "used_pct": pct}
-            for t, pct in items
-        ]
 
-    ahead = NOW + timedelta(hours=9)
-    assert latest_quota(rows((ahead, "5")), NOW, 1) == {}
-    assert latest_quota(rows((ahead, "5")), NOW + timedelta(hours=3), 1) == {}
-    # An honest older reading is not hidden by it, and a clock a minute off is fine.
-    assert latest_quota(rows((READ, "7"), (ahead, "5")), NOW, 1)[("claude", "weekly")].used_pct == 7
-    near = NOW + timedelta(minutes=1)
-    assert latest_quota(rows((near, "5")), NOW, 1)[("claude", "weekly")].used_pct == 5
+AHEAD = NOW + timedelta(minutes=7)
+
+
+@pytest.mark.parametrize("when", [AHEAD, "2026-13-45", ""])
+@pytest.mark.parametrize("window", ["weekly", "5h"])
+def test_a_reading_with_a_wrong_time_blocks_its_window(when, window):
+    """Second GPT review of #113, N1: "used up" must not vanish because its date is wrong."""
+    rows = _rows((READ, "10")) + _rows((READ, "10"), (when, "100"), window=window)
+    quotas = latest_quota(rows, NOW, 1)
+    assert quotas[("chatgpt", window)].used_pct is None
+    assert choose("engineering", quotas, ctx=Context(now=NOW)).provider is None
+    assert pick(quotas) is None
+
+
+def test_a_later_good_reading_ends_the_block():
+    rows = _rows((READ, "10"), (AHEAD, "100"), (NOW, "12"))
+    assert latest_quota(rows, NOW, 1)[("chatgpt", "weekly")].used_pct == 12
+
+
+def test_a_wrong_time_does_not_become_right_when_the_clock_gets_there():
+    rows = _rows((READ, "90"), (AHEAD, "5"), (NOW, "91"))
+    later = AHEAD + timedelta(minutes=1)
+    assert latest_quota(rows, later, 1)[("chatgpt", "weekly")].used_pct is None
+    rows += _rows((later, "92"))
+    assert latest_quota(rows, later, 1)[("chatgpt", "weekly")].used_pct == 92
+
+
+def test_a_clock_a_minute_off_is_fine():
+    rows = _rows((NOW + timedelta(minutes=1), "5"))
+    assert latest_quota(rows, NOW, 1)[("chatgpt", "weekly")].used_pct == 5
+
+
+def test_two_refreshes_at_once_publish_one_after_the_other(tmp_path, monkeypatch):
+    """N2: the slower one must not put an older hint back."""
+    ledger, config = _ledger(tmp_path, _row("chatgpt", 10)), _write(tmp_path, TOML)
+    out = tmp_path / "h.json"
+    reading, go, real = threading.Event(), threading.Event(), usage._rows
+
+    def slow_rows(path):
+        rows = real(path)
+        if threading.current_thread().name == "slow" and path == ledger:
+            reading.set()
+            go.wait(5)
+        return rows
+
+    monkeypatch.setattr(usage, "_rows", slow_rows)
+    run = functools.partial(hints.refresh, ledger, config, out, NOW)
+    slow = threading.Thread(target=run, name="slow")
+    slow.start()
+    assert reading.wait(5)
+    with ledger.open("a", encoding="utf-8") as fh:
+        fh.write(_row("chatgpt", 95) + "\n")  # typed in by hand meanwhile
+    fast = threading.Thread(target=run, name="fast")
+    fast.start()
+    fast.join(0.3)
+    go.set()
+    slow.join(5)
+    fast.join(5)
+    assert json.loads(out.read_text())["agents"] == {}
 
 
 def test_refresh_writes_one_entry_per_agent(tmp_path):
@@ -310,7 +368,7 @@ def test_refresh_writes_one_entry_per_agent(tmp_path):
     }
     assert set(data["agents"]) == {"main", "private"}
     assert "Claude" in note
-    assert [p.name for p in out.parent.iterdir()] == ["route-hints.json"]  # no temp file left
+    assert not list(out.parent.glob("*.tmp"))
 
 
 def test_turning_it_off_clears_the_file(tmp_path):

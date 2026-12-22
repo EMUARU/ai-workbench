@@ -243,22 +243,45 @@ class Quota:
     why_unknown: str = ""
     reset_at: datetime | None = None
     read_at: datetime | None = None  # when the reading was taken (known readings only)
+    bad_time: bool = False  # unknown because a time is wrong: may hide a full window
+
+
+def _latest(readings: list[tuple[datetime | None, dict]]) -> tuple[datetime, dict] | None:
+    """The newest reading, or None when a wrong time leaves that in doubt.
+
+    The ledger only grows, so its order says which row was written last. A row whose time
+    is wrong may be the one that said "used up": it is in doubt until a good reading is
+    written after it, and still is when the clock reaches its time.
+    """
+    best = -1
+    for i, (t, _row) in enumerate(readings):
+        if t is not None and (best < 0 or t >= readings[best][0]):
+            best = i
+    if best < 0 or readings[-1][0] is None:
+        return None
+    if any(t is not None and readings[best][0] - t > CLOCK_SLACK for t, _ in readings[best + 1 :]):
+        return None
+    return readings[best]
 
 
 def latest_quota(rows: list[dict], now: datetime, stale_hours: float) -> dict:
     """{(provider, window): Quota} from quota-daily.csv rows (eval rows ignored)."""
-    latest: dict[tuple[str, str], tuple[datetime, dict]] = {}
+    windows: dict[tuple[str, str], list[tuple[datetime | None, dict]]] = {}
     for row in rows:
-        t = usage._parse_time(row.get("date", ""))
-        if t is None or row.get("purpose", "daily") == "eval":
-            continue
-        if t - now > CLOCK_SLACK:  # a wrong clock or date must not pass as fresh later on
+        if row.get("purpose", "daily") == "eval":
             continue
         key = (normalize(row.get("provider", "")), row.get("window", "").strip().lower())
-        if key not in latest or t >= latest[key][0]:
-            latest[key] = (t, row)
+        t = usage._parse_time(row.get("date", ""))
+        if t is not None and t - now > CLOCK_SLACK:
+            t = None  # cannot be right, so nobody knows when it was taken
+        windows.setdefault(key, []).append((t, row))
     out = {}
-    for key, (t, row) in latest.items():
+    for key, readings in windows.items():
+        latest = _latest(readings)
+        if latest is None:
+            out[key] = Quota(None, "讀數的時間不對", bad_time=True)
+            continue
+        t, row = latest
         cell = (row.get("used_pct") or "").strip()
         reset = usage._parse_time(row.get("reset_at", ""))
         limit = min(5.0, stale_hours) if key[1] == "5h" else stale_hours
@@ -380,6 +403,10 @@ def _limits(
         return False, "帳本沒有每週讀數", SOFT
     if weekly.used_pct is None:
         return False, f"每週讀數不明（{weekly.why_unknown}）", SOFT
+    five = quotas.get((provider, "5h"))
+    if five is not None and five.bad_time:
+        # An unknown 5-hour window normally does not block, but this one may be full.
+        return False, f"5 小時讀數不明（{five.why_unknown}）", SOFT
     budget = rule.stop_at_weekly_pct - rule.reserve_pct
     if weekly.used_pct >= rule.stop_at_weekly_pct:
         return (
@@ -410,7 +437,6 @@ def _limits(
                         SOFT,
                     )
                 why += f"；超前進度（應在 {allowed:.0f}% 以內），只因是困難工作才派"
-    five = quotas.get((provider, "5h"))
     if five is None or five.used_pct is None:
         why += "；5 小時額度不明"
     return True, why, ""

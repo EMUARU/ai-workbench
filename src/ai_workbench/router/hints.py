@@ -36,6 +36,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from ai_workbench import vendors
+from ai_workbench.filelock import locked
 from ai_workbench.router import usage
 from ai_workbench.router.dispatch import (
     NO_QUOTA,
@@ -139,6 +140,7 @@ def pick(
         name
         for name in per_turn.models
         if (week := quotas.get((name, "weekly"))) and week.used_pct is not None and week.read_at
+        if not ((five := quotas.get((name, "5h"))) and five.bad_time)
     }
 
     def only(names: set[str]) -> dict[str, list[str]]:
@@ -215,7 +217,14 @@ def refresh(ledger: Path, config: Path, out: Path, now: datetime, tz: str = "Asi
 
     Broken settings write an empty file: the chat goes back to its normal model at once
     instead of following the last good hint. Only a failing write raises (``OSError``).
+    One refresh at a time, from reading the ledger to replacing the file: otherwise the
+    slower of two could put an older hint back.
     """
+    with locked(out):
+        return _refresh(ledger, config, out, now, tz)
+
+
+def _refresh(ledger: Path, config: Path, out: Path, now: datetime, tz: str) -> str:
     hints: dict[str, Hint] = {}
     try:
         cfg = load_config(config)

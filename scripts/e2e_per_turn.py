@@ -88,8 +88,11 @@ class Lab:
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("OPENCLAW_")} | {
             "OPENCLAW_STATE_DIR": str(root / "state"),
             "OPENCLAW_CONFIG_PATH": str(self.config),
+            # The real sign-ins, caches and locks are out of reach.
+            **{k: str(root / "home") for k in ("HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA")},
             "PATH": str(Path(node).parent) + os.pathsep + os.environ["PATH"],
         }
+        (root / "home").mkdir()
         self.gateway = None
 
     def cli(self, *args: str, timeout: int = 150) -> str:
@@ -168,7 +171,9 @@ class Lab:
         run = uuid.uuid4().hex
         params = {"sessionKey": session, "message": message, "idempotencyKey": run}
         self.rpc("chat.send", params)
-        self.rpc("agent.wait", {"runId": run, "timeoutMs": 140_000})
+        done = json.loads(self.rpc("agent.wait", {"runId": run, "timeoutMs": 140_000}))
+        if done.get("status") != "ok":
+            raise RuntimeError(f"the turn did not finish: {done}")
         return Vendors.calls[before:], time.monotonic() - start
 
     def last_reply(self, session: str) -> str:
