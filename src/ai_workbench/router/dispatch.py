@@ -33,6 +33,8 @@ Rules, in order:
 8. If every provider is skipped, nothing is dispatched automatically: the task
    waits for the owner, with every reason listed. Unknown never means "go" for
    background work (owner direct requests: see choose()).
+9. When too many vendors cannot be read reliably (``router.readability``, ADR 0022) the
+   platform starts nothing by itself: the pick becomes a suggestion for the owner.
 
 The result says why, so the window can show the owner one line per dispatch.
 """
@@ -72,6 +74,7 @@ NO_QUOTA = {"local"}  # providers that cost nothing and have no quota window
 FIVE_HOUR_FULL_PCT = 95.0
 
 
+ADVISORY = ("auto", "on", "off")
 KINDS = ("subscription", "api")
 TIERS = ("strong", "standard", "light")
 PACE_SLACK = 0.15  # an account may run this share of its weekly budget ahead of pace
@@ -122,6 +125,11 @@ class RouterConfig:
     rework_threshold: float = 0.3  # promote a task class to strong accounts above this
     rework_min_samples: int = 5
     rework_days: int = 30
+    advisory: str = "auto"  # only suggest: "auto" = by the stop rule below, "on", "off"
+    readable_days: float = 3.0
+    readable_min_share: float = 0.9  # a vendor read less often than this is unreliable
+    readable_min_rounds: int = 24  # fewer readings than this say nothing yet
+    max_unreliable: int = 2  # this many unreliable vendors: only suggest (ADR 0017)
 
     def rule(self, provider: str) -> ProviderRule:
         return self.providers.get(
@@ -223,7 +231,11 @@ def load_config(path: Path) -> RouterConfig:
             key = normalize(name)
             base = providers.get(key, ProviderRule(auto_dispatch=False))
             providers[key] = _rule(key, raw, base, stop)
+    advisory = disp.get("advisory", "auto")
+    if advisory not in ADVISORY:
+        raise ValueError(f"[dispatch] advisory must be one of {ADVISORY}, got {advisory!r}")
     rework = data.get("rework") or {}
+    readable = data.get("readability") or {}
     return RouterConfig(
         routes,
         providers,
@@ -233,6 +245,11 @@ def load_config(path: Path) -> RouterConfig:
         rework_threshold=_number("rework", rework, "threshold", 0.3, 0, 1),
         rework_min_samples=int(_number("rework", rework, "min_samples", 5, 1, 10_000)),
         rework_days=int(_number("rework", rework, "days", 30, 1, 365)),
+        advisory=advisory,
+        readable_days=_number("readability", readable, "days", 3, 0.5, 90),
+        readable_min_share=_number("readability", readable, "min_share", 0.9, 0.01, 1),
+        readable_min_rounds=int(_number("readability", readable, "min_rounds", 24, 1, 10_000)),
+        max_unreliable=int(_number("readability", readable, "max_unreliable", 2, 1, 100)),
     )
 
 
@@ -380,6 +397,7 @@ class Context:
     api_spent: dict[str, float] = field(default_factory=dict)  # this month, platform scope
     # task_type -> (rework count, total) on non-strong accounts, from router.outcomes
     rework: dict[str, tuple[int, int]] = field(default_factory=dict)
+    advisory: str = ""  # why the platform may only suggest, from router.readability
 
 
 def pace_status(rule: ProviderRule, reset_at: datetime, now: datetime):
@@ -567,6 +585,22 @@ def _options(
     return out
 
 
+def _advise(decision: Decision, ctx: Context | None) -> Decision:
+    """Turn the platform's own pick into a suggestion while the router only advises."""
+    provider = decision.provider
+    if provider is None or provider in NO_QUOTA or ctx is None or not ctx.advisory:
+        return decision
+    name = SHORT_NAMES.get(provider, provider)
+    return replace(
+        decision,
+        provider=None,
+        reason=ctx.advisory,
+        skipped={**decision.skipped, provider: ctx.advisory},
+        notify=False,
+        options=[f"說「現在就做」用 {name}（建議）：{decision.reason}"],
+    )
+
+
 def choose(
     task_type: str,
     quotas: dict,
@@ -616,14 +650,16 @@ def choose(
         rule = cfg.rule(provider)
         ok, why, kind = _check3(provider, quotas, rule, task_type, ctx, direct)
         if ok:
-            return Decision(
+            broke = override and (bool(ctx.advisory) or why.startswith("你直接要的"))
+            decision = Decision(
                 task_type,
                 provider,
                 why + note,
                 skipped,
-                rule.notify_each_dispatch or (override and why.startswith("你直接要的")),
-                override=override and why.startswith("你直接要的"),
+                rule.notify_each_dispatch or broke,
+                override=broke,
             )
+            return decision if direct else _advise(decision, ctx)
         skipped[provider] = why
         blocked.append((provider, why, kind))
     return Decision(
@@ -663,7 +699,7 @@ def build_context(
     """API spend this month and rework rates, from the files next to the quota ledger."""
     from zoneinfo import ZoneInfo
 
-    from ai_workbench.router import outcomes
+    from ai_workbench.router import outcomes, readability
 
     month = now.astimezone(ZoneInfo(tz)).strftime("%Y-%m")
     spent: dict[str, float] = {}
@@ -688,7 +724,8 @@ def build_context(
     rework = outcomes.rework_rates(
         outcomes.load(ledger.with_name(outcomes.OUTCOMES_FILE)), cfg, now, cfg.rework_days
     )
-    return Context(now=now, api_spent=spent, rework=rework)
+    advisory = readability.advisory_reason(usage._rows(ledger), now, cfg)
+    return Context(now=now, api_spent=spent, rework=rework, advisory=advisory)
 
 
 # --- reroute after a refusal -------------------------------------------------
@@ -755,6 +792,35 @@ def reroute_after_refusal(
     3. Only then the optional lane, if enabled and under its monthly cap.
     Local models are not used here (the owner prefers not to).
     """
+    decision = _reroute(
+        task_type,
+        request,
+        refused_by,
+        quotas,
+        profile,
+        cfg,
+        lane,
+        lane_spent_usd,
+        author,
+        private,
+        ctx,
+    )
+    return _advise(decision, ctx)
+
+
+def _reroute(
+    task_type: str,
+    request: str,
+    refused_by: list[str],
+    quotas: dict,
+    profile: dict[str, dict],
+    cfg: RouterConfig | None = None,
+    lane: Lane | None = None,
+    lane_spent_usd: float = 0.0,
+    author: str | None = None,
+    private: bool = False,
+    ctx: Context | None = None,
+) -> Decision:
     cfg = cfg or RouterConfig()
     if not (request or "").strip():
         return Decision(task_type, None, "不轉派：沒有收到要求的原文，無法檢查底線")

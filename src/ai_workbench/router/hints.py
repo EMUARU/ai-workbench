@@ -11,6 +11,7 @@ Rules, on top of ``dispatch.choose``:
 
 - Off unless ``[per_turn] enabled = true``. Only accounts named in ``[per_turn.models]``
   are used, and only subscriptions: a chat turn can never reach a paid API or the lane.
+- While the router only advises (``router.readability``) no model is changed.
 - An unknown or stale weekly reading never changes the model (ADR 0003).
 - Each account is tied to one OpenClaw provider, so one vendor's readings can never send
   chat to another.
@@ -135,6 +136,8 @@ def pick(
     task: str, quotas: dict, cfg: RouterConfig, per_turn: PerTurn, ctx: Context
 ) -> Hint | None:
     """The account for this kind of chat, or None to leave the model alone."""
+    if ctx.advisory:  # the router may only suggest (ADR 0022): chat keeps its own model
+        return None
     now = ctx.now or datetime.now(UTC)
     # Unknown never routes, not even in the second pass, where ``direct`` would allow it.
     known = {
@@ -252,6 +255,8 @@ def _refresh(ledger: Path, config: Path, out: Path, now: datetime, tz: str) -> s
                 name = SHORT_NAMES.get(hint.account, hint.account)
                 parts.append(f"{agent} 用 {name}（{hint.reason}）")
             note = "聊天自動選模型：" + "，".join(parts)
+            if ctx.advisory:
+                note += f"（{ctx.advisory}）"
     except Exception as exc:  # noqa: BLE001 - whatever is wrong, the old hint must not stay
         hints = {}
         note = f"聊天自動選模型：設定讀不懂，先用原本的模型（{type(exc).__name__}）"

@@ -6,6 +6,7 @@
 
 ### Added
 
+- 額度可讀性檢查（ADR 0022，#79）：`python -m ai_workbench.router.readability` 列出每家最近 3 天讀到幾次額度。兩家以上讀不穩時，平台不自己派雲端工作，只給建議；恢復後自動解除。`[dispatch] advisory` 與 `[readability]` 可調。讀額度的預設間隔從 60 改成 30 分鐘，補上原本約 9% 時間沒有可用讀數的空檔。
 - Claude Code 收工檢查與更嚴的禁止清單（#71）：改了程式但 `ruff` 沒過或還沒完整跑過 `pytest`，Claude 會被退回，最多 3 次；`git reset --hard`、`git clean` 從「先詢問」改成直接禁止。說明見 `docs/agent-permissions.md`。
 - 受限的準備代理（ADR 0020，預設關）：`[prep] prep_agent` 指定一個只有 `web_search`、`web_fetch` 的 OpenClaw 代理來寫草稿。開始前檢查它的設定、做完核對它拿到的工具，草稿和決定由祕書程式寫。說明見 `docs/secretary.md`「受限的準備代理」。
 - 每日備份可以上傳（#58，預設關）：`[paths] data_repo` 加 `[backup] backup_push = true`，每天把設定、帳本、故障與祕書紀錄送到私有 repo 的 `laptop` 分支。說明見 `docs/secretary.md`「每日備份」。

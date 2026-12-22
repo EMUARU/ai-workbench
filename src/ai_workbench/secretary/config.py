@@ -48,7 +48,7 @@ class SecretaryConfig:
     budget_notice_usd: float = 0.0  # remind once a month above this (0 = off)
     # fixed fees assumed until the real charge is recorded, e.g. {"ChatGPT Plus" = 20}
     monthly_fixed: dict[str, float] = field(default_factory=dict)
-    usage_refresh_min: float = 60.0  # watch: read OpenClaw usage this often (0 = never)
+    usage_refresh_min: float = 30.0  # watch: read usage this often (0 = never); see docs/usage.md
     # Providers OpenClaw must report; a missing one is named after each refresh.
     # Drop "claude" if you chose to record Claude by hand (docs/usage.md, option C).
     usage_live_providers: list[str] = field(default_factory=lambda: ["chatgpt", "claude"])
