@@ -244,9 +244,28 @@ def test_evidence_date_may_be_left_out(tmp_path):
     assert task.evidence[0].date is None
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https:// ",
+        "https://bad host/path",
+        "https://example.com:bad/",
+        "https://example.com:65536/",
+        "https://[SECRET]/",
+        "https://localhost/",
+        "http://example.com/",
+    ],
+)
+def test_rejects_bad_urls_without_echoing_them(tmp_path, url):
+    with pytest.raises(ValueError, match="url must be a full https") as err:
+        load(tmp_path, RESEARCH.replace("https://example.com/notice", url))
+    assert "SECRET" not in str(err.value)
+
+
 def test_repr_hides_the_key(tmp_path):
-    shown = repr(load(tmp_path, RESEARCH)) + repr(load(tmp_path, CHAT))
-    for secret in ("postponed", "since March", "example.com", "older cousin"):
+    research, chat = load(tmp_path, RESEARCH), load(tmp_path, CHAT)
+    shown = "".join(map(repr, (research, chat, *research.evidence, *chat.turns)))
+    for secret in ("postponed", "since March", "example.com", "older cousin", "2026", "2025"):
         assert secret not in shown
 
 

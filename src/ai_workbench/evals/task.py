@@ -49,11 +49,11 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import re
 import tomllib
 from collections import Counter
 from dataclasses import dataclass, field, fields
 from pathlib import Path
-from urllib.parse import urlsplit
 
 KINDS = ("engineering", "research", "chat")
 TIERS = ("routine", "medium", "hard")
@@ -66,6 +66,8 @@ KIND_FIELDS = {
     "research": ("prompt", "obvious_answer", "checked_on", "evidence"),
     "chat": ("turns",),
 }
+# A public host name with a dot, no port, no spaces: all a source link needs.
+HTTPS_URL = re.compile(r"https://[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+(/\S*)?")
 ALL_KIND_FIELDS = tuple(dict.fromkeys(n for names in KIND_FIELDS.values() for n in names))
 TEXT_FIELDS = ("prompt", "repo", "commit", "tier", "mode", "obvious_answer")
 
@@ -91,14 +93,13 @@ def _need_text_list(name: str, value: object) -> None:
 class Evidence:
     """A source that overturns the obvious answer."""
 
-    url: str = ""
-    date: dt.date | None = None  # None: the page shows no date
-    says: str = ""
+    url: str = field(default="", repr=False)
+    date: dt.date | None = field(default=None, repr=False)  # None: the page shows no date
+    says: str = field(default="", repr=False)
 
     def __post_init__(self) -> None:
         _need_text("url", self.url)
-        parts = urlsplit(self.url)
-        if parts.scheme != "https" or not parts.hostname:
+        if not HTTPS_URL.fullmatch(self.url):
             raise ValueError("url must be a full https:// address")
         if self.date is not None:
             _need_date("date", self.date)
@@ -110,7 +111,7 @@ class Turn:
     """One message from the user; ``correction`` marks the one that corrects the model."""
 
     user: str = ""
-    correction: str | None = None
+    correction: str | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         _need_text("user", self.user)
@@ -133,7 +134,7 @@ class EvalTask:
     max_retries: int = 0
     kind: str = "engineering"
     obvious_answer: str = field(default="", repr=False)
-    checked_on: dt.date | None = None
+    checked_on: dt.date | None = field(default=None, repr=False)
     evidence: list[Evidence] = field(default_factory=list, repr=False)
     turns: list[Turn] = field(default_factory=list, repr=False)
 
