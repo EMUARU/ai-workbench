@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 import sys
 from dataclasses import replace
@@ -107,6 +108,37 @@ def test_text_that_looks_like_a_sign_in_is_not_uploaded(cfg, repo, tmp_path, tex
     (tmp_path / "data" / "config" / "a.toml").write_text(text, encoding="utf-8")
     ok, note = backup.run(Machine(), cfg)
     assert not ok and "登入資料" in note and text not in note
+    assert git(repo, "branch", "--list", "laptop") == ""
+
+
+@pytest.mark.parametrize("encoding", ["utf-16", "utf-16-le", "utf-8-sig"])
+def test_a_sign_in_in_a_windows_text_file_is_not_uploaded(cfg, repo, tmp_path, encoding):
+    text = "token ghp_" + "a" * 36
+    (tmp_path / "data" / "config" / "out.txt").write_text(text, encoding=encoding)
+    ok, note = backup.run(Machine(), cfg)
+    assert not ok and "out.txt" in note
+    assert git(repo, "branch", "--list", "laptop") == ""
+
+
+@pytest.mark.parametrize("fresh", [False, True])
+def test_a_new_disk_does_not_empty_the_uploaded_record(cfg, repo, tmp_path, fresh):
+    assert backup.run(Machine(), cfg)[0]
+    before = git(repo, "rev-parse", "laptop")
+    shutil.rmtree(tmp_path / "backups")
+    for path in (tmp_path / "data" / "secretary").iterdir():
+        path.unlink()
+    if fresh:
+        WorkStore(cfg.work_file).add("新的", [["python", "-V"]], now=NOW)
+    ok, note = backup.run(Machine(), cfg)
+    assert not ok and "secretary/work-export.jsonl" in note
+    assert git(repo, "rev-parse", "laptop") == before
+
+
+def test_a_repo_further_up_is_not_used(cfg, repo, tmp_path):
+    data = tmp_path / "data"
+    (data / ".git").rename(tmp_path / ".git")
+    ok, note = backup.run(Machine(), cfg)
+    assert not ok and "最上層" in note
     assert git(repo, "branch", "--list", "laptop") == ""
 
 

@@ -36,6 +36,7 @@ from ai_workbench.secretary.work import APP_ID, FORMAT, WorkStore
 
 FOLDERS = ("config", "ledger", "incidents", "secretary")
 BRANCH = "laptop"
+_EXPORT = "work-export.jsonl"
 STALE_DAYS = 2
 COPY_S = 60.0  # another program may hold the work record; the watcher must not hang on it
 _NAME = re.compile(r"work-(\d{4}-\d{2}-\d{2})\.sqlite3")
@@ -111,7 +112,7 @@ def _dated(cfg: SecretaryConfig) -> dict[date, Path]:
 
 
 def _export_path(cfg: SecretaryConfig) -> Path:
-    return Path(cfg.work_file).with_name("work-export.jsonl")
+    return Path(cfg.work_file).with_name(_EXPORT)
 
 
 def _known(cfg: SecretaryConfig) -> Iterator[tuple[Path, list[tuple[int, str]]]]:
@@ -214,6 +215,30 @@ def _no_links(folder: Path) -> None:
             _no_links(path)
 
 
+def _no_sign_in(path: Path) -> None:
+    """Looks at the text itself: Windows tools often write UTF-16, which a diff hides."""
+    data = path.read_bytes()
+    try:
+        text = data.decode("utf-16" if data[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8")
+    except UnicodeDecodeError:
+        text = "\0"
+    if "\0" in text:
+        raise BackupError(f"{path.name} 不是看得懂的文字檔，檢查不了，沒有上傳")
+    if _SIGN_IN.search(text):
+        raise BackupError(f"{path.name} 裡有像登入資料的文字，沒有上傳")
+
+
+def _keeps_uploaded(new: Path, rows: list[tuple[int, str]]) -> None:
+    """The upload may be the only copy left, after a new disk for example."""
+    for path in sorted(new.rglob(_EXPORT)):
+        before = _read(path)
+        if rows[: len(before)] != before:
+            raise BackupError(
+                f"工作紀錄少了私有 repo 的 {BRANCH} 分支已有的內容，沒有上傳。"
+                f"要找回就從那裡的 {path.relative_to(new).as_posix()} 還原"
+            )
+
+
 def _push(system: System, cfg: SecretaryConfig, lines: Path | None) -> str:
     repo = Path(cfg.data_repo).resolve()
 
@@ -224,6 +249,9 @@ def _push(system: System, cfg: SecretaryConfig, lines: Path | None) -> str:
             raise BackupError(f"git {args[0]} 失敗（{res.rc}）")
         return res
 
+    top = git(repo, "rev-parse", "--show-toplevel").out.strip()
+    if not top or not repo.samefile(top):  # git would quietly use a repo further up
+        raise BackupError("data_repo 不是一個 git repo 的最上層資料夾，沒有上傳")
     inside = ""
     if lines:
         with suppress(ValueError):
@@ -256,6 +284,8 @@ def _push(system: System, cfg: SecretaryConfig, lines: Path | None) -> str:
             raise BackupError("data_repo 裡沒有要上傳的資料夾")
         for name in present:
             _no_links(repo / name)
+        if start == BRANCH:
+            _keeps_uploaded(new, _read(lines) if lines else [])
         for name in FOLDERS:  # also one that is gone from the live repo
             if (new / name).exists():
                 shutil.rmtree(new / name)
@@ -268,6 +298,7 @@ def _push(system: System, cfg: SecretaryConfig, lines: Path | None) -> str:
             if source.is_file() and ".sqlite3" not in source.name and source.suffix != ".part":
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(source, target)
+                _no_sign_in(target)
         # --force: the new clone now holds only what the live repo picked, so its own
         # (committed) ignore rules must not drop any of it.
         git(new, "add", "--all", "--force", "--", ".")
@@ -278,9 +309,6 @@ def _push(system: System, cfg: SecretaryConfig, lines: Path | None) -> str:
         same = git(new, "diff", "--cached", "--quiet", ok=(0, 1)).rc == 0
         if same and start == BRANCH:
             return "沒有新的資料要上傳"
-        added = git(new, "diff", "--cached", "--unified=0", "--no-color", "--text").out
-        if any(_SIGN_IN.search(x) for x in added.split("\n") if x.startswith("+")):
-            raise BackupError("要上傳的內容裡有像登入資料的文字，沒有上傳")
         if not same:
             git(new, "commit", "--quiet", "-m", "chore(backup): daily copy from the laptop")
         git(new, "push", "--quiet", "origin", f"HEAD:refs/heads/{BRANCH}")
