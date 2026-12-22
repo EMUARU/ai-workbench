@@ -156,14 +156,16 @@ def flush(cfg: SecretaryConfig, system: System, stopping: Callable[[], bool] = _
             for batch in Secretary(cfg, _load(cfg)).due(system.now()):
                 if stopping():
                     break
-                if _push_one(cfg, system, batch):
+                if _push_one(cfg, system, batch, stopping):
                     done.append(batch)
     except TimeoutError:
         pass  # another process is pushing; the watcher looks again soon
     return done
 
 
-def _push_one(cfg: SecretaryConfig, system: System, batch: str) -> bool:
+def _push_one(
+    cfg: SecretaryConfig, system: System, batch: str, stopping: Callable[[], bool]
+) -> bool:
     # Looked up again for each one: the pushes before it took time, and quiet hours may
     # have begun.
     state = _load(cfg)
@@ -185,6 +187,8 @@ def _push_one(cfg: SecretaryConfig, system: System, batch: str) -> bool:
             _edit(cfg, lambda sec: sec.cancel(batch, "老闆已經確認"))
         if answered is not False:  # unknown: the next round asks again
             return False
+    if stopping():  # asked last: the questions above can take 15 s
+        return False
     if not _edit(cfg, lambda sec: sec.push_begins(batch, system.now())):
         return False
     body = "" if info.get("result_at") else NOT_READY

@@ -464,7 +464,7 @@ def _watch(system: System, cfg: SecretaryConfig) -> None:
         stop.set()
         # Let a push that is on its way be written down, or the next watcher has to ask
         # ntfy about it first. Bounded: if it takes longer, that is what happens.
-        if pusher is not None:
+        if pusher is not None and pusher.is_alive():
             pusher.join(STOP_WAIT_S)
 
 

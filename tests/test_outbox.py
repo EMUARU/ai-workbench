@@ -14,6 +14,7 @@ import sqlite3
 import subprocess
 import sys
 import threading
+import time
 import urllib.parse
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -1172,7 +1173,9 @@ def test_the_watcher_waits_for_a_push_on_its_way_and_begins_no_other(calm, ntfy,
 
 def test_a_stuck_push_does_not_keep_the_watcher_alive(calm, ntfy, monkeypatch):
     monkeypatch.setattr(cli_module, "STOP_WAIT_S", 0.2)
+    began = time.monotonic()
     finish = _stop_during_a_push(calm, ntfy, monkeypatch)
+    assert time.monotonic() - began < 10  # the push itself would hang for 30 s
     assert ntfy.got == [] and len(_state(calm).pending) == 2
     finish.set()
     for t in threading.enumerate():
@@ -1180,7 +1183,7 @@ def test_a_stuck_push_does_not_keep_the_watcher_alive(calm, ntfy, monkeypatch):
             t.join(10)
 
 
-@pytest.mark.parametrize("bad", [None, [], ["W1211-1"], "W1211-1", 3])
+@pytest.mark.parametrize("bad", [None, [], ["W1211-1"], "W1211-1", 3, {"W1211-1": None}])
 def test_an_unreadable_carried_list_does_not_stop_pushes(calm, ntfy, bad):
     tid = _verified(calm)
     path = outbox.state_path(calm)
@@ -1202,15 +1205,50 @@ def test_an_unreadable_start_time_does_not_silence_finished_work(calm, ntfy, bad
     assert len(ntfy.got) == 1
 
 
+def test_after_a_damaged_start_time_older_work_still_rings(calm, ntfy, monkeypatch):
+    """Delivered two days ago and never told: "from now on" would leave it out for good."""
+    _deliver_and_die(calm, _verified(calm), NOON, monkeypatch)
+    path = outbox.state_path(calm)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"work_since": "soon"}), encoding="utf-8")
+    _watch(calm, NOON + 2 * 24 * 60 * MIN)
+    assert len(ntfy.got) == 1
+
+
+def test_told_to_end_while_asking_ntfy_no_push_begins(calm, ntfy, monkeypatch):
+    ntfy.mode = "down"  # an attempt without an answer: the next look asks ntfy first
+    _deliver(calm, _verified(calm))
+    ntfy.mode = "ok"
+    before, stop = _state(calm).pending, threading.Event()
+
+    def fetch(*a):
+        stop.set()
+        return ntfy.fetch(*a)
+
+    monkeypatch.setattr(push, "FETCH", fetch)
+    later = Sys(NOON + 5 * MIN)
+    assert outbox.flush(calm, later, stop.is_set) == []
+    assert stop.is_set() and ntfy.got == [] and _state(calm).pending == before
+    assert len(outbox.flush(calm, later)) == 1  # the next watcher sends it
+
+
 def _slow_record(monkeypatch, sys_, until):
-    """Reading the work record ends at ``until``."""
-    real = WorkStore.snapshot
+    """After the work record is read, waiting for the state's lock ends at ``until``."""
+    real_snapshot, real_locked, read = WorkStore.snapshot, outbox.locked, []
 
     def snapshot(self):
-        sys_.t = until
-        return real(self)
+        read.append(1)
+        return real_snapshot(self)
+
+    @contextlib.contextmanager
+    def locked(path, *a):
+        with real_locked(path, *a):
+            if read:
+                sys_.t = until
+            yield
 
     monkeypatch.setattr(WorkStore, "snapshot", snapshot)
+    monkeypatch.setattr(outbox, "locked", locked)
 
 
 def test_work_announced_after_midnight_is_paid_for_by_the_new_day(calm, ntfy, monkeypatch):
