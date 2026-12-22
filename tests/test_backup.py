@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import sqlite3
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -71,7 +72,7 @@ def test_old_copies_go_but_the_newest_and_other_files_stay(cfg, tmp_path):
     folder = tmp_path / "backups"
     folder.mkdir()
     for name in ("work-2026-12-08.sqlite3", "work-2026-12-09.sqlite3", "work-2026-02-30.sqlite3"):
-        (folder / name).write_text("x", encoding="utf-8")
+        shutil.copyfile(cfg.work_file, folder / name)
     backup.run(Machine(), cfg)
     assert {p.name for p in folder.iterdir()} == {
         "work-2026-12-09.sqlite3", "work-2026-12-22.sqlite3", "work-2026-02-30.sqlite3"
@@ -149,6 +150,26 @@ def test_a_record_started_again_does_not_replace_the_good_copy(cfg, tmp_path, ex
         lines.rename(tmp_path / "old.jsonl")
     copy.rename(tmp_path / "old.sqlite3")  # the owner lets the old one go
     assert backup.run(Machine(), cfg)[0]
+
+
+def test_an_earlier_copy_that_cannot_be_read_is_not_passed_over(cfg, tmp_path):
+    """The live folder is lost, and the last copy is open in another program."""
+    copy = tmp_path / "backups" / "work-2026-12-21.sqlite3"
+    copy.parent.mkdir()
+    shutil.copyfile(cfg.work_file, copy)
+    Path(cfg.work_file).unlink()
+    WorkStore(cfg.work_file).add("新的", [["python", "-V"]], now=NOW)
+    conn = sqlite3.connect(copy, isolation_level=None)
+    conn.execute("BEGIN EXCLUSIVE")
+    try:
+        ok, note = backup.run(Machine(), cfg)
+    finally:
+        conn.close()
+    assert not ok and "讀不了上一份備份" in note
+    assert "沒有覆蓋備份" in backup.run(Machine(), cfg)[1]
+    copy.write_text("damaged", encoding="utf-8")
+    assert "讀不了上一份備份" in backup.run(Machine(), cfg)[1]
+    assert [p.name for p in copy.parent.iterdir()] == [copy.name]
 
 
 def test_a_record_that_grew_is_backed_up_over_the_same_day(cfg, tmp_path):

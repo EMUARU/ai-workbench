@@ -97,15 +97,21 @@ def _export_path(cfg: SecretaryConfig) -> Path:
 
 
 def _known(cfg: SecretaryConfig) -> Iterator[tuple[Path, list[tuple[int, str]]]]:
-    """What earlier backups hold: the newest readable copy, and the export."""
-    for _, path in sorted(_dated(cfg).items(), reverse=True):
-        with suppress(sqlite3.Error, BackupError):  # unreadable: nothing in it to lose
-            yield path, _rows(path)
-            break
-    lines = _export_path(cfg)
+    """What earlier backups hold: the newest copy, and the export. One that cannot be read
+    now (in use, damaged) stops the run: what it holds is unknown, so it is not passed over."""
+    dated, lines = _dated(cfg), _export_path(cfg)
+    found = [(dated[max(dated)], _rows)] if dated else []
     if lines.exists():
-        with suppress(BackupError, ValueError):
-            yield lines, _read(lines)
+        found.append((lines, _read))
+    for path, read in found:
+        try:
+            rows = read(path)
+        except (OSError, ValueError, sqlite3.Error, BackupError) as exc:
+            raise BackupError(
+                f"讀不了上一份備份 {path}，這次沒有備份。可能有別的程式正開著它；"
+                f"如果是壞了，就把它移到別的資料夾"
+            ) from exc
+        yield path, rows
 
 
 def _continues(cfg: SecretaryConfig, rows: list[tuple[int, str]]) -> None:
