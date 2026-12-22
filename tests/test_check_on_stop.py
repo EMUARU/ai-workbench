@@ -132,11 +132,14 @@ def test_a_file_dropped_from_git_but_left_in_the_folder_is_noticed(
     assert code == 2 and "app.py" in err
 
 
-def test_a_file_replaced_by_a_folder_is_an_ordinary_change(repo, monkeypatch, capsys):
+@pytest.mark.parametrize("committed", [False, True])
+def test_a_file_replaced_by_a_folder_is_an_ordinary_change(repo, monkeypatch, capsys, committed):
     (repo / "app.py").unlink()
     (repo / "app.py").mkdir()
     (repo / "app.py" / "main.py").write_text("x = 2\n", encoding="utf-8")
     _git(repo, "add", "-A")
+    if committed:
+        _git(repo, "commit", "-qm", "folder")
     hook.record_tests_passed(repo, hook.fingerprint(repo))
     assert _stop(repo, monkeypatch, capsys)[0] == 0
 
@@ -230,6 +233,15 @@ def test_edits_between_tries_cannot_extend_the_three_tries(repo, monkeypatch, ca
         (repo / "app.py").write_text(f"x = {i + 10}\n", encoding="utf-8")
         codes.append(_stop(repo, monkeypatch, capsys, again=i > 0)[0])
     assert codes == [2, 2, 2, 0]
+
+
+def test_a_new_problem_does_not_start_the_count_again(repo, monkeypatch, capsys):
+    (repo / "app.py").write_text("x = 2\n", encoding="utf-8")
+    assert [_stop(repo, monkeypatch, capsys, again=n > 0)[0] for n in range(3)] == [2, 2, 2]
+    hook.record_tests_passed(repo, hook.fingerprint(repo))  # that one is solved
+    monkeypatch.setattr(hook, "lint_problems", lambda root: "app.py:1: F401 unused")
+    code, out, _ = _stop(repo, monkeypatch, capsys, again=True)
+    assert code == 0 and "F401" in json.loads(out)["systemMessage"]
 
 
 def test_sessions_count_their_own_tries(repo, monkeypatch, capsys):
