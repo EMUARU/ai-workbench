@@ -211,7 +211,9 @@ def _push(system: System, cfg: SecretaryConfig, lines: Path | None) -> str:
             if source.is_file() and ".sqlite3" not in source.name and source.suffix != ".part":
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(source, target)
-        git(new, "add", "--all", "--", *present)
+        # --force: these folders now hold only what the live repo picked, so the clone's own
+        # (committed) ignore rules must not drop any of it.
+        git(new, "add", "--all", "--force", "--", *present)
         if lines:
             staged = git(new, "show", f":{inside}", ok=(0, 128))
             if staged.rc or staged.out != lines.read_text(encoding="utf-8"):

@@ -204,6 +204,21 @@ def test_files_ignored_only_on_the_laptop_stay_there(cfg, repo, tmp_path, rules)
     assert "config/private.txt" not in files and "config/新設定.toml" in files
 
 
+def test_an_exception_made_only_on_the_laptop_is_uploaded(cfg, repo, tmp_path):
+    data = tmp_path / "data"
+    (data / ".gitignore").write_text("/config/b*.toml\n", encoding="utf-8")
+    git(data, "commit", "-qam", "ignore")
+    git(data, "push", "-q", "origin", "main")
+    with (data / ".gitignore").open("a", encoding="utf-8") as fh:  # not committed
+        fh.write("!/config/b1.toml\n")
+    for name in ("b1.toml", "b2.toml"):
+        (data / "config" / name).write_text("z = 1\n", encoding="utf-8")
+    ok, note = backup.run(Machine(), cfg)
+    assert ok, note
+    files = git(repo, "ls-tree", "-r", "--name-only", "laptop").split("\n")
+    assert "config/b1.toml" in files and "config/b2.toml" not in files
+
+
 def test_a_file_deleted_on_the_laptop_leaves_the_branch(cfg, repo, tmp_path):
     (tmp_path / "data" / "config" / "a.toml").unlink()
     ok, note = backup.run(Machine(), cfg)
