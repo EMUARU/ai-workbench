@@ -41,14 +41,13 @@ Chat, a fixed dialogue that corrects the model once (ADR 0021, C4)::
 
 The answering model gets ``EvalTask.for_answerer()``, never the file: the file holds the key.
 
-    python -m ai_workbench.evals.task <folder>     # check every task file in a folder
+    python -m ai_workbench.evals <folder>     # check every task file in a folder
 """
 
 from __future__ import annotations
 
 import argparse
 import datetime as dt
-import sys
 import tomllib
 from collections import Counter
 from dataclasses import dataclass, field, fields
@@ -198,7 +197,7 @@ def load_task(path: Path) -> EvalTask:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="python -m ai_workbench.evals.task")
+    ap = argparse.ArgumentParser(prog="python -m ai_workbench.evals")
     ap.add_argument("folder", type=Path, help="folder of task files; names starting with _ skipped")
     folder = ap.parse_args(argv).folder
     seen: dict[str, str] = {}
@@ -219,7 +218,3 @@ def main(argv: list[str] | None = None) -> int:
     if not seen:
         print("no valid task files")
     return 1 if failed or not seen else 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())

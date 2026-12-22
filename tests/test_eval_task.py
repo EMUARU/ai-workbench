@@ -1,3 +1,6 @@
+import subprocess
+import sys
+
 import pytest
 
 from ai_workbench.evals.task import load_task, main
@@ -187,3 +190,11 @@ def test_check_command(tmp_path, capsys):
 
 def test_check_command_fails_on_an_empty_folder(tmp_path):
     assert main([str(tmp_path)]) == 1
+
+
+def test_check_command_runs_as_a_module(tmp_path):
+    (tmp_path / "T001.toml").write_text(VALID, encoding="utf-8")
+    cmd = [sys.executable, "-W", "error", "-m", "ai_workbench.evals", str(tmp_path)]
+    done = subprocess.run(cmd, capture_output=True, text=True, check=False)  # noqa: S603
+    assert (done.returncode, done.stderr) == (0, "")
+    assert "engineering 1" in done.stdout

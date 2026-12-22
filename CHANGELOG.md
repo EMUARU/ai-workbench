@@ -13,7 +13,7 @@
 - 交辦的工作做好時推播一次（#50、#58）：`secretary work deliver` 之後手機收到「W1222-1 做好了，等你確認」，走同一個不漏不重複的流程，用每日急件的次數；次數用完或安靜時段先等著，等待中若回報已經列出它就不另外推。
 - 通知不漏也不重複（#58）：祕書先存好代理的回覆，再推播，ntfy 接受了才記為已告知；程式中途被終止會補送，並先問 ntfy 有沒有收過，盡量不重複（少數情況仍可能重複一次）。新指令 `secretary reply`、`secretary outbox`，新設定 `reply_wait_min`。保證與限制見 `docs/proofs/outbox.md`。更新後要重跑 `secretary orders --write`，並重啟背景程序。
 - 談心與查資料的驗收項目 `docs/acceptance/chat-and-research-quality.md` 與 ADR 0021：長期個性契合（從對話紀錄看更正次數與主動聊天次數的 4 週趨勢，不要求每次打分）、不漏掉能改變結論的證據；比較 Orca、Hermes、手機面板等窗口時，除了工程成果（主人付出的力氣算成本），也比談心、查資料，以及主人主動想打開哪個（被通知才開不算、追進度算成本），最後由主人決定留哪個。`ai_workbench.evals.bounds` 算「連續 n 次沒出錯」能證明的失敗率上限（有性質測試）。
-- 評測題目格式加 `kind`（ADR 0021）：工程（預設，舊題目不用改）、查資料（要附關鍵證據的網址、日期與查證日）、談心（固定對話，中途更正一次、之後至少 5 輪）。`for_answerer()` 只給作答模型看得到的部分；`python -m ai_workbench.evals.task <資料夾>` 檢查整個資料夾的題目。
+- 評測題目格式加 `kind`（ADR 0021）：工程（預設，舊題目不用改）、查資料（要附關鍵證據的網址、日期與查證日）、談心（固定對話，中途更正一次、之後至少 5 輪）。`for_answerer()` 只給作答模型看得到的部分；`python -m ai_workbench.evals <資料夾>` 檢查整個資料夾的題目。
 - 端到端驗收情境 `docs/acceptance/phone-handoff-e2e.md`：手機交辦 → 斷線、重啟 Gateway／Orca／祕書 → 團隊做完 → 手機收到可核對的成果；分兩段：先跑一次不注入故障的真實交付（看成果有沒有被採用、主人付出多少力氣，由紀錄整理），#58 修好、Orca 試用通過後再跑故障驗收；標出哪些步驟要主人在筆電前（#50）。
 - 換廠商不必改程式：`secretary.toml` 的 `[vendors.<id>]` 可以停用、啟用或新增一家，用量總表、額度讀取、登入檢查和桌面登入選單都照它。內建 Gemini，預設關閉。說明見 `docs/vendors.md`。
 - AI 登入失效提醒：Claude 到期前每天推播一次；ChatGPT、Codex、Muse 連續 3 次檢查失敗就推播。桌面捷徑 `scripts/windows/ai-relogin.ps1` 可重新登入四種工具。說明見 `docs/usage.md`。
