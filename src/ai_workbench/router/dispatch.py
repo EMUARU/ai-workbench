@@ -40,6 +40,7 @@ The result says why, so the window can show the owner one line per dispatch.
 from __future__ import annotations
 
 import math
+import re
 import tomllib
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -247,46 +248,72 @@ class Quota:
     used_up: bool = False  # with bad_time: one of the readings in doubt says it is full
 
 
-def _newest(readings: list[tuple[datetime | None, dict]]) -> tuple[list, bool]:
-    """(the rows that matter, whether a wrong time leaves the newest in doubt).
+Row = tuple[datetime | None, dict]  # when it was taken (None: a wrong time), ledger row
+_SECONDS = re.compile(r"\d\d:\d\d:\d\d")
 
-    The ledger only grows, so its order says which row was written last. Without doubt the
-    first row returned is the newest. A row whose time is wrong may be the one that said
-    "used up", so there is doubt when such a row was written last, or when a row written
-    later claims an earlier time. Only a good reading written after them ends it.
+
+def _earlier(a: Row, b: Row) -> bool:
+    """Whether ``a`` was taken before ``b``. False when either time is wrong.
+
+    Many writers drop the seconds, so they count only when both rows have them."""
+    (ta, row_a), (tb, row_b) = a, b
+    if ta is None or tb is None:
+        return False
+    if not (_SECONDS.search(row_a["date"]) and _SECONDS.search(row_b["date"])):
+        ta, tb = (t.astimezone(UTC).replace(second=0, microsecond=0) for t in (ta, tb))
+    return ta < tb
+
+
+def _doubtful(readings: list[Row]) -> list[Row]:
+    """The rows to look at when it is not certain which one is newest; [] when it is.
+
+    The ledger only grows, so its order says which row was written last. A row whose time
+    is wrong may be the one that said "used up", so there is doubt when such a row was
+    written last, or when the last row claims an earlier time than one before it. Only a
+    good reading written after them ends it.
+
+    The first row returned is the last settled one, if any: its time agrees with every
+    row before and after it, so it replaces everything before it.
     """
-    # Whole minutes: most writers drop the seconds, so finer order means nothing.
-    times = [t and t.astimezone(UTC).replace(second=0, microsecond=0) for t, _ in readings]
-    best = -1
-    for i, t in enumerate(times):
-        if t is not None and (best < 0 or t >= times[best]):
-            best = i
-    if best < 0:
-        return readings, True
-    backwards = any(t is not None for t in times[best + 1 :])  # all of them before ``best``
-    return readings[best:], backwards or times[-1] is None
+    last = readings[-1]
+    if last[0] is not None and not any(_earlier(last, r) for r in readings[:-1]):
+        return []
+    for i in range(len(readings) - 1, -1, -1):
+        row = readings[i]
+        if (
+            row[0] is not None
+            and not any(_earlier(row, r) for r in readings[:i])
+            and not any(_earlier(r, row) for r in readings[i + 1 :])
+        ):
+            return readings[i:]
+    return readings
 
 
-def _in_doubt(rows: list[tuple[datetime | None, dict]], window: str, now: datetime, fresh_for):
+def _in_doubt(rows: list[Row], window: str, now: datetime, fresh_for: timedelta) -> Quota:
     """What is still certain about a window when the order of its readings is not."""
     resets = [usage._parse_time(row.get("reset_at", "")) for _, row in rows]
-    if all(reset is not None and reset <= now for reset in resets):
-        return Quota(None, "上次讀數之後已重置，現在不明")
     full_at = FIVE_HOUR_FULL_PCT if window == "5h" else 100.0
+    full = []  # resets of the rows that say "used up" and still count
     for (t, row), reset in zip(rows, resets, strict=True):
         try:
-            full = full_at <= float(row.get("used_pct") or "nan") <= 100
+            if not full_at <= float(row.get("used_pct") or "nan") <= 100:
+                continue
         except ValueError:
             continue
-        # Used up until the reset; without a known reset, as long as the reading is fresh.
-        if full and (reset > now if reset else t is not None and now - t <= fresh_for):
-            return Quota(None, "讀數的時間不對", reset, bad_time=True, used_up=True)
+        # Until the reset; without a known reset, as long as the reading is fresh.
+        if reset > now if reset else t is not None and now - t <= fresh_for:
+            full.append(reset)
+    if full:
+        ends = max((r for r in full if r is not None), default=None)
+        return Quota(None, "讀數的時間不對", ends, bad_time=True, used_up=True)
+    if all(reset is not None and reset <= now for reset in resets):
+        return Quota(None, "上次讀數之後已重置，現在不明")
     return Quota(None, "讀數的時間不對", bad_time=True)
 
 
 def latest_quota(rows: list[dict], now: datetime, stale_hours: float) -> dict:
     """{(provider, window): Quota} from quota-daily.csv rows (eval rows ignored)."""
-    windows: dict[tuple[str, str], list[tuple[datetime | None, dict]]] = {}
+    windows: dict[tuple[str, str], list[Row]] = {}
     for row in rows:
         if row.get("purpose", "daily") == "eval":
             continue
@@ -298,11 +325,11 @@ def latest_quota(rows: list[dict], now: datetime, stale_hours: float) -> dict:
     out = {}
     for key, readings in windows.items():
         limit = min(5.0, stale_hours) if key[1] == "5h" else stale_hours
-        newest, doubt = _newest(readings)
-        if doubt:
-            out[key] = _in_doubt(newest, key[1], now, timedelta(hours=limit))
+        doubtful = _doubtful(readings)
+        if doubtful:
+            out[key] = _in_doubt(doubtful, key[1], now, timedelta(hours=limit))
             continue
-        t, row = newest[0]
+        t, row = readings[-1]
         cell = (row.get("used_pct") or "").strip()
         reset = usage._parse_time(row.get("reset_at", ""))
         try:

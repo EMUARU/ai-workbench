@@ -331,7 +331,8 @@ def test_a_row_ahead_of_the_clock_cannot_hide_a_later_used_up_row():
 
 def test_readings_in_the_same_minute_follow_the_ledger_order():
     # A failed read is written with seconds, a good one only with minutes.
-    rows = _rows((NOW + timedelta(seconds=50), "unverified"), (NOW, "12"))
+    written = NOW.isoformat(timespec="minutes")
+    rows = _rows((NOW + timedelta(seconds=50), "unverified"), (written, "12"))
     now = NOW + timedelta(minutes=1)
     assert latest_quota(rows, now, 1)[("chatgpt", "weekly")].used_pct == 12
 
@@ -373,6 +374,53 @@ def test_doubt_without_a_used_up_row_does_not_hold_back_the_owner():
     ctx = Context(now=NOW)
     assert choose("engineering", quotas, ctx=ctx).provider is None
     assert choose("engineering", quotas, ctx=ctx, direct=True).provider == "chatgpt"
+
+
+@pytest.mark.parametrize("window", ["weekly", "5h"])
+def test_the_clock_catching_up_does_not_drop_a_used_up_row(window):
+    """Fourth GPT review of #113, N9: same ledger, only the clock moves."""
+    minute = timedelta(minutes=1)
+    rows = _rows((NOW, FULL[window]), (NOW + 7 * minute, "5"), (NOW - minute, "10"), window=window)
+    only = RouterConfig(routes={"chat": ["chatgpt"]})
+    for m in (0, 2, 7, 30, 59):
+        now = NOW + timedelta(minutes=m)
+        quotas = latest_quota(rows, now, 1)
+        for direct in (False, True):
+            d = choose("chat", quotas, only, ctx=Context(now=now), direct=direct)
+            assert d.provider is None, (m, direct)
+
+
+def test_a_settled_later_reading_replaces_a_used_up_row():
+    rows = _rows((READ, "100"), (NOW, "12"), ("garbage", "13"))
+    quotas = latest_quota(rows, NOW, 1)
+    assert quotas[("chatgpt", "weekly")].bad_time
+    assert choose("chat", quotas, ctx=Context(now=NOW), direct=True).provider == "chatgpt"
+
+
+def test_seconds_count_when_both_readings_have_them():
+    """N10: a used-up row must not lose to one stamped earlier in the same minute."""
+    rows = _rows((NOW + timedelta(seconds=50), "100"), (NOW + timedelta(seconds=10), "5"))
+    now = NOW + timedelta(minutes=1)
+    ctx = Context(now=now)
+    only = RouterConfig(routes={"chat": ["chatgpt"]})
+    quotas = latest_quota(rows, now, 1)
+    assert choose("chat", quotas, only, ctx=ctx).provider is None
+    assert choose("chat", quotas, only, ctx=ctx, direct=True).provider is None
+    # A row without seconds in between does not make the last one look newest.
+    between = _rows((NOW.isoformat(timespec="minutes"), "7"))
+    quotas = latest_quota([rows[0], *between, rows[1]], now, 1)
+    assert choose("chat", quotas, only, ctx=ctx).provider is None
+
+
+def test_the_latest_reset_of_the_used_up_rows_is_the_one_reported():
+    """N11: the owner must not be told to wait until a time that is still blocked."""
+    rows = _rows((READ, "99"), (READ, "98"), ("garbage", "5"), window="5h")
+    resets = [NOW + timedelta(minutes=m) for m in (15, 60, 15)]
+    for row, reset in zip(rows, resets, strict=True):
+        row["reset_at"] = reset.isoformat()
+    # Written the other way round, so neither used-up row is settled.
+    rows[0]["date"] = (READ + timedelta(minutes=5)).isoformat()
+    assert latest_quota(rows, NOW, 1)[("chatgpt", "5h")].reset_at == resets[1]
 
 
 @pytest.mark.parametrize("window", ["weekly", "5h"])
