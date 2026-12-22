@@ -113,6 +113,16 @@ secretary work reopen <ID> [--why ...] | deliver <ID> [--where <位置>] | accep
 secretary work list | show <ID>
 ```
 
+## 每日備份（預設關）
+
+設了 `[paths] backup_dir`，背景程序每天做一次；`secretary backup` 立刻做。
+
+1. 用 SQLite 自己的備份功能複製 `work_file`，檢查後留 `backup_keep_days` 天（預設 14）。最新一份不會刪。
+2. 匯出成 `work-export.jsonl`（放在 `work_file` 旁邊），並當場還原一次比對。還原：`secretary backup --restore <匯出檔> <新檔名>`，不會覆蓋既有檔案。
+3. `backup_push = true` 才會上傳：把 `data_repo` 的 `config/`、`ledger/`、`incidents/`、`secretary/` 送到同一個私有 repo 的 `laptop` 分支。不碰 main、不強制推送，也不動正在用的資料夾。確認不了 repo 是私有的，或內容像登入資料，就不上傳。
+
+失敗會寫進下一次晨報，下一輪再試。OpenClaw 的狀態、登入和記憶檔不在範圍內（見 `docs/data-boundary.md`）。
+
 ## 安裝（筆電）
 
 1. 複製範本到私有 repo 並修改：`config/templates/secretary.example.toml` → `ai-workbench-data/config/secretary.toml`

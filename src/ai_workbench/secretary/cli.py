@@ -14,6 +14,7 @@
     decide add|list|answer|drop   decisions prepared for the owner (shown in briefs)
     work add|check|start|executed|verify|reopen|deliver|accept|list|show   done on evidence
     orders [--write AGENTS.md]   standing orders for the OpenClaw workspace
+    backup [--restore EXPORT NEW_FILE]   copy the work record now, or rebuild one
     usage [--refresh]  whole-service usage and spend in plain language
     usage quota PROVIDER WINDOW PCT [--reset ISO] [--source S]   add a reading
     usage spend ITEM KIND AMOUNT_USD [--personal] [--month YYYY-MM] [--on DATE]   add money
@@ -26,6 +27,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import sqlite3
 import sys
 import threading
 import time
@@ -38,6 +40,7 @@ from ai_workbench import vendors
 from ai_workbench.doctor.system import RealSystem, System
 from ai_workbench.router import hints, usage
 from ai_workbench.secretary import (
+    backup,
     claude_login,
     claude_reminder,
     jobs,
@@ -68,6 +71,8 @@ def _parser() -> argparse.ArgumentParser:
     ck = sub.add_parser("checkin")
     ck.add_argument("--notify", action="store_true")
     sub.add_parser("watch")
+    bk = sub.add_parser("backup")
+    bk.add_argument("--restore", nargs=2, metavar=("EXPORT", "NEW_FILE"))
     b = sub.add_parser("brief")
     b.add_argument("--kind", choices=["morning", "evening", "weekly"], default="morning")
     rp = sub.add_parser("reply")
@@ -436,6 +441,11 @@ def _watch(system: System, cfg: SecretaryConfig) -> None:
                     remind(system, cfg)
                 except Exception as exc:  # noqa: BLE001
                     print(f"sign-in reminder failed: {exc!r}", file=sys.stderr, flush=True)
+            try:
+                if backup.due(cfg, system.now()):
+                    run(["backup"], system, cfg)
+            except Exception as exc:  # noqa: BLE001
+                print(f"backup failed: {exc!r}", file=sys.stderr, flush=True)
             time.sleep(cfg.interval_min * 60)
     finally:
         stop.set()
@@ -467,6 +477,18 @@ def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[in
 
     if args.cmd == "usage":
         return _usage(args, system, cfg)
+
+    if args.cmd == "backup":
+        if args.restore:
+            try:
+                n = backup.restore(Path(args.restore[0]), Path(args.restore[1]))
+            except (backup.BackupError, OSError, ValueError) as exc:
+                return 1, f"還原失敗：{exc}"
+            except (sqlite3.Error, KeyError, TypeError) as exc:
+                return 1, f"還原失敗：匯出檔內容不對（{type(exc).__name__}）"
+            return 0, f"已還原 {n} 筆到 {args.restore[1]}"
+        ok, note = backup.run(system, cfg)
+        return (0 if ok else 1), note
 
     if args.cmd == "watch":
         try:
