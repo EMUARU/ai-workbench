@@ -70,7 +70,8 @@ def read_weeks(path: Path, today: date) -> list[Week]:
         rows = csv.reader(file, strict=True)
         line = 1  # where the current row starts: an open quote runs on to the end
         try:
-            if [c.strip() for c in next(rows, [])] != COLUMNS:
+            head = next(rows, None)
+            if head is not None and [c.strip() for c in head] != COLUMNS:
                 raise ValueError(f"標題要是 {','.join(COLUMNS)}")
             while True:
                 line = rows.line_num + 1
@@ -87,6 +88,8 @@ def read_weeks(path: Path, today: date) -> list[Week]:
             raise ValueError(f"從第 {line} 行開始的這一筆：引號或格式不對") from None
         except ValueError as error:
             raise ValueError(f"從第 {line} 行開始的這一筆：{error}") from None
+    if head is None:
+        raise ValueError("檔案是空的，缺少標題行")
     return [w for day, w in sorted(weeks.items()) if day <= _last_finished(today)]
 
 

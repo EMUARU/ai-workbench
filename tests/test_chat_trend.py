@@ -140,7 +140,21 @@ def test_an_open_quote_is_reported_with_the_start_of_its_row(tmp_path, capsys):
     assert "從第 3 行開始的這一筆" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("head", ["", "week,chats\n", '"week,voluntary_chats\n', '"week"x,chats\n'])
+def test_an_open_quote_after_a_field_of_two_lines(tmp_path, capsys):
+    """The quote opens on line 3, but its row starts on line 2."""
+    assert main([str(_write(tmp_path, ['"2026-W44\n",1,2,"0', "2026-W45,1,2,0"]))], TODAY) == 2
+    assert "從第 2 行開始的這一筆" in capsys.readouterr().err
+
+
+def test_an_empty_file_has_its_own_message(tmp_path, capsys):
+    assert main([str(_write(tmp_path, [], ""))], TODAY) == 2
+    err = capsys.readouterr().err
+    assert "檔案是空的，缺少標題行" in err and "第 1 行" not in err
+
+
+@pytest.mark.parametrize(
+    "head", ["\n", "week,chats\n", '"week,voluntary_chats\n', '"week"x,chats\n']
+)
 def test_a_wrong_header_is_reported_as_line_1(tmp_path, capsys, head):
     assert main([str(_write(tmp_path, [], head))], TODAY) == 2
     assert "從第 1 行開始的這一筆" in capsys.readouterr().err
