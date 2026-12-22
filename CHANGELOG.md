@@ -7,6 +7,7 @@
 ### Added
 
 - 通知不漏也不重複（#58）：祕書先存好代理的回覆，再推播，ntfy 接受了才記為已告知；程式在任何一步被終止都會補送，並先問 ntfy 有沒有收過，不重複。新指令 `secretary reply`、`secretary outbox`，新設定 `reply_wait_min`。保證與限制見 `docs/proofs/outbox.md`。更新後要重跑 `secretary orders --write`，並重啟背景程序。
+- 端到端驗收情境 `docs/acceptance/phone-handoff-e2e.md`：手機交辦 → 斷線、重啟 Gateway／Orca／祕書 → 團隊做完 → 手機收到可核對的成果；分兩段：先跑一次不注入故障的真實交付（看成果有沒有被採用、主人付出多少力氣，由紀錄整理），#58 修好、Orca 試用通過後再跑故障驗收；標出哪些步驟要主人在筆電前（#50）。
 - 換廠商不必改程式：`secretary.toml` 的 `[vendors.<id>]` 可以停用、啟用或新增一家，用量總表、額度讀取、登入檢查和桌面登入選單都照它。內建 Gemini，預設關閉。說明見 `docs/vendors.md`。
 - AI 登入失效提醒：Claude 到期前每天推播一次；ChatGPT、Codex、Muse 連續 3 次檢查失敗就推播。桌面捷徑 `scripts/windows/ai-relogin.ps1` 可重新登入四種工具。說明見 `docs/usage.md`。
 - 祕書每小時從官方 `muse usage --json` 讀 Muse 的 5 小時與每週額度（#65）。視窗還沒用過、讀數過舊或已過重設時間時記為不明，不當成 0%。
@@ -51,6 +52,7 @@
 
 ### Fixed
 
+- ADR 0020 狀態由 Proposed 改為 Accepted：決定與實作（#93、#95、#100–#102）主人已同意合併，表頭與 ADR 索引之前沒跟上。
 - 自我修復不再多開一份 Gateway：登入後先等 Gateway 自己的開機啟動項（`boot_grace_s`），啟動前先確認沒有監督程式在跑，並改用 OpenClaw 的隱藏啟動檔（`gateway_launcher`）。之前開機時會多出第二份監督程式，每 33 秒跳出一個終端機視窗。
 - 筆電實測找到的問題：`scopes render` 補上 `agents.defaults.systemAgent`（兩個代理時 OpenClaw 需要）並讓一般代理用關鍵字搜尋；`scopes scan`／`audit` 在日文或中文編碼的 Windows 不再因字元當掉；`audit` 讀不到設定時說出 OpenClaw 的原因，不再誤報「沒有代理」。文件補上：Claude Code 要新版、Gateway 執行中不能用 `--method cli` 登入、`memory index` 要在 Gateway 停止時跑；拒答評測寫上 ChatGPT 實測結果。
 - 移除誤提交的執行狀態檔 `secretary-state/usage-refresh.txt`（#32 時測試寫進 repo），測試改在暫存資料夾執行，`.gitignore` 擋 `secretary-state/`、`doctor-state/` 與 OpenClaw 記憶檔。
