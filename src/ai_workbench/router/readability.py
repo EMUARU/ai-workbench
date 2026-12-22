@@ -4,8 +4,9 @@
 
 Works on the quota ledger alone, so it measures what the router really had to go on.
 
-- A *round* is one automatic reading of all vendors. A new one starts after a gap over
-  ``ROUND_GAP``, or when a vendor's window comes up again in a later minute.
+- A *round* is one automatic reading of all vendors. The ``refresh`` column
+  says which rows belong together. In rows from before that column, a new round starts
+  after a gap over ``ROUND_GAP`` or when a vendor's window comes up again in a later minute.
   No rounds means the computer was off, which is nobody's failure and is left out.
 - A vendor was *readable* in a round when its weekly window has a valid number there.
   ``unverified``, a missing row, a bad number or a window already past its reset all count
@@ -78,22 +79,38 @@ def _valid(row: dict, t: datetime) -> bool:
     return math.isfinite(pct) and 0 <= pct <= 100 and (reset is None or reset > t)
 
 
-def rounds(rows: list[dict], now: datetime, days: float) -> list[list[tuple[datetime, dict]]]:
+Round = list[tuple[datetime, dict]]
+
+
+def _time(group: Round) -> datetime:
+    """When a round ended. A vendor may date its own number up to an hour earlier."""
+    return max(t for t, _ in group)
+
+
+def rounds(rows: list[dict], now: datetime, days: float) -> list[Round]:
     """The automatic readings of the last ``days``, oldest first."""
     since = now - timedelta(days=days)
-    timed = []
+    marked: dict[str, Round] = {}
+    older: Round = []  # from before the ``refresh`` column
     for row in rows:
         t = usage._parse_time(row.get("date", ""))
-        if t is None or not since <= t <= now + CLOCK_SLACK:
+        if t is None or t > now + CLOCK_SLACK or t < since - timedelta(days=1):
             continue
         if (row.get("purpose") or "daily") == "eval" or usage.typed_in(row):
             continue
-        timed.append((t, row))
-    timed.sort(key=lambda x: x[0])
-    groups: list[list[tuple[datetime, dict]]] = []
+        if row.get("refresh"):
+            marked.setdefault(row["refresh"], []).append((t, row))
+        else:
+            older.append((t, row))
+    groups = [*marked.values(), *_by_time(older)]
+    return sorted((g for g in groups if _time(g) >= since), key=_time)
+
+
+def _by_time(timed: Round) -> list[Round]:
+    groups: list[Round] = []
     seen: dict[tuple[str, str], datetime] = {}
-    for t, row in timed:
-        # Two refreshes running at once write the same minute twice: that is one round.
+    for t, row in sorted(timed, key=lambda x: x[0]):
+        # Two refreshes running at once wrote the same minute twice: that is one round.
         again = t - seen.get(_cell(row), t) >= timedelta(minutes=1)
         if not groups or t - groups[-1][-1][0] > ROUND_GAP or again:
             groups.append([])
@@ -145,8 +162,8 @@ def advisory_reason(rows: list[dict], now: datetime, cfg: RouterConfig) -> str:
 
 def interval_min(rows: list[dict], now: datetime, days: float) -> float | None:
     """Median minutes between two rounds."""
-    starts = [g[0][0] for g in rounds(rows, now, days)]
-    gaps = [(b - a).total_seconds() / 60 for a, b in zip(starts, starts[1:], strict=False)]
+    ends = [_time(g) for g in rounds(rows, now, days)]
+    gaps = [(b - a).total_seconds() / 60 for a, b in zip(ends, ends[1:], strict=False)]
     return median(gaps) if gaps else None
 
 

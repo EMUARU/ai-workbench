@@ -7,14 +7,17 @@ only") and ADR 0003 ("a missing reading is unknown, never zero").
 from __future__ import annotations
 
 import csv
+import json
 import math
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from ai_workbench import vendors
 from ai_workbench.router import usage
 from ai_workbench.router.__main__ import main as router_main
 from ai_workbench.router.dispatch import (
@@ -39,7 +42,7 @@ from ai_workbench.router.readability import (
     measure,
     report,
 )
-from ai_workbench.secretary import orders
+from ai_workbench.secretary import cli, orders
 from ai_workbench.secretary.config import SecretaryConfig
 
 NOW = datetime(2027, 1, 20, 12, 0, tzinfo=UTC)
@@ -47,8 +50,10 @@ CFG = RouterConfig()
 OK, FAIL, MISSING = "ok", "fail", "missing"
 
 
-def row(vendor, t, state=OK, window="weekly", source="openclaw", pct="30", reset=None):
+def row(vendor, t, state=OK, window="weekly", source="openclaw", pct="30", reset=None, refresh=""):
     return {
+        "note": "plan=plus" if state == OK and source == "openclaw" else "",
+        "refresh": refresh,
         "date": t.isoformat(),
         "provider": vendor,
         "window": window,
@@ -132,6 +137,68 @@ def test_a_typed_in_reading_does_not_repair_a_failed_one_79(tmp_path, source):
     )
     claude = measure(rows + usage._rows(path), NOW, CFG)[1]
     assert (claude.weekly, claude.rounds, claude.verdict) == (53, 60, UNRELIABLE)
+
+
+@pytest.mark.parametrize("source", ["截圖", "Claude 用量卡", "openclaw"])
+def test_older_typed_in_rows_without_a_mark_are_recognised_79(source):
+    """Found in review: rows saved by earlier versions have any source and an empty note."""
+    rows = ledger(n=60, chatgpt=OK, claude=lambda i: OK if i >= 7 else FAIL)
+    typed = datetime.fromisoformat(rows[0]["date"]) + timedelta(minutes=5)
+    old = {**row("claude", typed, source=source), "note": ""}
+    old["date"] = typed.isoformat(timespec="minutes")
+    assert usage.typed_in(old)
+    claude = measure([*rows, old], NOW, CFG)[1]
+    assert (claude.weekly, claude.rounds, claude.verdict) == (53, 60, UNRELIABLE)
+
+
+def test_older_automatic_rows_are_not_taken_for_typed_in_79():
+    seconds = {**row("muse", NOW, source="muse usage"), "date": "2027-01-20T11:59:08+00:00"}
+    assert not usage.typed_in(seconds)
+    assert not usage.typed_in(row("chatgpt", NOW)) and not usage.typed_in(row("muse", NOW, FAIL))
+
+
+def test_two_refreshes_close_together_are_two_rounds_79():
+    """Found in review: a ChatGPT-only and a Claude-only refresh 5 minutes apart."""
+    rows = []
+    for i in range(30):
+        t = NOW - timedelta(minutes=33 * i + 6)
+        rows.append(row("chatgpt", t, refresh=f"a{i}"))
+        rows.append(row("claude", t + timedelta(minutes=5), refresh=f"b{i}"))
+    got = {r.vendor: (r.weekly, r.rounds) for r in measure(rows, NOW, CFG)}
+    assert got == {"chatgpt": (30, 60), "claude": (30, 60), "muse": (0, 60)}
+
+
+def test_one_slow_refresh_is_one_round_79():
+    rows = []
+    for i in range(30):
+        t = NOW - timedelta(minutes=66 * i + 30)
+        rows.append(row("chatgpt", t, refresh=str(i)))
+        rows.append(row("claude", t + timedelta(minutes=25), refresh=str(i)))
+    assert [(r.weekly, r.rounds) for r in measure(rows, NOW, CFG)][:2] == [(30, 30)] * 2
+
+
+def test_each_refresh_marks_its_rows_and_keeps_the_old_ones_79(tmp_path, monkeypatch):
+    path = tmp_path / "q.csv"
+    old = "date,provider,window,purpose,used_pct,reset_at,source,manual_minutes,note\n"
+    path.write_text(old + "2027-01-19T10:00+00:00,claude,weekly,daily,5,,截圖,,x\n", "utf-8")
+    monkeypatch.setattr(cli, "_ledgers", lambda cfg: (path, tmp_path / "s.csv"))
+    monkeypatch.setattr(vendors.shutil, "which", lambda name: None)
+    week = {"label": "Week", "usedPercent": 30, "resetAt": 1900000000000}
+    out = json.dumps({"usage": {"providers": [{"provider": "openai", "windows": [week]}]}})
+    system = SimpleNamespace(
+        now=lambda: NOW, run=lambda c, t: SimpleNamespace(rc=0, out=out, err="", timed_out=False)
+    )
+    cfg = SecretaryConfig(state_dir=str(tmp_path))
+    for _ in range(2):
+        cli.refresh_usage(system, cfg)
+    usage.record_quota(path, NOW, "claude", "weekly", 40)
+    first, *auto, typed = usage._rows(path)
+    assert first["source"] == "截圖" and first["note"] == "x" and not first["refresh"]
+    assert {r["provider"] for r in auto} == {"chatgpt", "claude", "muse"}
+    marks = [r["refresh"] for r in auto]
+    assert all(marks) and len(set(marks)) == 2 and marks == sorted(marks, key=marks.index)
+    assert usage.typed_in(first) and usage.typed_in(typed)
+    assert not any(usage.typed_in(r) for r in auto)
 
 
 @pytest.mark.parametrize("every", [1, 5, 10, 33])

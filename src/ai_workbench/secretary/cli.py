@@ -207,6 +207,7 @@ def refresh_usage(system: System, cfg: SecretaryConfig, *, scheduled: bool = Fal
     refreshes neither speed up a reminder nor write its state file.
     """
     quota_path = _ledgers(cfg)[0]
+    refresh = uuid.uuid4().hex[:12]  # on every row, so one refresh is never taken for two
     notes: list[str] = []
     data = None
     failed = ""
@@ -236,25 +237,25 @@ def refresh_usage(system: System, cfg: SecretaryConfig, *, scheduled: bool = Fal
         gaps = dict.fromkeys(expected, why)
     else:
         rows = usage.openclaw_readings(data, system.now(), by_openclaw)
-        usage.record_readings(quota_path, rows)
+        usage.record_readings(quota_path, rows, refresh)
         notes.append(f"已從 OpenClaw 讀到 {len(rows)} 筆即時額度")
         gaps = usage.openclaw_gaps(data, expected, by_openclaw)
         labels = {v.id: v.label for v in active}
         notes += [f"{labels[p]} 讀不到：{why}" for p, why in gaps.items()]
     # A failed read is recorded as unverified, so an old number is never reused as current.
     for provider, why in gaps.items():
-        usage.failed_reading(quota_path, provider, system.now(), why)
+        usage.failed_reading(quota_path, provider, system.now(), why, refresh=refresh)
     checks = {}
     for v in active:
         if v.usage_cmd or (scheduled and v.watch and v.check):
             rows, why, checks[v.id] = vendors.read(system, v, cfg.openclaw)
             if rows:
-                usage.record_readings(quota_path, rows)
+                usage.record_readings(quota_path, rows, refresh)
                 notes.append(f"已從 {v.short} 讀到 {len(rows)} 筆額度")
             if why:
                 got = {r["window"] for r in rows}
                 missing = tuple(w for w in v.windows or vendors.DEFAULT_WINDOWS if w not in got)
-                usage.failed_reading(quota_path, v.id, system.now(), why, missing)
+                usage.failed_reading(quota_path, v.id, system.now(), why, missing, refresh)
                 notes.append(why)
         elif not v.check and v.id in expected and data is not None:
             checks[v.id] = vendors.openclaw_sign_in(data, v, v.id in gaps)

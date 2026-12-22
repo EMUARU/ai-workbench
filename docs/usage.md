@@ -102,6 +102,7 @@ ADR 0017 排在一月的研究，提前做完。數字來自筆電帳本 2026-12
 
 - 原本 R = 60、I = 30、w ≈ 3：T = 66，比例 1 − 60 ÷ 66 = 9%。帳本實際量到 T 的中位數是 66 分鐘，ChatGPT 有 9% 的時間沒有可用讀數，兩者吻合。
 - 改成 R = 30：T = 33，只要 w < 30 就沒有空檔（`test_default_refresh_leaves_no_gap_79`）。Claude 端點的讀取次數變成每小時不到 2 次，離上面的 30 次還很遠。
+- 已經在 `secretary.toml` 寫了 `usage_refresh_min = 60` 的人，更新後不會自動改：把那一行改成 30，或刪掉改用預設，再重新啟動祕書。
 - 副作用：「連續 3 次檢查失敗就提醒重新登入」會從約 3 小時縮短到約 1.5 小時。
 
 參考：[OpenClaw usage tracking](https://docs.openclaw.ai/concepts/usage-tracking)、[CLI backends](https://docs.openclaw.ai/gateway/cli-backends)。

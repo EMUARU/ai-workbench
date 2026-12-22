@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import csv
 import json
+import os
+import re
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -31,6 +33,7 @@ QUOTA_FIELDS = [
     "source",
     "manual_minutes",
     "note",
+    "refresh",  # which automatic refresh wrote the row; empty: typed in, or an older version
 ]
 SPEND_FIELDS = [
     "month",
@@ -77,12 +80,24 @@ MISSING_REASON = {
 # Providers whose readings are typed in by hand when OpenClaw cannot read them.
 MANUAL_SOURCE = {"claude": "claude.ai 設定 → 用量"}
 ERROR_MAX_CHARS = 160
-TYPED = "手動輸入"  # how the note of a typed-in reading starts
+_SECONDS = re.compile(r"T\d\d:\d\d:\d\d")
 
 
 def typed_in(row: dict) -> bool:
-    """Somebody typed this reading in, so it says nothing about automatic reading."""
-    return row.get("source") == "manual" or (row.get("note") or "").startswith(TYPED)
+    """Somebody typed this reading in, so it says nothing about automatic reading.
+
+    Automatic rows carry their refresh. Rows from before that column are told apart by what
+    only the automatic writers did: a failure, OpenClaw's plan note, or a time with seconds.
+    """
+    if row.get("refresh"):
+        return False
+    try:
+        float(row.get("used_pct") or "")
+    except ValueError:
+        return False  # "unverified": only a failed automatic reading writes it
+    if row.get("source") == "openclaw":
+        return not (row.get("note") or "").startswith("plan=")
+    return row.get("source") == "manual" or not _SECONDS.search(row.get("date", ""))
 
 
 @dataclass(frozen=True)
@@ -111,10 +126,12 @@ def _append(path: Path, fields: list[str], rows: list[dict]) -> None:
             header = next(csv.reader(fh), [])
         if header != fields:  # a column was added: rewrite once with the new header
             old = _rows(path)
-            with path.open("w", encoding="utf-8", newline="") as fh:
+            tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+            with tmp.open("w", encoding="utf-8", newline="") as fh:
                 w = csv.DictWriter(fh, fieldnames=fields, extrasaction="ignore")
                 w.writeheader()
                 w.writerows(old)
+            os.replace(tmp, path)  # all or nothing: a crash must not cost the ledger
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=fields, extrasaction="ignore")
@@ -151,7 +168,7 @@ def record_quota(
         "used_pct": f"{used_pct:g}",
         "reset_at": reset_at,
         "source": source,
-        "note": f"{TYPED}；{note}" if note else TYPED,
+        "note": note,
     }
     _append(path, QUOTA_FIELDS, [row])
     return row
@@ -276,8 +293,8 @@ def openclaw_gaps(
     return gaps
 
 
-def record_readings(path: Path, rows: list[dict]) -> None:
-    _append(path, QUOTA_FIELDS, rows)
+def record_readings(path: Path, rows: list[dict], refresh: str = "") -> None:
+    _append(path, QUOTA_FIELDS, [{**row, "refresh": refresh} for row in rows])
 
 
 def refresh_from_openclaw(path: Path, openclaw_json: str, now: datetime) -> int:
@@ -314,6 +331,7 @@ def failed_reading(
     now: datetime,
     reason: str,
     windows: tuple[str, ...] = ("5h", "weekly"),
+    refresh: str = "",
 ) -> None:
     _append(
         path,
@@ -326,6 +344,7 @@ def failed_reading(
                 purpose="daily",
                 used_pct="unverified",
                 source=reason,
+                refresh=refresh,
             )
             for w in windows
         ],
