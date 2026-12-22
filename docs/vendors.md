@@ -50,10 +50,14 @@ reset = "limits.0.reset"           # ISO 時間，或 Unix 秒、毫秒
 | `quota` | `false`：沒有自己的額度（例如 Codex 和 ChatGPT 共用） |
 | `watch` | `false`：登入失效不推播 |
 | `openclaw` | 額度改由 OpenClaw 讀時，填它的廠商代號（例如 `openai`） |
+| `usage_cmd` | 印出額度 JSON 的指令；也填了 `openclaw` 時，只在 OpenClaw 沒有讀數時才跑 |
+| `line` | 指令每行印一個 JSON 時，取含有這個欄位的最後一行 |
 | `signed_in` | 結束碼 0 之外，輸出還要有這段字才算已登入 |
 | `as_of`、`reason`、`idle_reason` | 讀數時間、沒有讀數的原因、哪個原因只代表「這個視窗還沒用過」 |
 
 沒有指令能讀額度的廠商，用 `secretary usage quota <id> weekly <百分比> --reset <重置時間>` 手動記。
+
+路徑用 `.` 分段；清單可以用位置（`limits.0`）或條件（`limits.kind=session`，取第一個 `kind` 是 `session` 的）。
 
 ## 不在這張表裡的
 

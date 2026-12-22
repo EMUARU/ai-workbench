@@ -44,7 +44,10 @@ class Vendor:
     signed_out: list[str] = field(default_factory=list)  # text that proves signed out
     watch: bool = True  # push when the sign-in stops working
     openclaw: str = ""  # provider id in ``openclaw status --usage``
-    usage_cmd: list[str] = field(default_factory=list)  # prints the allowance as JSON
+    # Prints the allowance as JSON. With ``openclaw`` set too, it runs only when OpenClaw
+    # has no reading.
+    usage_cmd: list[str] = field(default_factory=list)
+    line: str = ""  # the output is one JSON object per line: use the last with this key
     # window -> dotted paths into that JSON: used or left (percent), and reset
     windows: dict[str, dict[str, str]] = field(default_factory=dict)
     as_of: str = ""  # path to when the numbers were taken
@@ -60,6 +63,15 @@ class Vendor:
         return self.name or self.id
 
 
+# Claude Code's own report (SDKUsageReport in its docs, marked experimental there). It
+# started no model turn on the laptop (2.1.353, 2026-12-22). Never through a shell: Git Bash
+# turns "/usage" into a path, and that is then sent to the model as a question. Safe mode
+# keeps hooks and MCP servers from starting every time.
+_CLAUDE_USAGE = [
+    *("claude", "-p", "/usage", "--safe-mode", "--no-session-persistence"),
+    *("--output-format", "stream-json", "--verbose"),
+]
+_CLAUDE_LIMITS = "usage_report.rate_limits.limits"
 _MUSE_USAGE = ["muse", "usage", "--json"]
 BUILTIN: dict[str, dict] = {
     "chatgpt": {
@@ -83,6 +95,18 @@ BUILTIN: dict[str, dict] = {
         "check": ["claude", "auth", "status"],
         "watch": False,  # its sign-in has an end date: secretary/claude_reminder.py
         "openclaw": "anthropic",
+        "usage_cmd": _CLAUDE_USAGE,
+        "line": "usage_report",
+        "windows": {
+            "5h": {
+                "used": f"{_CLAUDE_LIMITS}.kind=session.percent",
+                "reset": f"{_CLAUDE_LIMITS}.kind=session.resets_at",
+            },
+            "weekly": {
+                "used": f"{_CLAUDE_LIMITS}.kind=weekly_all.percent",
+                "reset": f"{_CLAUDE_LIMITS}.kind=weekly_all.resets_at",
+            },
+        },
     },
     "muse": {
         "name": "Muse",
@@ -250,12 +274,18 @@ def _run(system: System, cmd: list[str], openclaw: str):
 
 
 def _get(data: object, path: str) -> object:
-    """``a.b.0.c`` -> data["a"]["b"][0]["c"], or None."""
+    """``a.b.0.c`` -> data["a"]["b"][0]["c"], or None.
+
+    ``kind=x`` in a list means its first object whose ``kind`` is ``x``.
+    """
     for key in path.split(".") if path else ():
         if isinstance(data, dict):
             data = data.get(key)
         elif isinstance(data, list) and key.isdigit() and int(key) < len(data):
             data = data[int(key)]
+        elif isinstance(data, list) and "=" in key:
+            name, _, want = key.partition("=")
+            data = next((x for x in data if isinstance(x, dict) and x.get(name) == want), None)
         else:
             return None
     return data if path else None
@@ -273,6 +303,24 @@ def _time(value: object) -> datetime | None:
         return None
 
 
+MODEL_TURN = "用掉了模型回合"
+
+
+def _pick_line(text: str, key: str) -> tuple[dict | None, bool]:
+    """The last JSON line holding ``key``, and whether a line says a model turn was used."""
+    found, turn = None, False
+    for line in text.splitlines():
+        try:
+            data = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(data, dict):
+            found = data if key in data else found
+            turns = data.get("num_turns")
+            turn = turn or (isinstance(turns, int) and turns > 0)
+    return found, turn
+
+
 def readings(vendor: Vendor, text: str, now: datetime) -> tuple[list[dict], str]:
     """Ledger rows from the vendor's own JSON, and what is missing.
 
@@ -281,13 +329,20 @@ def readings(vendor: Vendor, text: str, now: datetime) -> tuple[list[dict], str]
     """
     if not vendor.windows:
         return [], f"{vendor.short} 還沒設定要讀哪些欄位"
-    try:
-        data = json.loads(text)
-    except ValueError:
-        try:
-            data = usage.parse_openclaw(text)
-        except ValueError:
+    if vendor.line:
+        data, turn = _pick_line(text, vendor.line)
+        if turn:
+            return [], f"{vendor.short} 讀額度時{MODEL_TURN}，先停一天"
+        if data is None:
             return [], f"{vendor.short} 的輸出看不懂"
+    else:
+        try:
+            data = json.loads(text)
+        except ValueError:
+            try:
+                data = usage.parse_openclaw(text)
+            except ValueError:
+                return [], f"{vendor.short} 的輸出看不懂"
     why_none = _get(data, vendor.reason)
     if why_none:
         if why_none == vendor.idle_reason:
