@@ -6,6 +6,7 @@
 
 ### Added
 
+- 每日備份可以上傳（#58，預設關）：`[paths] data_repo` 加 `[backup] backup_push = true`，每天把設定、帳本、故障與祕書紀錄送到私有 repo 的 `laptop` 分支。說明見 `docs/secretary.md`「每日備份」。
 - 每日備份（#58，預設關）：設 `[paths] backup_dir` 後，祕書每天備份工作紀錄、留 14 天，匯出成文字並當場驗證還原得回來。備份只留在這台電腦，不上傳。新指令 `secretary backup`。說明見 `docs/secretary.md`「每日備份」。
 - 代理規則裡「交辦的工作要有證據」那段（`work add`／`verify`／`deliver`）改成一律寫入，不再要先打開 `[prep]`；「等老闆決定的事」仍只在打開時才有（#50、#58）。更新後要重跑 `secretary orders --write`。
 - 祕書背景程序死掉會自動重啟（#58）：doctor 每 5 分鐘看它還在不在，不在就啟動，任何一小時內最多 3 次，起不來就通知主人。同時只會有一個在跑。要在 `doctor.toml` 的 `[paths]` 加 `secretary_config`（先更新程式再加，舊版會不認得）。

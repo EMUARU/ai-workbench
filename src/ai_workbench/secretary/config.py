@@ -28,6 +28,7 @@ class SecretaryConfig:
     route_hints: str = ""
     # Daily copy of the work record; empty: off
     backup_dir: str = ""
+    data_repo: str = ""  # only used by backup_push
 
     # [time]
     timezone: str = "Asia/Taipei"
@@ -104,6 +105,7 @@ class SecretaryConfig:
 
     # [backup]
     backup_keep_days: int = 14
+    backup_push: bool = False  # an outward action: only with the owner's yes
 
     # [quota]
     claude_login_renew: bool = False  # renew the Claude Code sign-in before it expires
@@ -142,6 +144,7 @@ _SECTIONS = {
         "router_config",
         "route_hints",
         "backup_dir",
+        "data_repo",
     },
     "time": {"timezone", "quiet_start", "quiet_end"},
     "github": {"github_enabled", "github_login", "github_repos"},
@@ -179,7 +182,7 @@ _SECTIONS = {
     },
     "rules": {"auto", "ask", "never"},
     "prep": {"prep_enabled", "prep_hours", "brief_times", "prep_routines"},
-    "backup": {"backup_keep_days"},
+    "backup": {"backup_keep_days", "backup_push"},
     "persona": {"theme", "owner_title", "names"},
 }
 

@@ -1,4 +1,4 @@
-"""Once a day: a safe copy of the work record, on this computer only.
+"""Once a day: a safe copy of the work record, and (if switched on) an off-laptop copy.
 
 1. ``work_file`` is copied with SQLite's own backup call, so a copy taken during a write
    is still whole. The copy is checked, kept in ``backup_dir`` and dropped after
@@ -6,6 +6,10 @@
    earlier backup has (deleted and started again, say) is refused, so it cannot replace it.
 2. The copy is written out as JSON lines next to ``work_file`` and rebuilt from them once,
    to prove that the text alone is enough to restore the record.
+3. With ``backup_push = true``, the settings, ledgers, incidents and secretary folders of
+   ``data_repo`` go to one branch of the same private repo, never to main and never
+   forced. This happens in a new temporary clone, so the live folder is not touched. A
+   repo that is not private, a link, or text that looks like a sign-in stops it.
 
 One backup runs at a time. The last result is kept in ``state_dir/backup.json``.
 The brief names a failure that is still there; one that a later try fixed is not news.
@@ -15,6 +19,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import sqlite3
 import tempfile
 import time
@@ -29,9 +34,17 @@ from ai_workbench.secretary.config import SecretaryConfig
 from ai_workbench.secretary.prep import locked
 from ai_workbench.secretary.work import APP_ID, FORMAT, WorkStore
 
+FOLDERS = ("config", "ledger", "incidents", "secretary")
+BRANCH = "laptop"
+_EXPORT = "work-export.jsonl"
 STALE_DAYS = 2
 COPY_S = 60.0  # another program may hold the work record; the watcher must not hang on it
 _NAME = re.compile(r"work-(\d{4}-\d{2}-\d{2})\.sqlite3")
+_SIGN_IN = re.compile(
+    r"\bsk-[\w-]{16,}|\bgh[pousr]_\w{20,}|\bgithub_pat_\w{20,}|\bxox[abprs]-[\w-]{10,}"
+    r"|\bAIza[\w-]{30,}|\bAKIA[0-9A-Z]{16}|\beyJ[\w-]{20,}\.[\w-]+|-----BEGIN [A-Z ]*PRIVATE"
+    r"|ntfy_token[\"'\\]*\s*[=:]\s*\\*[\"'][^\"'\\]"  # also inside the export's JSON strings
+)
 
 
 class BackupError(RuntimeError):
@@ -99,7 +112,7 @@ def _dated(cfg: SecretaryConfig) -> dict[date, Path]:
 
 
 def _export_path(cfg: SecretaryConfig) -> Path:
-    return Path(cfg.work_file).with_name("work-export.jsonl")
+    return Path(cfg.work_file).with_name(_EXPORT)
 
 
 def _known(cfg: SecretaryConfig) -> Iterator[tuple[Path, list[tuple[int, str]]]]:
@@ -190,6 +203,118 @@ def _prove(copy: Path, lines: Path) -> None:
             raise BackupError("工作紀錄匯出後還原不回來")
 
 
+# --- the private repo --------------------------------------------------------
+
+
+def _no_links(folder: Path) -> None:
+    """A link could bring in files from outside the four folders."""
+    if folder.is_symlink() or folder.is_junction():
+        raise BackupError(f"{folder.name} 是連結，不是真的檔案或資料夾，沒有上傳")
+    if folder.is_dir():
+        for path in folder.iterdir():
+            _no_links(path)
+
+
+def _no_sign_in(path: Path) -> None:
+    """Looks at the text itself: Windows tools often write UTF-16, which a diff hides."""
+    data = path.read_bytes()
+    try:
+        text = data.decode("utf-16" if data[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8")
+    except UnicodeDecodeError:
+        text = "\0"
+    if "\0" in text:
+        raise BackupError(f"{path.name} 不是看得懂的文字檔，檢查不了，沒有上傳")
+    if _SIGN_IN.search(text):
+        raise BackupError(f"{path.name} 裡有像登入資料的文字，沒有上傳")
+
+
+def _keeps_uploaded(new: Path, rows: list[tuple[int, str]]) -> None:
+    """The upload may be the only copy left, after a new disk for example."""
+    for path in sorted(new.rglob(_EXPORT)):
+        before = _read(path)
+        if rows[: len(before)] != before:
+            raise BackupError(
+                f"工作紀錄少了私有 repo 的 {BRANCH} 分支已有的內容，沒有上傳。"
+                f"要找回就從那裡的 {path.relative_to(new).as_posix()} 還原"
+            )
+
+
+def _push(system: System, cfg: SecretaryConfig, lines: Path | None) -> str:
+    repo = Path(cfg.data_repo).resolve()
+
+    def git(at: Path, *args: str, ok: tuple[int, ...] = (0,)):
+        res = system.run(["git", "-c", "credential.interactive=false", "-C", str(at), *args], 180)
+        if res.rc not in ok:
+            # the step only: git's own message can hold an address with a sign-in
+            raise BackupError(f"git {args[0]} 失敗（{res.rc}）")
+        return res
+
+    top = git(repo, "rev-parse", "--show-toplevel").out.strip()
+    if not top or not repo.samefile(top):  # git would quietly use a repo further up
+        raise BackupError("data_repo 不是一個 git repo 的最上層資料夾，沒有上傳")
+    inside = ""
+    if lines:
+        with suppress(ValueError):
+            inside = lines.resolve().relative_to(repo).as_posix()
+        if inside.split("/")[0] not in FOLDERS:
+            raise BackupError("work_file 不在 data_repo 會上傳的資料夾裡，沒有上傳")
+    url = git(repo, "remote", "get-url", "origin").out.strip()
+    seen = system.run([cfg.gh, "repo", "view", url, "--json", "isPrivate"], 60)
+    try:
+        private = seen.rc == 0 and json.loads(seen.out)["isPrivate"] is True
+    except (ValueError, KeyError, TypeError):
+        private = False
+    if not private:
+        raise BackupError("確認不了資料 repo 是私有的，沒有上傳")
+
+    # A new clone every time, of the address just checked: nothing left over from an
+    # earlier run can send it elsewhere, and no live folder is ever checked out over.
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        new = Path(tmp) / "data"
+        known = git(repo, "ls-remote", "--exit-code", "--heads", url, BRANCH, ok=(0, 2))
+        start = BRANCH if known.rc == 0 else "main"
+        git(repo, "clone", "--quiet", "--depth=1", "--no-tags", f"--branch={start}", url, str(new))
+        # The owner's own git settings can send a push to another address (pushInsteadOf).
+        if git(new, "remote", "get-url", "--push", "--all", "origin").out.split() != [url]:
+            raise BackupError("git 設定會把上傳送到別的位址，沒有上傳")
+        for key in ("user.name", "user.email"):
+            git(new, "config", key, git(repo, "config", key).out.strip())
+        present = [name for name in FOLDERS if (repo / name).is_dir()]
+        if not present:  # git would read an empty list as "everything"
+            raise BackupError("data_repo 裡沒有要上傳的資料夾")
+        for name in present:
+            _no_links(repo / name)
+        if start == BRANCH:
+            _keeps_uploaded(new, _read(lines) if lines else [])
+        for name in FOLDERS:  # also one that is gone from the live repo
+            if (new / name).exists():
+                shutil.rmtree(new / name)
+        # The live repo picks the files: its ignore rules may be local or not committed.
+        listed = git(
+            repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *present
+        ).out
+        for name in sorted(set(listed.split("\0")) - {""}):
+            source, target = repo / name, new / name
+            if source.is_file() and ".sqlite3" not in source.name and source.suffix != ".part":
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source, target)
+                _no_sign_in(target)
+        # --force: the new clone now holds only what the live repo picked, so its own
+        # (committed) ignore rules must not drop any of it.
+        git(new, "add", "--all", "--force", "--", ".")
+        if lines:
+            staged = git(new, "show", f":{inside}", ok=(0, 128))
+            if staged.rc or staged.out != lines.read_text(encoding="utf-8"):
+                raise BackupError("工作紀錄沒有排進要上傳的內容（.gitignore 擋掉？），沒有上傳")
+        same = git(new, "diff", "--cached", "--quiet", ok=(0, 1)).rc == 0
+        if same and start == BRANCH:
+            return "沒有新的資料要上傳"
+        if not same:
+            git(new, "commit", "--quiet", "-m", "chore(backup): daily copy from the laptop")
+        git(new, "push", "--quiet", "origin", f"HEAD:refs/heads/{BRANCH}")
+    return "已上傳到私有 repo"
+
+
 # --- once a day --------------------------------------------------------------
 
 
@@ -231,6 +356,7 @@ def _run(system: System, cfg: SecretaryConfig) -> tuple[bool, str]:
     now = system.now()
     today = now.astimezone(ZoneInfo(cfg.timezone)).date()
     notes: list[str] = []
+    lines = None
     try:
         copy = copy_work(cfg, today)
         if copy is None and any(rows for _, rows in _known(cfg)):
@@ -243,6 +369,10 @@ def _run(system: System, cfg: SecretaryConfig) -> tuple[bool, str]:
             _prove(copy, lines)
             drop_old(cfg, today)
             notes.append("工作紀錄已備份，也確認還原得回來")
+        if cfg.backup_push:
+            if not cfg.data_repo:
+                raise BackupError("要上傳就要設 [paths] data_repo")
+            notes.append(_push(system, cfg, lines))
         ok = True
     except BackupError as exc:
         ok, notes = False, [*notes, str(exc)]
