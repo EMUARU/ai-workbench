@@ -165,11 +165,26 @@ def test_an_earlier_copy_that_cannot_be_read_is_not_passed_over(cfg, tmp_path):
         ok, note = backup.run(Machine(), cfg)
     finally:
         conn.close()
-    assert not ok and "讀不了上一份備份" in note
+    assert not ok and "讀不了舊備份" in note
     assert "沒有覆蓋備份" in backup.run(Machine(), cfg)[1]
     copy.write_text("damaged", encoding="utf-8")
-    assert "讀不了上一份備份" in backup.run(Machine(), cfg)[1]
+    assert "讀不了舊備份" in backup.run(Machine(), cfg)[1]
     assert [p.name for p in copy.parent.iterdir()] == [copy.name]
+
+
+def test_every_earlier_copy_counts_not_only_the_latest_date(cfg, tmp_path):
+    """The clock was a day ahead once, so the later date holds the older record."""
+    folder, lines = tmp_path / "backups", tmp_path / "data" / "secretary" / "work-export.jsonl"
+    folder.mkdir()
+    shutil.copyfile(cfg.work_file, folder / "work-2026-12-23.sqlite3")
+    WorkStore(cfg.work_file).add("第二件", [["python", "-V"]], now=NOW)
+    assert backup.run(Machine(), cfg)[0]
+    want = WorkStore(cfg.work_file).all()
+    shutil.copyfile(folder / "work-2026-12-23.sqlite3", cfg.work_file)
+    lines.unlink()
+    ok, note = backup.run(Machine(), cfg)
+    assert not ok and "work-2026-12-22" in note
+    assert WorkStore(folder / "work-2026-12-22.sqlite3").all() == want
 
 
 def test_a_record_that_grew_is_backed_up_over_the_same_day(cfg, tmp_path):

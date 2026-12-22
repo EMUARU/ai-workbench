@@ -2,8 +2,8 @@
 
 1. ``work_file`` is copied with SQLite's own backup call, so a copy taken during a write
    is still whole. The copy is checked, kept in ``backup_dir`` and dropped after
-   ``backup_keep_days``. The newest copy is never dropped. A record that lost something the
-   last backup has (deleted and started again, say) is refused, so it cannot replace it.
+   ``backup_keep_days``. The newest copy is never dropped. A record that lost something an
+   earlier backup has (deleted and started again, say) is refused, so it cannot replace it.
 2. The copy is written out as JSON lines next to ``work_file`` and rebuilt from them once,
    to prove that the text alone is enough to restore the record.
 
@@ -97,10 +97,10 @@ def _export_path(cfg: SecretaryConfig) -> Path:
 
 
 def _known(cfg: SecretaryConfig) -> Iterator[tuple[Path, list[tuple[int, str]]]]:
-    """What earlier backups hold: the newest copy, and the export. One that cannot be read
-    now (in use, damaged) stops the run: what it holds is unknown, so it is not passed over."""
-    dated, lines = _dated(cfg), _export_path(cfg)
-    found = [(dated[max(dated)], _rows)] if dated else []
+    """What earlier backups hold: every copy, and the export. One that cannot be read now
+    (in use, damaged) stops the run: what it holds is unknown, so it is not passed over."""
+    lines = _export_path(cfg)
+    found = [(path, _rows) for _, path in sorted(_dated(cfg).items(), reverse=True)]
     if lines.exists():
         found.append((lines, _read))
     for path, read in found:
@@ -108,15 +108,15 @@ def _known(cfg: SecretaryConfig) -> Iterator[tuple[Path, list[tuple[int, str]]]]
             rows = read(path)
         except (OSError, ValueError, sqlite3.Error, BackupError) as exc:
             raise BackupError(
-                f"讀不了上一份備份 {path}，這次沒有備份。可能有別的程式正開著它；"
+                f"讀不了舊備份 {path}，這次沒有備份。可能有別的程式正開著它；"
                 f"如果是壞了，就把它移到別的資料夾"
             ) from exc
         yield path, rows
 
 
 def _continues(cfg: SecretaryConfig, rows: list[tuple[int, str]]) -> None:
-    """The record only ever grows. One that does not start with everything already backed
-    up is a new or older file, and must not take the place of the last good copy."""
+    """The record only ever grows. One that does not start with everything in every earlier
+    backup is a new or older file, and must not take the place of the last good copy."""
     for path, before in _known(cfg):
         if rows[: len(before)] != before:
             raise BackupError(
