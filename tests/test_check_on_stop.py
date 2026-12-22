@@ -127,6 +127,36 @@ def test_sessions_count_their_own_tries(repo, monkeypatch, capsys):
     assert _stop(repo, monkeypatch, capsys, session="s2")[0] == 2
 
 
+def test_without_origin_main_the_owner_hears_that_nothing_was_checked(repo, monkeypatch, capsys):
+    (repo / "app.py").write_text("x = 2\n", encoding="utf-8")
+    _git(repo, "commit", "-qam", "change")
+    _git(repo, "update-ref", "-d", "refs/remotes/origin/main")
+    code, out, _ = _stop(repo, monkeypatch, capsys)
+    assert code == 0
+    assert "systemMessage" in json.loads(out)
+
+
+def test_programs_from_the_project_itself_are_never_run(repo, monkeypatch):
+    fake = repo / ("ruff.exe" if sys.platform == "win32" else "ruff")
+    fake.write_text("", encoding="utf-8")
+    fake.chmod(0o755)
+    monkeypatch.chdir(repo)
+    monkeypatch.setenv("PATH", str(repo))
+    assert hook._tool(repo, "ruff") is None
+
+
+def test_a_link_counts_by_its_target_name_not_its_contents(repo, tmp_path):
+    outside = tmp_path / "outside.txt"
+    outside.write_text("one", encoding="utf-8")
+    try:
+        (repo / "link").symlink_to(outside)
+    except OSError:
+        pytest.skip("this Windows account may not create links")
+    before = hook.fingerprint(repo)
+    outside.write_text("two", encoding="utf-8")
+    assert hook.fingerprint(repo) == before
+
+
 def test_a_broken_hook_never_traps_the_session(tmp_path, monkeypatch, capsys):
     code, out, _ = _stop(tmp_path, monkeypatch, capsys)  # not a git repository
     assert code == 0
@@ -143,7 +173,13 @@ def test_lint_runs_ruff_for_real(tmp_path):
 
 @pytest.mark.parametrize(
     ("args", "expected"),
-    [([], True), (["-k", "one"], False), (["tests/test_a.py"], False), (["--co"], False)],
+    [
+        ([], True),
+        (["-k", "one"], False),
+        (["tests/test_a.py"], False),
+        (["--co"], False),
+        (["-o", "testpaths=tests"], False),
+    ],
 )
 def test_only_a_full_green_pytest_run_is_recorded(repo, args, expected):
     """Runs the real conftest hooks in a small project."""

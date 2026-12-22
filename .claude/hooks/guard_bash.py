@@ -181,7 +181,8 @@ def _check_git(args: list[str], cwd: str | None) -> str | None:
     if action == "push":
         return _check_git_push(rest, cwd)
     # git accepts shortened long options: --har is --hard
-    hard = any(w.startswith("--ha") and "--hard".startswith(w) for w in rest)
+    options = rest[: rest.index("--")] if "--" in rest else rest  # after -- come file names
+    hard = any(w.startswith("--ha") and "--hard".startswith(w) for w in options)
     if action == "clean" or (action == "reset" and hard):
         return BLOCK_DISCARD
     return None

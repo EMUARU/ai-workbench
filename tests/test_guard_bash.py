@@ -213,6 +213,7 @@ def test_commands_that_discard_unsaved_work_are_blocked(command):
         "git commit -m 'explain git reset --hard'",
         "git log --grep=clean",
         "git checkout clean",
+        "git reset HEAD -- --hard",  # a file with that name
     ],
 )
 def test_neighbours_of_the_discard_commands_stay_allowed(command):

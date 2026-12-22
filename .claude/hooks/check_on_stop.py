@@ -23,14 +23,28 @@ import sys
 from pathlib import Path
 
 MAX_TRIES = 3
-KEEP_SESSIONS = 20
 PASSED_FILE = "ai-workbench-tests-passed"
-STATE_FILE = "ai-workbench-stop-state.json"
+STATE_FILE = "ai-workbench-stop-{}.json"
+
+
+def _tool(root: Path, name: str) -> str | None:
+    """Full path of a program on PATH, never one from the project itself.
+
+    Windows also looks in the current folder, which is the project, unless told not to.
+    """
+    os.environ["NODEFAULTCURRENTDIRECTORYINEXEPATH"] = "1"
+    found = shutil.which(name)
+    if found is None or Path(found).resolve().is_relative_to(root.resolve()):
+        return None
+    return found
 
 
 def _git(root: Path, *args: str) -> str:
+    git = _tool(root, "git")
+    if git is None:
+        raise FileNotFoundError("git")
     done = subprocess.run(  # noqa: S603 - fixed program, no shell
-        ["git", *args],  # noqa: S607 - git from PATH
+        [git, *args],
         cwd=root,
         capture_output=True,
         encoding="utf-8",
@@ -51,10 +65,9 @@ def fingerprint(root: Path) -> str:
 
     Markdown is left out: a wording change should not cost a full test run.
     """
-    try:
-        base = _git(root, "merge-base", "HEAD", "origin/main").strip()
-    except subprocess.CalledProcessError:  # no origin/main here
-        base = _git(root, "rev-parse", "HEAD").strip()
+    # Without origin/main this fails and the owner is told that nothing was checked:
+    # comparing with HEAD instead would quietly skip everything already committed.
+    base = _git(root, "merge-base", "HEAD", "origin/main").strip()
     listed = _git(root, "diff", "--name-only", "--no-renames", "--relative", "-z", base)
     listed += _git(root, "ls-files", "--others", "--exclude-standard", "-z")
     names = sorted({n for n in listed.split("\0") if n and not n.lower().endswith(".md")})
@@ -64,9 +77,13 @@ def fingerprint(root: Path) -> str:
     for name in names:
         path = root / name
         digest.update(b"\0" + name.encode("utf-8", "surrogateescape") + b"\0")
-        digest.update(
-            hashlib.sha256(path.read_bytes()).digest() if path.is_file() else b"not a file"
-        )
+        if path.is_symlink():  # where it points, not what is there
+            digest.update(b"link" + os.fsencode(path.readlink()))
+        elif path.is_file():
+            with path.open("rb") as file:
+                digest.update(hashlib.file_digest(file, "sha256").digest())
+        else:
+            digest.update(b"not a file")
     return digest.hexdigest()
 
 
@@ -80,9 +97,9 @@ def tests_passed(root: Path, mark: str) -> bool:
 
 
 def lint_problems(root: Path) -> str:
-    ruff = shutil.which("ruff")
+    ruff = _tool(root, "ruff")
     if ruff is None:
-        return '找不到 ruff；先 `pip install -e ".[dev]"`。'
+        return '找不到 ruff；先 `pip install -e ".[dev]"`，並用裝好它的環境啟動 Claude Code。'
     for args in (["check", "."], ["format", "--check", "."]):
         done = subprocess.run(  # noqa: S603 - fixed arguments, no shell
             [ruff, *args],
@@ -111,20 +128,21 @@ def decide(root: Path, session: str, again: bool) -> tuple[int, str]:
     mark = fingerprint(root)
     if not mark:
         return 0, ""
-    state_path = _private_file(root, STATE_FILE)
-    state = _load_state(state_path)
-    mine = state.pop(session, {})  # re-added below, so the newest sessions come last
+    # one file per session, so sessions in the same folder cannot reset each other's count
+    session_key = hashlib.sha256(session.encode()).hexdigest()[:16]
+    state_path = _private_file(root, STATE_FILE.format(session_key))
+    mine = _load_state(state_path)
     if mine.get("gave_up") == mark:
         return 0, ""  # the owner was told about exactly these files already
     problem = lint_problems(root)
     if not problem and not tests_passed(root, mark):
         problem = "目前的程式還沒有一次完整、全綠的 `pytest`（不帶參數）；改過檔案就要重跑。"
     if not problem:
+        state_path.unlink(missing_ok=True)
         return 0, ""
     tries = (mine.get("tries", 0) if again else 0) + 1
     gave_up = tries > MAX_TRIES
-    state[session] = {"gave_up": mark} if gave_up else {"tries": tries}
-    state = dict(list(state.items())[-KEEP_SESSIONS:])
+    state = {"gave_up": mark} if gave_up else {"tries": tries}
     state_path.write_text(json.dumps(state), encoding="utf-8")
     if gave_up:
         return 0, f"收工檢查試了 {MAX_TRIES} 次還沒過，先放行；這份程式不算完成。\n{problem}"
@@ -135,7 +153,7 @@ def decide(root: Path, session: str, again: bool) -> tuple[int, str]:
 
 
 def main() -> int:
-    for stream in (sys.stdout, sys.stderr):
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8")  # Windows consoles default to cp932 etc.
     try:
