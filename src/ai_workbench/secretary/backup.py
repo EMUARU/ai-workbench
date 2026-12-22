@@ -84,7 +84,13 @@ def copy_work(cfg: SecretaryConfig, today: date) -> Path | None:
 
 def _dated(cfg: SecretaryConfig) -> dict[date, Path]:
     found = {}
-    for path in Path(cfg.backup_dir).glob("work-*.sqlite3"):
+    try:
+        paths = list(Path(cfg.backup_dir).iterdir())  # glob would hide a read error
+    except FileNotFoundError:
+        return {}
+    except OSError as exc:
+        raise BackupError(f"讀不了備份資料夾 {cfg.backup_dir}，這次沒有備份") from exc
+    for path in paths:
         match = _NAME.fullmatch(path.name)
         if match:
             with suppress(ValueError):  # 2026-02-30 is somebody else's file

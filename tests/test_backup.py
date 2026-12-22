@@ -187,6 +187,22 @@ def test_every_earlier_copy_counts_not_only_the_latest_date(cfg, tmp_path):
     assert WorkStore(folder / "work-2026-12-22.sqlite3").all() == want
 
 
+def test_a_backup_folder_that_cannot_be_listed_stops_the_run(cfg, tmp_path, monkeypatch):
+    copy = tmp_path / "backups" / "work-2026-12-22.sqlite3"
+    assert backup.run(Machine(), cfg)[0]
+    before = copy.read_bytes()
+    WorkStore(cfg.work_file).add("第二件", [["python", "-V"]], now=NOW)
+
+    def broken(self):
+        raise OSError("I/O error")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "iterdir", broken)
+        ok, note = backup.run(Machine(), cfg)
+    assert not ok and "讀不了備份資料夾" in note
+    assert copy.read_bytes() == before
+
+
 def test_a_record_that_grew_is_backed_up_over_the_same_day(cfg, tmp_path):
     assert backup.run(Machine(), cfg)[0]
     WorkStore(cfg.work_file).add("第二件", [["python", "-V"]], now=NOW)
