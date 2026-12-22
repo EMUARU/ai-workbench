@@ -119,17 +119,28 @@ def announce_work(cfg: SecretaryConfig, system: System) -> None:
     # First delivered, first told: with a short budget no work is passed over for good.
     done.sort(key=_delivered_at)
     known = state.pending.keys() | state.sent.keys()
+    waiting = []
     for t in done:
         try:
             if (batch := _work_batch(t)) in known or t.id in state.carried:
                 continue
             since = datetime.fromisoformat(t.history[-1]["at"])
-            args = (batch, t.id, push.work_title(cfg, t.id), _evidence(t), since)
-            # The time now, not at the start: reading the record and waiting for the lock
-            # can pass midnight (whose budget pays?) or the start of quiet hours.
-            _edit(cfg, lambda sec, args=args: sec.announce(*args, system.now()))
+            if since.tzinfo is None:
+                continue
+            waiting.append((batch, t.id, push.work_title(cfg, t.id), _evidence(t), since))
         except (ValueError, TypeError, KeyError, IndexError):
             continue  # one odd record must not hold up the others; the brief lists it
+
+    def announce_all(sec: Secretary) -> None:
+        # One time for all, read under the lock. Under the lock: what came before can pass
+        # midnight (whose budget pays?) or the start of quiet hours. One: if the edge fell
+        # between two of them, a later delivery could take the push the first one waits for.
+        now = system.now()
+        for args in waiting:
+            sec.announce(*args, now)
+
+    if waiting:
+        _edit(cfg, announce_all)
 
 
 def _answered(cfg: SecretaryConfig, tid: str) -> bool | None:

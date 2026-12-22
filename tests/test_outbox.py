@@ -1239,6 +1239,33 @@ def test_work_waits_its_turn_even_when_more_is_delivered_every_day(calm, ntfy, m
     assert [m["title"] for m in ntfy.got] == [f"祕書：{t} 做好了，等你確認" for t in order[:4]]
 
 
+@pytest.mark.parametrize("edge", ["quiet hours end", "midnight"])
+@pytest.mark.parametrize("calls_before", range(5))
+def test_one_look_uses_one_time_for_all_work(calm, ntfy, monkeypatch, edge, calls_before):
+    """The clock passes the edge between two pieces of work: the later one must not get
+    the only push of the day because the first was looked at a moment too early."""
+    calm.max_interrupts_per_day = 1
+    if edge == "midnight":  # today's push is used, tomorrow's is not
+        calm.quiet_start = calm.quiet_end = "00:00"
+        _deliver(calm, _verified(calm))
+        at = datetime(2026, 12, 11, 16, 0, tzinfo=UTC)
+    else:
+        at = datetime(2026, 12, 12, 0, 0, tzinfo=UTC)  # 08:00 Taipei
+    first, second = _verified(calm), _verified(calm)
+    _deliver_and_die(calm, first, NOON + MIN, monkeypatch)
+    _deliver_and_die(calm, second, NOON + 2 * MIN, monkeypatch)
+
+    class Ticking(Sys):
+        def now(self):
+            self.t += timedelta(seconds=1)
+            return self.t
+
+    outbox._edit(calm, lambda sec: sec.watch_work(NOON))  # not the first look
+    outbox.announce_work(calm, Ticking(at - timedelta(seconds=calls_before + 1)))
+    outbox.announce_work(calm, Sys(at + MIN))
+    assert [i["work"] for i in _state(calm).pending.values()] == [first]
+
+
 def test_told_to_end_while_waiting_for_the_lock_no_push_begins(calm, ntfy, monkeypatch):
     ntfy.mode = "refuse"
     _deliver(calm, _verified(calm))
