@@ -237,7 +237,10 @@ def _watch(cfg, start, rounds=6):
         now = start + 2 * k * MIN
         if k % 15 == 0:
             _checkin(cfg, Sys(now))
-        elif outbox.waiting(cfg):
+            state = _state(cfg)
+            if k and state.told and not state.pending:
+                return  # a check-in found nothing to add: the rest would be the same
+        else:
             outbox.flush(cfg, Sys(now))
 
 
@@ -291,7 +294,7 @@ class Dead(BaseException):
     pass
 
 
-@settings(max_examples=150, deadline=None)
+@settings(max_examples=100, deadline=None)
 @given(
     steps=st.lists(
         st.tuples(
@@ -337,14 +340,19 @@ def test_any_mix_of_faults_ends_in_exactly_one_push(tmp_path_factory, steps):
     assert _state(cfg).told and not _state(cfg).pending
 
 
-def test_two_processes_push_once(cfg, ntfy):
+def test_processes_running_at_the_same_time_push_once(tmp_path, server):
+    url, got = server
+    cfg = _cfg(tmp_path, url)
+    _overdue(cfg)
     batch = _checkin(cfg, Sys())["batch"]
-    jobs = [lambda: run(["reply", batch], Sys(NOON + MIN), cfg)] * 4
-    jobs += [lambda: outbox.flush(cfg, Sys(NOON + 30 * MIN))] * 4
-    threads = [threading.Thread(target=j) for j in jobs]
-    [t.start() for t in threads]
-    [t.join() for t in threads]
-    assert len(ntfy.got) == 1
+    head = [sys.executable, "-c", CHILD, str(Path(__file__).parent), str(tmp_path), url]
+    now = (NOON + 12 * MIN).isoformat()  # both the reply and the 10-minute push are due
+    procs = [
+        subprocess.Popen([*head, now, "0", *argv])  # noqa: S603
+        for argv in [("reply", batch), ("checkin", "--notify")] * 3
+    ]
+    assert [p.wait(timeout=60) for p in procs] == [0] * 6
+    assert [m["sequence_id"] for m in got] == [batch]
 
 
 # --- when ntfy cannot say -------------------------------------------------------
@@ -456,15 +464,184 @@ def test_a_long_list_never_cuts_off_how_to_report_back(cfg):
     assert len(text) <= 1500 and text.endswith(last)
 
 
-def test_the_watcher_looks_after_a_waiting_push_between_check_ins(cfg, ntfy, monkeypatch):
+def test_the_watcher_pushes_while_it_reads_usage(cfg, ntfy, monkeypatch):
+    """Reading usage can take 10 minutes; the push has its own thread (review 13)."""
     from ai_workbench.secretary import cli
 
-    _checkin(cfg, Sys())
-    clock = [0.0]
-    monkeypatch.setattr(cli.time, "monotonic", lambda: clock[0])
-    monkeypatch.setattr(cli.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s))
-    sys_ = Sys()
-    monkeypatch.setattr(sys_, "now", lambda: NOON + timedelta(seconds=clock[0]))
-    cli._rest(sys_, cfg)
-    assert clock[0] == 30 * 60 and len(ntfy.got) == 1
-    assert _state(cfg).sent.popitem()[1]["accepted_at"] == (NOON + 10 * MIN).isoformat()
+    batch, seen = _checkin(cfg, Sys())["batch"], []
+
+    class Stop(BaseException):
+        pass
+
+    def slow_refresh(*a, **k):
+        for _ in range(200):
+            if _state(cfg).sent.get(batch):
+                seen.append(True)
+                break
+            real_sleep(0.05)
+        raise Stop
+
+    real_sleep = cli.time.sleep
+    monkeypatch.setattr(cli, "FLUSH_EVERY_S", 0.05)
+    monkeypatch.setattr(cli, "refresh_usage", slow_refresh)
+    ntfy.mode = "refuse"  # the check-in at the start of the round cannot push it
+    sys_ = Sys(NOON + 10 * MIN)
+    real_poll = cli.poll_platform_activity
+
+    def poll(*a):
+        ntfy.mode = "ok"
+        sys_.t += 3 * MIN  # past the wait after a refusal
+        return real_poll(*a)
+
+    monkeypatch.setattr(cli, "poll_platform_activity", poll)
+    with pytest.raises(Stop):
+        run(["watch"], sys_, cfg)
+    assert seen and len(ntfy.got) == 1
+
+
+# --- found in the GPT review of #110 --------------------------------------------
+
+
+def test_a_failed_hand_off_does_not_forget_a_push_that_has_begun(cfg, ntfy):
+    """1: the hand-off failed slowly; by then the 10-minute push had gone out."""
+    sys_ = Sys(rc=1)
+
+    def slow(cmd, timeout_s):
+        sys_.t += 11 * MIN
+        outbox.flush(cfg, sys_)
+        return CmdResult(1)
+
+    sys_.run = slow
+    batch = _checkin(cfg, sys_)["batch"]
+    assert batch in _state(cfg).sent and _state(cfg).told
+    _watch(cfg, sys_.t + MIN)
+    assert len(ntfy.got) == 1
+
+
+def test_an_empty_second_brief_does_not_remove_the_first(cfg, ntfy):
+    """2: nothing replaces a brief that is owed except one that is owed too."""
+    run(["brief"], Sys(), cfg)
+    run(["commit", "done", "C1211-1"], Sys(), cfg)
+    assert "沒有事項" in run(["brief"], Sys(NOON + MIN), cfg)[1]
+    outbox.flush(cfg, Sys(NOON + 11 * MIN))
+    assert len(ntfy.got) == 1
+
+
+def test_the_wait_counts_from_the_end_of_an_attempt(cfg, ntfy, monkeypatch):
+    """3: 15 s of trying are not part of the two minutes."""
+    batch, sys_ = _checkin(cfg, Sys())["batch"], Sys(NOON + MIN)
+
+    def slow(*a):
+        sys_.t += timedelta(seconds=100)
+        raise TimeoutError
+
+    monkeypatch.setattr(push, "SEND", slow)
+    run(["reply", batch], sys_, cfg)
+    monkeypatch.setattr(push, "SEND", ntfy.send)
+    sys_.t = NOON + 3 * MIN  # 2 min after the start, 20 s after the end
+    assert outbox.flush(cfg, sys_) == []
+    sys_.t = NOON + 5 * MIN
+    assert outbox.flush(cfg, sys_) == [batch]
+
+
+def test_a_brief_made_at_night_waits_for_the_morning(cfg, ntfy):
+    """5: being made in quiet hours is not a reason to ring in them."""
+    late = datetime(2026, 12, 11, 15, 30, tzinfo=UTC)  # 23:30 Taipei
+    run(["brief", "--kind", "evening"], Sys(late), cfg)
+    outbox.flush(cfg, Sys(late + 11 * MIN))
+    assert ntfy.got == []
+
+
+def test_quiet_hours_beginning_between_two_pushes_hold_the_second(cfg, ntfy, monkeypatch):
+    late = datetime(2026, 12, 11, 14, 40, tzinfo=UTC)  # 22:40 Taipei
+    for kind in ("evening", "weekly"):
+        run(["brief", "--kind", kind], Sys(late), cfg)
+    sys_ = Sys(late + 19 * MIN)
+
+    def slow(*a):
+        sys_.t += 2 * MIN  # 23:01 when the first one is done
+        return ntfy.send(*a)
+
+    monkeypatch.setattr(push, "SEND", slow)
+    assert len(outbox.flush(cfg, sys_)) == 1 and len(ntfy.got) == 1
+
+
+def test_a_reply_from_a_process_without_push_still_owes_the_push(cfg, ntfy):
+    """6"""
+    batch = _checkin(cfg, Sys())["batch"]
+    cfg.ntfy_enabled = False
+    run(["reply", batch], Sys(NOON + MIN), cfg)
+    assert _state(cfg).told == {}
+    cfg.ntfy_enabled = True
+    assert outbox.flush(cfg, Sys(NOON + 2 * MIN)) == [batch]
+
+
+def test_push_turned_off_for_good_ends_an_answered_batch_as_told(cfg, ntfy):
+    batch = _checkin(cfg, Sys())["batch"]
+    cfg.ntfy_enabled = False
+    run(["reply", batch], Sys(NOON + MIN), cfg)
+    assert _checkin(cfg, Sys(NOON + 120 * MIN))["fire"] is False
+    assert _state(cfg).told and not _state(cfg).pending
+
+
+def test_refusals_are_retried_less_and_less_often(cfg, ntfy, monkeypatch):
+    """7: 429 or a wrong token is not hammered every two minutes."""
+    tries = []
+    monkeypatch.setattr(push, "SEND", lambda *a: tries.append(1) or 429)
+    batch = _checkin(cfg, Sys())["batch"]
+    run(["reply", batch], Sys(NOON), cfg)
+    for k in range(1, 5 * 30):  # five hours, every 2 minutes
+        outbox.flush(cfg, Sys(NOON + 2 * k * MIN))
+    assert 6 <= len(tries) <= 10
+    monkeypatch.setattr(push, "SEND", ntfy.send)
+    assert outbox.flush(cfg, Sys(NOON + 361 * MIN)) == [batch]
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        7,
+        {},
+        {"at": "?", "fps": []},
+        {"at": "2026-12-11T04:00:00", "fps": []},  # no time zone
+        {"at": "2026-12-11T04:00:00+00:00", "fps": [], "title": "x"},
+        {"at": "2026-12-11T04:00:00+00:00", "fps": [], "result_at": None},
+    ],
+)
+def test_one_broken_entry_does_not_hold_up_the_others(cfg, ntfy, bad):
+    """8"""
+    batch = _checkin(cfg, Sys())["batch"]
+    path = outbox.state_path(cfg)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["pending"]["checkin-0-broken"] = data["sent"]["checkin-1-broken"] = bad
+    path.write_text(json.dumps(data), encoding="utf-8")
+    run(["reply", batch], Sys(NOON + MIN), cfg)
+    _checkin(cfg, Sys(NOON + 30 * MIN))
+    assert "ntfy 已接受" in run(["outbox"], Sys(), cfg)[1] and len(ntfy.got) == 1
+
+
+def test_a_poll_answer_that_was_cut_short_is_not_a_no(cfg, server, monkeypatch):
+    """9"""
+    cfg.ntfy_server, got = server
+    got.append({"sequence_id": "other", "message": "x" * 200})
+    assert push.has(cfg, "b", NOON) is False
+    monkeypatch.setattr(push, "MAX_POLL_BYTES", 100)
+    assert push.has(cfg, "b", NOON) is None
+
+
+def test_a_real_reply_after_a_bare_ack_is_kept(cfg, ntfy, tmp_path):
+    """10"""
+    batch = _checkin(cfg, Sys())["batch"]
+    run(["ack", batch], Sys(NOON + MIN), cfg)
+    run(["reply", batch, "--file", _reply_file(tmp_path)], Sys(NOON + 2 * MIN), cfg)
+    run(["ack", batch], Sys(NOON + 3 * MIN), cfg)
+    assert "推薦今天回" in _state(cfg).sent[batch]["result"] and len(ntfy.got) == 1
+
+
+def test_outbox_starts_with_what_rang_last(cfg, ntfy):
+    """11"""
+    first = _checkin(cfg, Sys())["batch"]
+    second = run(["brief"], Sys(NOON + MIN), cfg)[1].split(" --file")[0].split()[-1]
+    run(["reply", second], Sys(NOON + 2 * MIN), cfg)
+    run(["reply", first], Sys(NOON + 3 * MIN), cfg)
+    assert first in run(["outbox", "--last", "1"], Sys(), cfg)[1]

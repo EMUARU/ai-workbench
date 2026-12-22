@@ -6,7 +6,7 @@
 
 ### Added
 
-- 通知不漏也不重複（#58）：祕書先存好代理的回覆，再推播，ntfy 接受了才記為已告知；程式在任何一步被終止都會補送，並先問 ntfy 有沒有收過，不重複。新指令 `secretary reply`、`secretary outbox`，新設定 `reply_wait_min`。保證與限制見 `docs/proofs/outbox.md`。更新後要重跑 `secretary orders --write`，並重啟背景程序。
+- 通知不漏也不重複（#58）：祕書先存好代理的回覆，再推播，ntfy 接受了才記為已告知；程式中途被終止會補送，並先問 ntfy 有沒有收過，盡量不重複（少數情況仍可能重複一次）。新指令 `secretary reply`、`secretary outbox`，新設定 `reply_wait_min`。保證與限制見 `docs/proofs/outbox.md`。更新後要重跑 `secretary orders --write`，並重啟背景程序。
 - 端到端驗收情境 `docs/acceptance/phone-handoff-e2e.md`：手機交辦 → 斷線、重啟 Gateway／Orca／祕書 → 團隊做完 → 手機收到可核對的成果；分兩段：先跑一次不注入故障的真實交付（看成果有沒有被採用、主人付出多少力氣，由紀錄整理），#58 修好、Orca 試用通過後再跑故障驗收；標出哪些步驟要主人在筆電前（#50）。
 - 換廠商不必改程式：`secretary.toml` 的 `[vendors.<id>]` 可以停用、啟用或新增一家，用量總表、額度讀取、登入檢查和桌面登入選單都照它。內建 Gemini，預設關閉。說明見 `docs/vendors.md`。
 - AI 登入失效提醒：Claude 到期前每天推播一次；ChatGPT、Codex、Muse 連續 3 次檢查失敗就推播。桌面捷徑 `scripts/windows/ai-relogin.ps1` 可重新登入四種工具。說明見 `docs/usage.md`。

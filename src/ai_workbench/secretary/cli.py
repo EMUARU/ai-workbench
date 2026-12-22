@@ -356,16 +356,14 @@ def _remind_sign_ins(system: System, cfg: SecretaryConfig) -> list[str]:
 FLUSH_EVERY_S = 120
 
 
-def _rest(system: System, cfg: SecretaryConfig) -> None:
-    """Wait for the next check-in; while a push is owed, look after it every 2 minutes."""
-    end = time.monotonic() + cfg.interval_min * 60
-    while (left := end - time.monotonic()) > 0:
-        time.sleep(min(FLUSH_EVERY_S, left))
+def _look_after_pushes(system: System, cfg: SecretaryConfig) -> None:
+    """For as long as the watcher lives: every 2 minutes, send what the phone is owed."""
+    while True:
         try:
-            if outbox.waiting(cfg):
-                outbox.flush(cfg, system)
+            outbox.flush(cfg, system)
         except Exception as exc:  # noqa: BLE001 - the watcher itself must never die
             print(f"outbox failed: {exc!r}", file=sys.stderr, flush=True)
+        time.sleep(FLUSH_EVERY_S)
 
 
 def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[int, str]:
@@ -403,6 +401,8 @@ def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[in
                 args=(Path(cfg.state_dir) / "claude-login.log",),
                 daemon=True,
             ).start()
+        # Its own thread: reading usage can take 10 minutes, and a push should not wait.
+        threading.Thread(target=_look_after_pushes, args=(system, cfg), daemon=True).start()
         last_refresh = float("-inf")
         while True:
             try:
@@ -438,7 +438,7 @@ def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[in
                     remind(system, cfg)
                 except Exception as exc:  # noqa: BLE001
                     print(f"sign-in reminder failed: {exc!r}", file=sys.stderr, flush=True)
-            _rest(system, cfg)
+            time.sleep(cfg.interval_min * 60)
 
     if args.cmd in ("reply", "ack"):
         text = ""
@@ -468,12 +468,13 @@ def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[in
                     title, prio = push.checkin_title(
                         result["count"], result["urgent"], result["critical"], who
                     )
-                    sec.arm(result["batch"], title, prio, result["message"], now)
+                    sec.arm(result["batch"], title, prio, result["message"])
             else:
                 res = sec.brief(items, now, args.kind)
                 if res["total"] and owes_push:
                     title = push.brief_title(args.kind, who)
-                    sec.arm(res["batch"], title, 3, res["markdown"], now)
+                    sec.arm(res["batch"], title, 3, res["markdown"])
+                    sec.supersede(args.kind, res["batch"])
             sec.state.save(state_path)
         if args.cmd == "brief":
             return 0, res["markdown"]

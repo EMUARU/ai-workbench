@@ -36,7 +36,10 @@ def _http_get(url: str, headers: dict[str, str], timeout_s: float) -> bytes:
         raise ValueError(f"ntfy_server must be an http(s) URL: {url}")
     req = urllib.request.Request(url, headers=headers)  # noqa: S310
     with urllib.request.urlopen(req, timeout=timeout_s) as resp:  # noqa: S310
-        return resp.read(MAX_POLL_BYTES)
+        raw = resp.read(MAX_POLL_BYTES + 1)
+    if len(raw) > MAX_POLL_BYTES:  # cut short: "not in there" would mean nothing
+        raise ValueError("ntfy's answer is too long")
+    return raw
 
 
 MAX_POLL_BYTES = 4_000_000

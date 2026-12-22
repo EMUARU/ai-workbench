@@ -53,6 +53,35 @@ SOURCE_TITLES = {
 SOURCE_ORDER = list(SOURCE_TITLES)
 
 
+def _time_ok(text: object) -> bool:
+    try:
+        return datetime.fromisoformat(text).tzinfo is not None  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return False
+
+
+def _batch_ok(info: object) -> bool:
+    if not (isinstance(info, dict) and _time_ok(info.get("at"))):
+        return False
+    if not isinstance(info.get("fps"), list):
+        return False
+    times = ("result_at", "push_at", "push_first", "push_end", "retry_at", "accepted_at")
+    if not all(_time_ok(info[k]) for k in times if k in info):
+        return False
+    return "title" not in info or (
+        isinstance(info["title"], str)
+        and type(info.get("priority")) is int
+        and isinstance(info.get("night"), bool)
+        and ("push_at" in info) == ("push_first" in info)
+    )
+
+
+def _batches(rows: object) -> dict[str, dict]:
+    """Drop entries that make no sense, so one of them cannot hold up all the others.
+    Its items were never told, so the next check-in offers them again."""
+    return {b: i for b, i in rows.items() if _batch_ok(i)} if isinstance(rows, dict) else {}
+
+
 @dataclass
 class State:
     told: dict[str, str] = field(default_factory=dict)  # fingerprint -> ISO time told
@@ -68,9 +97,9 @@ class State:
         data = json.loads(path.read_text(encoding="utf-8"))
         return cls(
             told=data.get("told", {}),
-            pending=data.get("pending", {}),
+            pending=_batches(data.get("pending", {})),
             fired=data.get("fired", {}),
-            sent=data.get("sent", {}),
+            sent=_batches(data.get("sent", {})),
         )
 
     def save(self, path: Path) -> None:
@@ -137,7 +166,11 @@ class Secretary:
         for batch, info in list(self.state.pending.items()):
             if info.get("title") and push.enabled(self.cfg):
                 continue  # owes a push: it ends only when that push is accepted
-            if now - datetime.fromisoformat(info["at"]) > limit:
+            if now - datetime.fromisoformat(info["at"]) <= limit:
+                continue
+            if info.get("result_at"):  # push was turned off after the reply was saved
+                self.ack(batch, now)
+            else:
                 del self.state.pending[batch]
 
     def _prune_told(self, now: datetime) -> None:
@@ -181,9 +214,14 @@ class Secretary:
 
     def withdraw(self, batch: str, now: datetime) -> None:
         """The check-in never reached OpenClaw: forget it and give its charge back.
+        Not once there is a reply or a push has begun: then it did reach someone, and
+        forgetting it would tell the same items twice.
         Only for a known failed handoff; a missing ack or an expiry is never refunded."""
-        info = self.state.pending.pop(batch, None)
-        if info and info.get("kind"):
+        info = self.state.pending.get(batch)
+        if info is None or info.get("result_at") or info.get("push_at"):
+            return
+        del self.state.pending[batch]
+        if info.get("kind"):
             counts = self.state.fired.get(self._day(datetime.fromisoformat(info["at"])), {})
             if counts.get(info["kind"], 0) > 0:
                 counts[info["kind"]] -= 1
@@ -201,27 +239,41 @@ class Secretary:
 
     # -- the phone push a batch owes (#58) -------------------------------------
 
-    def arm(self, batch: str, title: str, priority: int, material: str, now: datetime) -> None:
+    def arm(self, batch: str, title: str, priority: int, material: str) -> None:
         """This batch must end in one push. ``material`` stands in for a missing reply."""
-        self.state.pending[batch] |= {
+        info = self.state.pending[batch]
+        info |= {
             "title": title,
             "priority": priority,
             "material": material,
-            # allowed out during quiet hours: critical, or claimed under the quiet-hours rules
-            "night": priority >= 5 or in_quiet_hours(self.cfg, now),
+            # Allowed out during quiet hours: what the check-in rules let through then.
+            "night": priority >= 5 or info.get("kind") == "critical",
         }
+
+    def supersede(self, kind: str, batch: str) -> None:
+        """The same brief asked for again before the first was answered: ``batch``, which
+        is armed, replaces it, so the phone rings once."""
+        for old, info in list(self.state.pending.items()):
+            unanswered = info.get("title") and not info.get("result_at")
+            if (
+                old != batch
+                and old.startswith(f"{kind}-")
+                and unanswered
+                and not info.get("push_at")
+            ):
+                del self.state.pending[old]
 
     def save_result(self, batch: str, text: str, now: datetime) -> str:
         """Returns "saved" (now push it), "told" (no push owed), "sent" or "unknown"."""
         info = self.state.pending.get(batch) or self.state.sent.get(batch)
         if info is None:
             return "unknown"
-        if not info.get("result_at"):  # the first reply stands; a repeated call changes nothing
-            info["result_at"] = now.isoformat(timespec="seconds")
+        info.setdefault("result_at", now.isoformat(timespec="seconds"))
+        if text or "result" not in info:  # a later full reply replaces a bare ``ack``
             info["result"] = text
         if batch in self.state.sent:
             return "sent"
-        if info.get("title") and push.enabled(self.cfg):
+        if info.get("title"):  # also when this process has push off: the watcher sends it
             return "saved"
         self.ack(batch, now)
         return "told"
@@ -236,6 +288,7 @@ class Secretary:
             if info.get("title")
             and (info.get("result_at") or now - datetime.fromisoformat(info["at"]) >= wait)
             and (info["night"] or not quiet)
+            and ("retry_at" not in info or datetime.fromisoformat(info["retry_at"]) <= now)
         ]
         return [batch for _, batch in sorted(rows)]
 
@@ -245,10 +298,21 @@ class Secretary:
             return False
         info["push_at"] = now.isoformat(timespec="seconds")
         info.setdefault("push_first", info["push_at"])
+        info.pop("push_end", None)
         return True
 
-    def push_refused(self, batch: str) -> None:
-        info = self.state.pending.get(batch, {})
+    def push_unanswered(self, batch: str, now: datetime) -> None:
+        if batch in self.state.pending:
+            self.state.pending[batch]["push_end"] = now.isoformat(timespec="seconds")
+
+    def push_refused(self, batch: str, now: datetime) -> None:
+        info = self.state.pending.get(batch)
+        if info is None:
+            return
+        # 2, 4, 8 ... minutes, at most an hour: a limit or a wrong setting is not hammered.
+        info["refusals"] = info.get("refusals", 0) + 1
+        wait = min(2 ** min(info["refusals"], 6), 60)
+        info["retry_at"] = (now + timedelta(minutes=wait)).isoformat(timespec="seconds")
         if info.get("push_first") == info.get("push_at"):
             # Nobody got this one. After an earlier attempt without an answer, keep asking.
             info.pop("push_at", None)
@@ -332,12 +396,6 @@ class Secretary:
     def brief(self, items: list[Item], now: datetime, kind: str = "morning") -> dict:
         self._expire_pending(now)
         self._prune_told(now)
-        # The same brief asked for again before the first one was answered replaces it, so
-        # the phone rings once.
-        for batch, info in list(self.state.pending.items()):
-            unanswered = info.get("title") and not info.get("result_at")
-            if batch.startswith(f"{kind}-") and unanswered and not info.get("push_at"):
-                del self.state.pending[batch]
         # Only what the brief actually shows counts as told (the rest stays untold).
         shown = [i for rows in _brief_rows(items).values() for i in rows[:BRIEF_ROWS_PER_SOURCE]]
         notable = [i for i in shown if i.urgency >= Urgency.NORMAL]

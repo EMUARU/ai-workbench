@@ -27,6 +27,8 @@ from ai_workbench.secretary.prep import locked
 # ntfy shows a message to pollers some seconds after accepting it, and a request we lost
 # sight of may still be on its way: "not there" counts only after this long.
 SETTLE = timedelta(minutes=2)
+# How long one attempt can take when nobody saw it end (the process was killed).
+ATTEMPT = timedelta(seconds=30)
 # ntfy cannot be asked: push again after this long (a replaced push beats a lost one).
 ASK_FOR = timedelta(hours=1)
 NOT_READY = "還在整理。打開後可以問「剛剛有什麼事」"
@@ -88,11 +90,16 @@ def flush(cfg: SecretaryConfig, system: System) -> list[str]:
 
 
 def _push_one(cfg: SecretaryConfig, system: System, batch: str) -> bool:
-    info = _load(cfg).pending.get(batch)
-    if info is None:
+    # Looked up again for each one: the pushes before it took time, and quiet hours may
+    # have begun.
+    state = _load(cfg)
+    info = state.pending.get(batch)
+    if info is None or batch not in Secretary(cfg, state).due(system.now()):
         return False
     if info.get("push_at"):  # an earlier attempt ended without an answer
-        waited = system.now() - datetime.fromisoformat(info["push_at"])
+        began = datetime.fromisoformat(info["push_at"])
+        ended = datetime.fromisoformat(info["push_end"]) if "push_end" in info else began + ATTEMPT
+        waited = system.now() - ended
         there = push.has(cfg, batch, datetime.fromisoformat(info["push_first"]))
         if there:
             return _edit(cfg, lambda sec: sec.pushed(batch, system.now()))
@@ -105,15 +112,10 @@ def _push_one(cfg: SecretaryConfig, system: System, batch: str) -> bool:
     if answer == push.ACCEPTED:
         return _edit(cfg, lambda sec: sec.pushed(batch, system.now()))
     if answer == push.REFUSED:
-        _edit(cfg, lambda sec: sec.push_refused(batch))
+        _edit(cfg, lambda sec: sec.push_refused(batch, system.now()))
+    else:
+        _edit(cfg, lambda sec: sec.push_unanswered(batch, system.now()))
     return False
-
-
-def waiting(cfg: SecretaryConfig) -> bool:
-    """True while something still has to be pushed (the watcher then looks more often)."""
-    if not push.enabled(cfg):
-        return False
-    return any(i.get("title") for i in _load(cfg).pending.values())
 
 
 def _stage(info: dict) -> str:
@@ -127,9 +129,14 @@ def _stage(info: dict) -> str:
 
 
 def show(cfg: SecretaryConfig, last: int) -> str:
-    """Recent batches, newest first: how far each one got, and what it said."""
+    """Recent batches, last rung first: how far each one got, and what it said."""
     state = _load(cfg)
-    rows = sorted((state.sent | state.pending).items(), key=lambda kv: kv[1]["at"], reverse=True)
+    # What rang last comes first: that is what the owner is asking about.
+    rows = sorted(
+        (state.sent | state.pending).items(),
+        key=lambda kv: kv[1].get("accepted_at") or kv[1].get("push_at") or kv[1]["at"],
+        reverse=True,
+    )
     out = []
     for batch, info in rows[:last]:
         out.append(f"## {batch}：{_stage(info)}")
