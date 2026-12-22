@@ -34,6 +34,7 @@ from ai_workbench.secretary.config import SecretaryConfig
 from ai_workbench.secretary.prep import locked
 from ai_workbench.secretary.work import APP_ID, FORMAT, WorkStore
 
+HELPERS = (".part", ".tmp", ".lock")  # left by a program that is writing, not a record
 FOLDERS = ("config", "ledger", "incidents", "secretary")
 BRANCH = "laptop"
 _EXPORT = "work-export.jsonl"
@@ -295,7 +296,7 @@ def _push(system: System, cfg: SecretaryConfig, lines: Path | None) -> str:
         ).out
         for name in sorted(set(listed.split("\0")) - {""}):
             source, target = repo / name, new / name
-            if source.is_file() and ".sqlite3" not in source.name and source.suffix != ".part":
+            if source.is_file() and ".sqlite3" not in source.name and source.suffix not in HELPERS:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(source, target)
                 _no_sign_in(target)

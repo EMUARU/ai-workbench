@@ -36,6 +36,7 @@ The current direction is in four records. Read them first; the rest explain how 
 | [0019](0019-position-as-a-product.md) | Position the project as a product, one user first | Accepted |
 | [0020](0020-service-team-not-a-secretary.md) | A service team for the owner (one head of staff who owns outcomes, six responsibilities, themes are cosmetic), not a secretary | Accepted |
 | [0021](0021-compare-windows-on-chat-research-and-use.md) | Compare windows on chat quality, research quality and which window the owner actually opens, not only finished issues | Accepted |
+| [0022](0022-measure-readability-and-advise.md) | Measure how often each vendor's quota can be read; with two unreliable vendors the router only advises | Accepted |
 
 ## Plans that were dropped
 

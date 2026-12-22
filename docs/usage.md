@@ -4,7 +4,7 @@
 
 | 來源 | 哪幾家 | 怎麼進帳本 |
 | --- | --- | --- |
-| `openclaw status --usage --json` | 目前只有 ChatGPT | 祕書背景每小時自動讀（`usage_refresh_min`） |
+| `openclaw status --usage --json` | 目前只有 ChatGPT | 祕書背景每半小時自動讀（`usage_refresh_min`） |
 | 手動（截圖、Claude 用量卡） | Claude、Muse | `secretary usage quota <家> <視窗> <百分比> --reset <ISO>` |
 
 每次自動讀取的結果寫在 `state_dir/usage-refresh.txt`，總表最後一行會帶出來。OpenClaw 沒回報某一家時，這一行會寫出是哪一家、為什麼，不再默默略過。
@@ -71,12 +71,38 @@ Claude Code 的存取憑證約 8 小時到期。OpenClaw 只拿來讀用量，�
 
 OpenUsage 的註解寫：Anthropic 的用量端點每個帳號大約**每小時 30 次**，和 Claude Code 自己以及其他監看程式共用；被 429 擋時會罰最多一小時。這是 OpenUsage 作者的觀察，Anthropic 沒有公開文件，所以列為未驗證。
 
-設每小時讀取次數：我們 r₁ = 60 / `usage_refresh_min`，Claude Code 自己 r₂，其他監看程式 r₃。不被擋的條件是 r₁ + r₂ + r₃ ≤ 30。預設 `usage_refresh_min = 60`，所以 r₁ = 1，只要 Claude Code 和其他程式合計 ≤ 29 次就不會因為我們被擋。換算成設定的下限：`usage_refresh_min ≥ 60 / (30 − r₂ − r₃)` 分鐘。例如 Orca 的用量追蹤也開著、每 5 分鐘讀一次（r₃ = 12），r₂ 未知，取 10，則 `usage_refresh_min` 不能小於 60 / 8 = 7.5 分鐘。所以 ADR 0018 規定用 Orca 時關掉它的 OAuth 輪詢。
+設每小時讀取次數：我們 r₁ = 60 / `usage_refresh_min`，Claude Code 自己 r₂，其他監看程式 r₃。不被擋的條件是 r₁ + r₂ + r₃ ≤ 30。預設 `usage_refresh_min = 30`，所以 r₁ ≤ 2，只要 Claude Code 和其他程式合計 ≤ 28 次就不會因為我們被擋。換算成設定的下限：`usage_refresh_min ≥ 60 / (30 − r₂ − r₃)` 分鐘。例如 Orca 的用量追蹤也開著、每 5 分鐘讀一次（r₃ = 12），r₂ 未知，取 10，則 `usage_refresh_min` 不能小於 60 / 8 = 7.5 分鐘。所以 ADR 0018 規定用 Orca 時關掉它的 OAuth 輪詢。
 
 ### 未驗證
 
 - Muse CLI 在筆電的 token 位置與格式，以及 `muse-code/key` 是否接受它（#65，要筆電）。
 - 每小時 30 次的上限與 429 罰時（只有 OpenUsage 的註解）。
 - `wham/usage` 回應格式在 Plus 方案下是否與 OpenUsage 的解析一致。
+
+## 額度到底讀不讀得到（2026-12 實測，#79）
+
+ADR 0017 排在一月的研究，提前做完。數字來自筆電帳本 2026-12-13 到 12-22 的自動讀數；一次「讀取」是同一輪讀所有廠商，手動記的讀數和電腦關著的時間不算。
+
+| 家 | 讀得到嗎 | 用什麼讀 | 條款 |
+| --- | --- | --- | --- |
+| ChatGPT／Codex | **讀得穩**：最近 3 天 69 次讀到 68 次 | OpenClaw 用 ChatGPT 登入讀 | OpenAI 官方把 OpenClaw 列為[可以用 ChatGPT 方案的程式](https://help.openai.com/articles/20001542)；讀剩餘額度這件事本身沒有寫 |
+| Claude | **登入有效時讀得穩**：12-20 重新登入後 46 次全部讀到；12-13 到 12-20 登入失效，一次都沒有 | 目前是 OpenClaw 拿 Claude Code 的登入去讀沒有公開文件的端點 | [官方條款](https://code.claude.com/docs/en/legal-and-compliance)：訂閱登入是給 Claude Code 和 Anthropic 自己的程式用的，所以這個讀法是灰色地帶。官方 CLI 自己有[結構化的用量報告](https://code.claude.com/docs/en/agent-sdk/typescript#sdkusagereport)（標為實驗性），筆電實測不花模型回合、數字和 OpenClaw 一致，下一步改用它 |
+| Muse | **讀不穩**：最近 3 天 69 次只讀到 5 次 | 官方 `muse usage --json` | [官方文件](https://dev.meta.ai/docs/muse-code/subscriptions.md)寫明可以用這個指令看用量，不啟動模型。沒寫能不能定時跑 |
+| Gemini（沒訂閱） | 沒有測 | `agy usage --json` | **不要定時讀**：[Google 論壇的回覆](https://discuss.ai.google.dev/t/policy-clarification-using-agy-p-usage-output-format-json-for-a-personal-local-dashboard-google-ai-pro/203369)說個人方案不支援程式輪詢（回覆者沒有標示是不是 Google 員工） |
+
+結論：現在可靠的有 ChatGPT 和 Claude 兩家，不可靠的只有 Muse 一家，沒有碰到「兩家讀不到」的停止規則。但 Claude 登入一失效就會碰到，所以規則寫進程式，自動判斷（[router.md](router.md)「讀不穩時只給建議」）。Claude 登入失效的那幾天還在 3 天的統計裡，所以更新後最多幾天內會先「只給建議」，之後自動恢復。
+
+### Muse 為什麼讀不穩
+
+5 小時視窗一結束、還沒再用過時，Muse 連**每週**的數字也不給。12-20 就是這樣：12:13（UTC）5 小時視窗結束，12:37 起兩個數字都沒有，而每週視窗到隔天 00:00 才重置。所以「先讀到額度才派工」和「用過才有額度可讀」互相卡住：平台不會自己派工作給閒著的 Muse。這是刻意的（ADR 0003），主人直接要 Muse 做事不受影響。
+
+### 每小時有幾分鐘沒有讀數
+
+祕書每 I 分鐘醒一次，每輪工作 w 分鐘，距上次讀取滿 R 分鐘才再讀，所以兩次讀數相隔 T = P × ⌈R ÷ P⌉，P = I + w。讀數 60 分鐘過期，沒有讀數的時間比例是 max(0, 1 − 60 ÷ T)。
+
+- 原本 R = 60、I = 30、w ≈ 3：T = 66，比例 1 − 60 ÷ 66 = 9%。帳本實際量到 T 的中位數是 66 分鐘，ChatGPT 有 9% 的時間沒有可用讀數，兩者吻合。
+- 改成 R = 30：T = 33，只要 w < 30 就沒有空檔（`test_default_refresh_leaves_no_gap_79`）。Claude 端點的讀取次數變成每小時不到 2 次，離上面的 30 次還很遠。
+- 已經在 `secretary.toml` 寫了 `usage_refresh_min = 60` 的人，更新後不會自動改：把那一行改成 30，或刪掉改用預設，再重新啟動祕書。
+- 副作用：「連續 3 次檢查失敗就提醒重新登入」會從約 3 小時縮短到約 1.5 小時。
 
 參考：[OpenClaw usage tracking](https://docs.openclaw.ai/concepts/usage-tracking)、[CLI backends](https://docs.openclaw.ai/gateway/cli-backends)。

@@ -31,6 +31,11 @@ def _decisions(cfg: SecretaryConfig) -> str:
 """
 
 
+def _refresh(cfg: SecretaryConfig) -> str:
+    every = cfg.usage_refresh_min
+    return f"背景大約每 {every:g} 分鐘自動讀一次" if every else "背景自動讀取已關閉"
+
+
 def _work(cfg: SecretaryConfig) -> str:
     """Always there: work is tracked, briefed and pushed whether or not [prep] is on."""
     cmd = cfg.self_command
@@ -115,7 +120,7 @@ def render(cfg: SecretaryConfig) -> str:
 
 - 老闆問「整個服務用了多少」「額度」「花了多少錢」：執行 `{cmd} usage`，用白話轉述，
   照它分「各家額度」「本月花費」「不知道的部分」三段講，不要自己估算或把各家百分比相加。
-- 不要執行 `usage --refresh`，也不要開子代理去等它：背景每小時自動讀一次，
+- 不要執行 `usage --refresh`，也不要開子代理去等它：{_refresh(cfg)}，
   總表已標出讀數時間，直接照它回答，回覆要在幾秒內送出，不能讓老闆等。
 - 老闆傳用量截圖或報讀數就記下，再回報總表：
   額度 `{cmd} usage quota <claude|chatgpt|muse> <5h|weekly|app> <百分比> --reset <ISO>`；

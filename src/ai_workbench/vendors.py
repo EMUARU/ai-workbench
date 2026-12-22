@@ -105,14 +105,15 @@ BUILTIN: dict[str, dict] = {
         "idle_reason": "server_sent_no_usage",
     },
     # Not subscribed (2026-12-20). Commands are from Google's docs for the Antigravity CLI
-    # and have not been run here. The docs do not name the JSON fields, so ``windows`` is
-    # filled in from real output on the first sign-in; until then the numbers are unknown.
+    # and have not been run here. Nothing is run on a timer: polling the CLI from a program
+    # is reported as unsupported on consumer plans (docs/usage.md, ADR 0022), so there is no
+    # ``usage_cmd`` and the owner types readings in; without one the allowance is unknown.
     "gemini": {
         "name": "Gemini",
         "enabled": False,
         "login": ["agy", "login"],
-        "check": ["agy", "login", "--status"],
-        "usage_cmd": ["agy", "usage", "--json"],
+        "check": ["agy", "login", "--status"],  # after signing in from the menu
+        "watch": False,
     },
 }
 

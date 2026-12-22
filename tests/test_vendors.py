@@ -66,11 +66,15 @@ def test_gemini_is_ready_but_off():
     assert rows == [] and "還沒設定" in why
 
 
-def test_turned_on_gemini_is_unknown_never_zero(cfg, tmp_path):
+def test_turned_on_gemini_is_unknown_and_never_polled_79(cfg, tmp_path):
+    """Google does not support polling its CLI on consumer plans (ADR 0022)."""
     cfg.vendors = {"gemini": {"enabled": True}}
-    cli.refresh_usage(_system({}), cfg, scheduled=True)
-    rows = [x for x in (tmp_path / "q.csv").read_text("utf-8").splitlines() if ",gemini," in x]
-    assert len(rows) == 2 and all(",unverified," in x for x in rows)
+    system, ran = _system({}), []
+    run = system.run
+    system.run = lambda cmd, t: (ran.append(cmd), run(cmd, t))[1]
+    cli.refresh_usage(system, cfg, scheduled=True)
+    assert ran and not any("agy" in cmd[0] for cmd in ran)
+    assert ",gemini," not in (tmp_path / "q.csv").read_text("utf-8")
 
 
 @pytest.mark.parametrize(

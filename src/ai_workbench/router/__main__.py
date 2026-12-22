@@ -14,6 +14,7 @@ import argparse
 import json
 import math
 import sys
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -113,19 +114,23 @@ def main(argv: list[str] | None = None) -> int:
         month = now.astimezone(ZoneInfo(args.tz)).strftime("%Y-%m")
         spent = lane_spent(spend, month)
         quotas = latest_quota(usage._rows(ledger), now, cfg.stale_hours)
+        ctx = build_context(ledger, now, cfg, args.tz, spend)
+        lifted = ctx.advisory and (args.direct or args.override)  # the owner asked for it
         d = reroute_after_refusal(
             args.task_type,
             request,
             args.refused_by,
             quotas,
             profile,
-            cfg,
+            replace(cfg, advisory="off") if lifted else cfg,
             lane,
             spent,
             args.author,
             args.private,
-            build_context(ledger, now, cfg, args.tz, spend),
+            replace(ctx, advisory="") if lifted else ctx,
         )
+        if lifted and args.override and d.provider:
+            d = replace(d, override=True, notify=True)
     else:
         d = route(
             args.task_type,
@@ -139,8 +144,8 @@ def main(argv: list[str] | None = None) -> int:
             spend,
             args.tz,
         )
-        if d.override:
-            log_override(ledger.with_name(OVERRIDES_FILE), now, d)
+    if d.override:
+        log_override(ledger.with_name(OVERRIDES_FILE), now, d)
     if args.json:
         out = {
             "task_type": d.task_type,
