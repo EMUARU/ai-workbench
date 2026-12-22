@@ -1132,11 +1132,11 @@ class Stop(BaseException):
     """What ends the watcher, like Ctrl+C."""
 
 
-def _stop_during_a_push(cfg, ntfy, monkeypatch, finish_after_s=None):
+def _stop_during_a_push(cfg, ntfy, monkeypatch, finish, finish_after_s=None):
     """Two pushes are owed; the watcher is told to end while the first is on its way."""
     for tid in (_verified(cfg), _verified(cfg)):
         _deliver_and_die(cfg, tid, NOON, monkeypatch)
-    sending, finish = threading.Event(), threading.Event()
+    sending = threading.Event()
 
     def send(*a):
         sending.set()
@@ -1163,11 +1163,10 @@ def _stop_during_a_push(cfg, ntfy, monkeypatch, finish_after_s=None):
     monkeypatch.setattr(outbox, "tend", tend)
     with pytest.raises(Stop):
         run(["watch"], Sys(), cfg)
-    return finish
 
 
 def test_the_watcher_waits_for_a_push_on_its_way_and_begins_no_other(calm, ntfy, monkeypatch):
-    _stop_during_a_push(calm, ntfy, monkeypatch, finish_after_s=0.3)
+    _stop_during_a_push(calm, ntfy, monkeypatch, threading.Event(), finish_after_s=0.3)
     state = _state(calm)  # read right after the watcher ended
     assert len(ntfy.got) == 1 and len(state.sent) == 1
     (left,) = state.pending.values()
@@ -1176,16 +1175,16 @@ def test_the_watcher_waits_for_a_push_on_its_way_and_begins_no_other(calm, ntfy,
 
 def test_a_stuck_push_does_not_keep_the_watcher_alive(calm, ntfy, monkeypatch):
     monkeypatch.setattr(cli_module, "STOP_WAIT_S", 0.2)
-    began = time.monotonic()
-    finish = _stop_during_a_push(calm, ntfy, monkeypatch)
-    assert time.monotonic() - began < 10  # the push itself would hang for 30 s
+    began, finish = time.monotonic(), threading.Event()
     try:
+        _stop_during_a_push(calm, ntfy, monkeypatch, finish)
+        assert time.monotonic() - began < 10  # the push itself would hang for 30 s
         assert ntfy.got == [] and len(_state(calm).pending) == 2
     finally:
         finish.set()
-    for t in threading.enumerate():
-        if t.name == "pushes":
-            t.join(10)
+        for t in threading.enumerate():
+            if t.name == "pushes":
+                t.join(10)
 
 
 @pytest.mark.parametrize("bad", [None, [], ["W1211-1"], "W1211-1", 3, {"W1211-1": None}])
@@ -1220,15 +1219,24 @@ def test_a_broken_carried_entry_leaves_the_others_as_they_are(calm, ntfy, monkey
         _deliver(calm, tid)
     _watch(calm, NOON + 2 * MIN)
     assert [m["title"] for m in ntfy.got] == [f"祕書：{unclear} 做好了，等你確認"]
+    after = _state(calm).carried
+    assert after[told] == carried[told] and set(after) == {told, unclear}
 
 
-def test_newest_work_rings_first_when_the_daily_budget_is_short(calm, ntfy, monkeypatch):
-    old, new = _verified(calm), _verified(calm)
-    _deliver_and_die(calm, old, NOON, monkeypatch)
-    _deliver_and_die(calm, new, NOON + 60 * MIN, monkeypatch)
+def test_work_waits_its_turn_even_when_more_is_delivered_every_day(calm, ntfy, monkeypatch):
+    """One push a day, two waiting, one more each day: nobody is passed over."""
     calm.max_interrupts_per_day = 1
-    outbox.tend(calm, Sys(NOON + 62 * MIN))
-    assert [m["title"] for m in ntfy.got] == [f"祕書：{new} 做好了，等你確認"]
+    day = 24 * 60 * MIN
+    second, first = _verified(calm), _verified(calm)  # delivery counts, not the id
+    _deliver_and_die(calm, first, NOON, monkeypatch)
+    _deliver_and_die(calm, second, NOON + MIN, monkeypatch)
+    order = [first, second]
+    for k in range(4):
+        if k:
+            order.append(_verified(calm, NOON + k * day))
+            _deliver_and_die(calm, order[-1], NOON + k * day, monkeypatch)
+        outbox.tend(calm, Sys(NOON + k * day + 2 * MIN))
+    assert [m["title"] for m in ntfy.got] == [f"祕書：{t} 做好了，等你確認" for t in order[:4]]
 
 
 def test_told_to_end_while_waiting_for_the_lock_no_push_begins(calm, ntfy, monkeypatch):

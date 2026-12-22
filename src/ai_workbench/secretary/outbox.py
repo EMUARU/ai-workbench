@@ -98,7 +98,7 @@ def _delivered_at(t: Task) -> float:
     try:
         return datetime.fromisoformat(t.history[-1]["at"]).timestamp()
     except (ValueError, TypeError, KeyError, IndexError, OverflowError, OSError):
-        return 0.0  # odd record: last
+        return 0.0  # an odd record is skipped anyway
 
 
 def announce_work(cfg: SecretaryConfig, system: System) -> None:
@@ -116,7 +116,8 @@ def announce_work(cfg: SecretaryConfig, system: System) -> None:
     except (OSError, ValueError, sqlite3.Error):
         return  # the brief already reports an unreadable record
     done = [t for t in tasks if t.state == "delivered" and not t.problems and t.evidence]
-    done.sort(key=_delivered_at, reverse=True)  # a short budget goes to the newest
+    # First delivered, first told: with a short budget no work is passed over for good.
+    done.sort(key=_delivered_at)
     known = state.pending.keys() | state.sent.keys()
     for t in done:
         try:
