@@ -74,20 +74,59 @@ def _private_file(root: Path, name: str) -> Path:
     return Path(_git(root, "rev-parse", "--absolute-git-dir").strip()) / name
 
 
-def fingerprint(root: Path) -> str:
-    """Identify the changes since main, committed or not; "" when there are none.
-
-    Markdown is left out: a wording change should not cost a full test run.
-    """
+def _base(root: Path) -> str:
     # Without origin/main this fails and the owner is told that nothing was checked:
     # comparing with HEAD instead would quietly skip everything already committed.
-    base = _git(root, "merge-base", "HEAD", "origin/main").strip()
-    listed = _git(root, "diff", "--name-only", "--no-renames", "--relative", "-z", base)
-    listed += _git(root, "ls-files", "--others", "--exclude-standard", "-z")
-    names = sorted({n for n in listed.split("\0") if n and not n.lower().endswith(".md")})
-    if not names:
+    return _git(root, "merge-base", "HEAD", "origin/main").strip()
+
+
+def _is_code(name: str) -> bool:
+    """Markdown is left out: a wording change should not cost a full test run."""
+    return bool(name) and not name.lower().endswith(".md")
+
+
+def _changes(root: Path, *versions: str) -> dict[str, str]:
+    """Code files that differ, with git's status line: ":mode mode blob blob M"."""
+    raw = _git(
+        root, "diff", "--raw", "--no-abbrev", "--no-renames", "--relative", "-z", *versions
+    ).split("\0")
+    return {name: how for how, name in zip(raw[::2], raw[1::2], strict=False) if _is_code(name)}
+
+
+def _look(root: Path) -> tuple[str, set[str], dict[str, str]]:
+    """The commit on main to compare with, the files changed in the folder, and the changes
+    that only git has: tests read the folder, so they cannot see those.
+
+    Only git has a change when the index or the last commit differs from main while the
+    folder still has main's version, or when git dropped a file that is still in the folder.
+    A file that differs everywhere is left alone: staging in parts is normal, and the
+    folder's version gets tested.
+    """
+    base = _base(root)
+    folder = _changes(root, base)
+    index, commit = _changes(root, "--cached", base), _changes(root, base, "HEAD")
+    hidden = {name: how for name, how in commit.items() if name not in folder}
+    for name, how in index.items():
+        path = root / name  # a folder of that name is a change the tests do see
+        dropped = how.endswith(" D") and (path.is_symlink() or path.is_file())
+        if name not in folder or dropped:
+            hidden[name] = hidden.get(name, "") + how
+    untracked = _git(root, "ls-files", "--others", "--exclude-standard", "-z").split("\0")
+    return base, set(folder) | set(filter(_is_code, untracked)), hidden
+
+
+def fingerprint(root: Path) -> str:
+    """Identify the changes since main, in the folder or only in git; "" without any."""
+    return _fingerprint(root, *_look(root))
+
+
+def _fingerprint(root: Path, base: str, changed: set[str], hidden: dict[str, str]) -> str:
+    names = sorted(changed)
+    if not names and not hidden:
         return ""
     digest = hashlib.sha256(base.encode())
+    for name, how in sorted(hidden.items()):
+        digest.update(f"\0only in git {how} {name}".encode("utf-8", "surrogateescape"))
     for name in names:
         path = root / name
         digest.update(b"\0" + name.encode("utf-8", "surrogateescape") + b"\0")
@@ -147,7 +186,8 @@ def _load_state(path: Path) -> dict:
 
 def decide(root: Path, session: str, again: bool) -> tuple[int, str]:
     """(2, reason for Claude), (0, note for the owner) or (0, "")."""
-    mark = fingerprint(root)
+    base, changed, hidden = _look(root)
+    mark = _fingerprint(root, base, changed, hidden)
     if not mark:
         return 0, ""
     # one file per session, so sessions in the same folder cannot reset each other's count
@@ -157,6 +197,12 @@ def decide(root: Path, session: str, again: bool) -> tuple[int, str]:
     if mine.get("gave_up") == mark:
         return 0, ""  # the owner was told about exactly these files already
     problem = lint_problems(root)
+    if not problem and hidden:
+        problem = (
+            "這些檔案在 git 裡（暫存區或 commit）和資料夾裡不一樣，`pytest` 只看得到資料夾："
+            f"{'、'.join(sorted(hidden)[:10])}。是你改的，就讓兩邊一致再重跑 `pytest`；"
+            "不是你改的不要動，直接告訴主人。"
+        )
     if not problem and not tests_passed(root, mark):
         problem = "目前的程式還沒有一次完整、全綠的 `pytest`（不帶參數）；改過檔案就要重跑。"
     if not problem:
@@ -177,7 +223,8 @@ def decide(root: Path, session: str, again: bool) -> tuple[int, str]:
 def main() -> int:
     for stream in (sys.stdin, sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
-            stream.reconfigure(encoding="utf-8")  # Windows consoles default to cp932 etc.
+            # Windows consoles default to cp932 etc.; file names may hold any bytes on Linux.
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
     try:
         event = json.load(sys.stdin)
         root = Path(os.environ.get("CLAUDE_PROJECT_DIR") or event["cwd"])

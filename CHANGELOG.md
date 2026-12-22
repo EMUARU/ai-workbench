@@ -6,7 +6,7 @@
 
 ### Added
 
-- Claude Code 收工檢查與更嚴的禁止清單（#71）：改了程式但 `ruff` 沒過或還沒完整跑過 `pytest`，Claude 會被退回，最多 3 次；`git reset --hard`、`git clean` 從「先詢問」改成直接禁止。說明見 `docs/agent-permissions.md`。
+- Claude Code 收工檢查與更嚴的禁止清單（#71）：改了程式但 `ruff` 沒過或還沒完整跑過 `pytest`，Claude 會被退回，最多 3 次；`git reset --hard`、`git clean` 從「先詢問」改成直接禁止。說明見 `docs/agent-permissions.md`。改動只在 git 裡（暫存區或 commit）、資料夾裡還是舊版時也會被退回；`git clean` 的規則不再誤擋 `git cleanup` 這類名字。
 - 受限的準備代理（ADR 0020，預設關）：`[prep] prep_agent` 指定一個只有 `web_search`、`web_fetch` 的 OpenClaw 代理來寫草稿。開始前檢查它的設定、做完核對它拿到的工具，草稿和決定由祕書程式寫。說明見 `docs/secretary.md`「受限的準備代理」。
 - 每日備份可以上傳（#58，預設關）：`[paths] data_repo` 加 `[backup] backup_push = true`，每天把設定、帳本、故障與祕書紀錄送到私有 repo 的 `laptop` 分支。說明見 `docs/secretary.md`「每日備份」。
 - 每日備份（#58，預設關）：設 `[paths] backup_dir` 後，祕書每天備份工作紀錄、留 14 天，匯出成文字並當場驗證還原得回來。備份只留在這台電腦，不上傳。新指令 `secretary backup`。說明見 `docs/secretary.md`「每日備份」。
