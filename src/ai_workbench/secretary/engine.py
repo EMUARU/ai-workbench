@@ -63,7 +63,13 @@ def _time_ok(text: object) -> bool:
 def _batch_ok(info: object) -> bool:
     if not (isinstance(info, dict) and _time_ok(info.get("at"))):
         return False
-    if not isinstance(info.get("fps"), list):
+    fps = info.get("fps")
+    if not (isinstance(fps, list) and all(isinstance(fp, str) for fp in fps)):
+        return False
+    lists = info.get("lists", [])
+    if not (isinstance(lists, list) and all(isinstance(tid, str) for tid in lists)):
+        return False
+    if not isinstance(info.get("work", ""), str):
         return False
     times = ("result_at", "push_at", "push_first", "push_end", "retry_at", "accepted_at")
     if not all(_time_ok(info[k]) for k in times if k in info):
@@ -89,7 +95,8 @@ class State:
     # local date -> {"normal": n, "critical": n}: delivered check-ins (interruption cap)
     fired: dict[str, dict[str, int]] = field(default_factory=dict)
     sent: dict[str, dict] = field(default_factory=dict)  # finished batches, for `outbox`
-    # Delivered work a brief has shown: task id -> when. It needs no push of its own.
+    # Delivered work the owner was told about, by its own push or in a brief that rang:
+    # task id -> when. Kept for good (a task is delivered once), unlike ``sent``.
     carried: dict[str, str] = field(default_factory=dict)
     work_since: str = ""  # work delivered before this is left to the briefs
 
@@ -243,6 +250,12 @@ class Secretary:
         for fp in info["fps"]:
             self.state.told[fp] = stamp
         self.state.sent[batch] = info
+        lists = info.get("lists", [])
+        for tid in [*lists, info["work"]] if info.get("work") else lists:
+            self.state.carried.setdefault(tid, stamp)
+        for other, owed in list(self.state.pending.items()):
+            if owed.get("work") in lists:
+                self.cancel(other, f"{batch} 已經列出")
         return len(info["fps"])
 
     # -- the phone push a batch owes (#58) -------------------------------------
@@ -264,12 +277,12 @@ class Secretary:
         """Owe one push for task ``tid``, delivered at ``since``; once per ``batch``.
 
         Not now (asked again later) in quiet hours or when ``max_interrupts_per_day`` is
-        used up; not at all once a brief has shown it."""
-        if not self.state.work_since:
-            # First run: older deliveries were in the briefs, so they do not all ring now.
-            start = now - timedelta(days=1)
-            self.state.work_since = start.isoformat(timespec="seconds")
+        used up, or while a brief that lists it still has to ring; not at all once the
+        owner was told."""
+        self.watch_work(now)
         if batch in self.state.pending or batch in self.state.sent or tid in self.state.carried:
+            return False
+        if tid in self._listed():
             return False
         if since < datetime.fromisoformat(self.state.work_since) or in_quiet_hours(self.cfg, now):
             return False
@@ -283,15 +296,23 @@ class Secretary:
         self.save_result(batch, text, now)
         return True
 
-    def carry_work(self, brief: str, items: list[Item], now: datetime) -> None:
-        """The armed ``brief`` shows these: finished work among them needs no own push."""
+    def watch_work(self, now: datetime) -> None:
+        """Delivered work counts from the first look with push on, whether or not there is
+        any yet. Older deliveries were in the briefs, so they do not all ring now."""
+        if not self.state.work_since:
+            start = now - timedelta(days=1)
+            self.state.work_since = start.isoformat(timespec="seconds")
+
+    def carry_work(self, brief: str, items: list[Item]) -> None:
+        """The armed ``brief`` shows these. Finished work among them waits: once the brief
+        rings it needs no push of its own (``ack``); if the brief is replaced or dropped,
+        its list goes with it and the work rings after all."""
         rows = _brief_rows(items).get("work", [])[:BRIEF_ROWS_PER_SOURCE]
-        shown = {i.key for i in rows}
-        for tid in shown:
-            self.state.carried.setdefault(tid, now.isoformat(timespec="seconds"))
-        for batch, info in list(self.state.pending.items()):
-            if info.get("work") in shown:
-                self.cancel(batch, f"{brief} 已經列出")
+        self.state.pending[brief]["lists"] = [i.key for i in rows]
+
+    def _listed(self) -> set[str]:
+        """Work shown by a brief that still has to ring."""
+        return {tid for info in self.state.pending.values() for tid in info.get("lists", [])}
 
     def cancel(self, batch: str, why: str) -> None:
         """The push is no longer needed."""
@@ -318,7 +339,7 @@ class Secretary:
         if info is None:
             return "unknown"
         info.setdefault("result_at", now.isoformat(timespec="seconds"))
-        if text or "result" not in info:  # a later full reply replaces a bare ``ack``
+        if text or "result" not in info:  # the latest text counts; a bare ``ack`` adds none
             info["result"] = text
         if batch in self.state.sent:
             return "sent"
@@ -331,19 +352,21 @@ class Secretary:
         """Batches whose push should go out now, oldest first."""
         wait = timedelta(minutes=self.cfg.reply_wait_min)
         quiet = in_quiet_hours(self.cfg, now)
+        listed = self._listed()
         rows = [
             (info["at"], batch)
             for batch, info in self.state.pending.items()
             if info.get("title")
             and (info.get("result_at") or now - datetime.fromisoformat(info["at"]) >= wait)
             and (info["night"] or not quiet)
+            and info.get("work") not in listed
             and ("retry_at" not in info or datetime.fromisoformat(info["retry_at"]) <= now)
         ]
         return [batch for _, batch in sorted(rows)]
 
     def push_begins(self, batch: str, now: datetime) -> bool:
         info = self.state.pending.get(batch)
-        if info is None:
+        if info is None or batch not in self.due(now):  # quiet hours may just have begun
             return False
         info["push_at"] = now.isoformat(timespec="seconds")
         info.setdefault("push_first", info["push_at"])
@@ -352,7 +375,7 @@ class Secretary:
 
     def push_unanswered(self, batch: str, now: datetime) -> None:
         if batch in self.state.pending:
-            self.state.pending[batch]["push_end"] = now.isoformat(timespec="seconds")
+            self.state.pending[batch]["push_end"] = now.isoformat()
 
     def push_refused(self, batch: str, now: datetime) -> None:
         info = self.state.pending.get(batch)

@@ -100,14 +100,15 @@ def announce_work(cfg: SecretaryConfig, system: System) -> None:
     right after recording the delivery is made up for by the next run."""
     if not push.enabled(cfg):
         return
+    state, now = _load(cfg), system.now()
+    if not state.work_since:
+        _edit(cfg, lambda sec: sec.watch_work(now))
     try:
         tasks = WorkStore(cfg.work_file).snapshot().tasks.values()
     except (OSError, ValueError, sqlite3.Error):
         return  # the brief already reports an unreadable record
     done = [t for t in tasks if t.state == "delivered" and not t.problems and t.evidence]
-    state = _load(cfg)
     known = state.pending.keys() | state.sent.keys()
-    now = system.now()
     for t in done:
         try:
             if (batch := _work_batch(t)) in known or t.id in state.carried:
@@ -119,12 +120,12 @@ def announce_work(cfg: SecretaryConfig, system: System) -> None:
             continue  # one odd record must not hold up the others; the brief lists it
 
 
-def _answered(cfg: SecretaryConfig, tid: str) -> bool:
-    """The owner has already said yes to this work."""
+def _answered(cfg: SecretaryConfig, tid: str) -> bool | None:
+    """Has the owner already said yes to this work? None: the record cannot be read now."""
     try:
         return WorkStore(cfg.work_file).get(tid).state == "accepted"
     except (OSError, ValueError, KeyError, sqlite3.Error):
-        return False
+        return None
 
 
 def tend(cfg: SecretaryConfig, system: System) -> list[str]:
@@ -158,9 +159,6 @@ def _push_one(cfg: SecretaryConfig, system: System, batch: str) -> bool:
     info = state.pending.get(batch)
     if info is None or batch not in Secretary(cfg, state).due(system.now()):
         return False
-    if info.get("work") and _answered(cfg, info["work"]):
-        _edit(cfg, lambda sec: sec.cancel(batch, "老闆已經確認"))
-        return False
     if info.get("push_at"):  # an earlier attempt ended without an answer
         began = datetime.fromisoformat(info["push_at"])
         ended = datetime.fromisoformat(info["push_end"]) if "push_end" in info else began + ATTEMPT
@@ -169,6 +167,12 @@ def _push_one(cfg: SecretaryConfig, system: System, batch: str) -> bool:
         if there:
             return _edit(cfg, lambda sec: sec.pushed(batch, system.now()))
         if waited < (ASK_FOR if there is None else SETTLE):
+            return False
+    if info.get("work"):  # looked up last: asking ntfy took time too
+        answered = _answered(cfg, info["work"])
+        if answered:
+            _edit(cfg, lambda sec: sec.cancel(batch, "老闆已經確認"))
+        if answered is not False:  # unknown: the next round asks again
             return False
     if not _edit(cfg, lambda sec: sec.push_begins(batch, system.now())):
         return False

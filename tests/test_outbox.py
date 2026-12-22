@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -23,6 +24,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from ai_workbench.doctor.system import CmdResult
+from ai_workbench.secretary import cli as cli_module
 from ai_workbench.secretary import engine, outbox, prep, push
 from ai_workbench.secretary.cli import run
 from ai_workbench.secretary.config import SecretaryConfig
@@ -245,13 +247,13 @@ def _watch(cfg, start, rounds=6):
             outbox.tend(cfg, Sys(now))
 
 
-@pytest.mark.parametrize("kill_at", range(1, 7))
+@pytest.mark.parametrize("kill_at", range(1, 9))
 def test_killed_during_the_check_in(tmp_path, server, kill_at):
-    # save, hand-off to OpenClaw; 5 and 6 are past the end: nothing is killed
+    # save "looking since", save, hand-off to OpenClaw; 7 and 8 are past the end
     url, got = server
     cfg = _cfg(tmp_path, url)
     _overdue(cfg)
-    assert _killed(cfg, tmp_path, NOON, kill_at, "checkin", "--notify") == (kill_at <= 4)
+    assert _killed(cfg, tmp_path, NOON, kill_at, "checkin", "--notify") == (kill_at <= 6)
     _watch(cfg, NOON + 2 * MIN)
     assert len(got) == 1
     assert _state(cfg).told and not _state(cfg).pending
@@ -606,6 +608,7 @@ def test_refusals_are_retried_less_and_less_often(cfg, ntfy, monkeypatch):
         {"at": "2026-12-11T04:00:00", "fps": []},  # no time zone
         {"at": "2026-12-11T04:00:00+00:00", "fps": [], "title": "x"},
         {"at": "2026-12-11T04:00:00+00:00", "fps": [], "result_at": None},
+        {"at": "2026-12-11T04:00:00+00:00", "fps": [[]]},
     ],
 )
 def test_one_broken_entry_does_not_hold_up_the_others(cfg, ntfy, bad):
@@ -682,15 +685,16 @@ def test_delivered_work_pushes_once_and_keeps_the_evidence_at_home(calm, ntfy):
     assert "SHA-256" in text and "abc" not in text
 
 
-@pytest.mark.parametrize("kill_at", range(1, 10))
+@pytest.mark.parametrize("kill_at", range(1, 12))
 def test_killed_while_delivering_work(tmp_path, server, kill_at):
-    # save notice, save "push begun", push, save "accepted"; 9 is past the end. The
+    # save "looking since", save notice, save "push begun", push, save "accepted"; 11 is
+    # past the end. The
     # delivery itself is one SQLite transaction before all of these.
     url, got = server
     cfg = _cfg(tmp_path, url)
     tid = _verified(cfg)
     argv = ("work", "deliver", tid, "--where", "pr/7")
-    assert _killed(cfg, tmp_path, NOON, kill_at, *argv) == (kill_at <= 8)
+    assert _killed(cfg, tmp_path, NOON, kill_at, *argv) == (kill_at <= 10)
     _watch(cfg, NOON + 2 * MIN)
     assert len(got) == 1 and tid in got[0]["title"]
 
@@ -747,12 +751,12 @@ def test_work_the_brief_had_no_room_for_still_rings(calm, ntfy):
     for tid in tids:
         _deliver(calm, tid)
     run(["brief"], Sys(NOON + MIN), calm)
-    state = _state(calm)
-    assert len(state.carried) == 15 and set(tids) - set(state.carried)
+    (listed,) = [i["lists"] for i in _state(calm).pending.values() if "lists" in i]
+    assert len(listed) == 15
     ntfy.mode = "ok"
     calm.max_interrupts_per_day = 3
     outbox.tend(calm, Sys(NOON + 5 * MIN))
-    (left,) = set(tids) - set(state.carried)
+    (left,) = set(tids) - set(listed)
     assert [m["title"] for m in ntfy.got] == [f"祕書：{left} 做好了，等你確認"]
 
 
@@ -855,3 +859,190 @@ def test_a_broken_work_record_does_not_stop_other_pushes(cfg, ntfy):
     run(["reply", batch], Sys(NOON + MIN), cfg)
     outbox.tend(cfg, Sys(NOON + 2 * MIN))
     assert len(ntfy.got) == 1
+
+
+# --- found in the recheck of #110 -----------------------------------------------
+
+
+def test_the_two_minutes_are_not_a_second_short(cfg, ntfy, monkeypatch):
+    batch, sys_ = _checkin(cfg, Sys())["batch"], Sys(NOON + MIN)
+
+    def breaks_off(*a):
+        sys_.t += timedelta(seconds=10.9)
+        raise TimeoutError
+
+    monkeypatch.setattr(push, "SEND", breaks_off)
+    run(["reply", batch], sys_, cfg)
+    monkeypatch.setattr(push, "SEND", ntfy.send)
+    ended = sys_.t
+    sys_.t = ended + timedelta(seconds=119.5)
+    assert outbox.flush(cfg, sys_) == []
+    sys_.t = ended + timedelta(seconds=120)
+    assert outbox.flush(cfg, sys_) == [batch]
+
+
+def test_the_latest_reply_counts(cfg, ntfy, tmp_path):
+    """A corrected reply replaces the text; it does not ring again."""
+    batch = _checkin(cfg, Sys())["batch"]
+    for text in ("先寫的", "改過的"):
+        run(["reply", batch, "--file", _reply_file(tmp_path, text)], Sys(NOON + MIN), cfg)
+    assert _state(cfg).sent[batch]["result"] == "改過的" and len(ntfy.got) == 1
+
+
+def test_quiet_hours_beginning_while_ntfy_is_asked_hold_the_push(cfg, ntfy, monkeypatch):
+    late = datetime(2026, 12, 11, 14, 50, tzinfo=UTC)  # 22:50 Taipei
+    batch, sys_ = _checkin(cfg, Sys(late))["batch"], Sys(late + MIN)
+    ntfy.mode = "down"
+    run(["reply", batch], sys_, cfg)
+    ntfy.mode = "ok"
+    sys_.t = late + 9 * MIN  # 22:59
+
+    def slow(*a):
+        sys_.t += 2 * MIN
+        return ntfy.fetch(*a)
+
+    monkeypatch.setattr(push, "FETCH", slow)
+    assert outbox.flush(cfg, sys_) == [] and ntfy.got == []
+    sys_.t = datetime(2026, 12, 12, 0, 0, tzinfo=UTC)  # 08:00
+    assert outbox.flush(cfg, sys_) == [batch]
+
+
+def test_the_push_thread_is_started_again_and_ends_with_the_watcher(cfg, ntfy, monkeypatch):
+    from ai_workbench.secretary import cli
+
+    class Stop(BaseException):
+        pass
+
+    stops, rounds = [], []
+
+    def dies_once(system, cfg, stop):
+        stops.append(stop)
+        if len(stops) > 1:
+            stop.wait(10)
+
+    def next_round(_):
+        rounds.append(1)
+        for _ in range(200):  # the first thread is gone before round 2
+            if len(rounds) > 1 or not any(t.name == "pushes" for t in threading.enumerate()):
+                break
+            threading.Event().wait(0.01)
+        if len(rounds) == 3:
+            assert not stops[-1].is_set()
+            raise Stop
+
+    monkeypatch.setattr(cli, "_look_after_pushes", dies_once)
+    monkeypatch.setattr(cli.time, "sleep", next_round)
+    with pytest.raises(Stop):
+        run(["watch"], Sys(), cfg)
+    assert len(stops) == 2 and stops[-1].is_set()  # started again once, then told to end
+
+
+# --- found in the recheck of #111 -----------------------------------------------
+
+
+def test_work_counts_from_the_first_look_even_without_any_work(calm, ntfy, monkeypatch):
+    """Delivered an hour after push was turned on; the laptop slept until the next day."""
+    outbox.tend(calm, Sys())
+    later = NOON + 60 * MIN
+    _deliver_and_die(calm, _verified(calm, later), later, monkeypatch)
+    outbox.tend(calm, Sys(NOON + 27 * 60 * MIN))
+    assert len(ntfy.got) == 1
+
+
+@pytest.mark.parametrize("by_brief", [False, True])
+def test_work_waiting_weeks_for_a_yes_rings_once(calm, ntfy, monkeypatch, by_brief):
+    tid = _verified(calm)
+    if by_brief:
+        _deliver_and_die(calm, tid, NOON, monkeypatch)
+        with monkeypatch.context() as mp:
+            mp.setattr(outbox, "announce_work", lambda *a: None)
+            run(["brief"], Sys(NOON + MIN), calm)
+            outbox.flush(calm, Sys(NOON + 12 * MIN))
+    else:
+        _deliver(calm, tid)
+    assert len(ntfy.got) == 1
+    for day in range(1, 40):
+        _checkin(calm, Sys(NOON + day * 24 * 60 * MIN))  # drops what is over two weeks old
+        outbox.tend(calm, Sys(NOON + day * 24 * 60 * MIN))
+    assert not any(tid in batch for batch in _state(calm).sent)
+    assert len(ntfy.got) == 1
+
+
+def test_an_unreadable_work_record_holds_the_push(calm, ntfy, monkeypatch):
+    """Not knowing whether the owner said yes is not a no."""
+    tid = _verified(calm)
+    ntfy.mode = "refuse"
+    _deliver(calm, tid)
+    ntfy.mode = "ok"
+
+    def locked_out(self):
+        raise sqlite3.OperationalError("database is locked")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(WorkStore, "snapshot", locked_out)
+        outbox.tend(calm, Sys(NOON + 10 * MIN))
+        assert ntfy.got == [] and _state(calm).pending
+    outbox.tend(calm, Sys(NOON + 12 * MIN))
+    assert len(ntfy.got) == 1
+
+
+def test_a_yes_while_ntfy_is_asked_stops_the_push(calm, ntfy, monkeypatch):
+    tid = _verified(calm)
+    ntfy.mode = "down"
+    _deliver(calm, tid)
+    ntfy.mode = "ok"
+
+    def fetch(*a):
+        run(["work", "accept", tid, "--ref", "chat"], Sys(NOON + 5 * MIN), calm)
+        return ntfy.fetch(*a)
+
+    monkeypatch.setattr(push, "FETCH", fetch)
+    outbox.tend(calm, Sys(NOON + 5 * MIN))
+    assert ntfy.got == [] and not _state(calm).pending
+
+
+@pytest.mark.parametrize("announced", [False, True])
+def test_work_only_a_replaced_brief_listed_still_rings(calm, ntfy, monkeypatch, announced):
+    """The second brief replaces the first and has no room for (or cannot read) the work."""
+    tid = _verified(calm)
+    if announced:
+        ntfy.mode = "refuse"
+        _deliver(calm, tid)
+        ntfy.mode = "ok"
+    else:
+        _deliver_and_die(calm, tid, NOON, monkeypatch)
+    items = [engine.Item("work", tid, "做好了", engine.Urgency.INFO)]
+    other = [engine.Item("commitment", "x", "別的事", engine.Urgency.NORMAL)]
+    for at, shown in ((NOON + MIN, items), (NOON + 2 * MIN, other)):
+        with monkeypatch.context() as mp:
+            mp.setattr(cli_module, "collect", lambda *a, shown=shown: shown)
+            mp.setattr(outbox, "tend", lambda *a: [])
+            run(["brief"], Sys(at), calm)
+    for k in range(10):
+        outbox.tend(calm, Sys(NOON + (4 + 2 * k) * MIN))
+    titles = [m["title"] for m in ntfy.got]
+    assert titles == [f"祕書：{tid} 做好了，等你確認", "祕書：晨報"]
+    assert _state(calm).fired["2026-12-11"]["normal"] == 1  # paid for once
+
+
+def test_work_the_replacing_brief_lists_too_does_not_ring(calm, ntfy, monkeypatch):
+    _deliver_and_die(calm, _verified(calm), NOON, monkeypatch)
+    with monkeypatch.context() as mp:
+        mp.setattr(outbox, "tend", lambda *a: [])
+        for k in (1, 2):
+            run(["brief"], Sys(NOON + k * MIN), calm)
+    for k in range(10):
+        outbox.tend(calm, Sys(NOON + (4 + 2 * k) * MIN))
+    assert [m["title"] for m in ntfy.got] == ["祕書：晨報"]
+
+
+def test_a_brief_dropped_with_push_off_does_not_count_as_told(calm, ntfy, monkeypatch):
+    _deliver_and_die(calm, _verified(calm), NOON, monkeypatch)
+    with monkeypatch.context() as mp:
+        mp.setattr(outbox, "tend", lambda *a: [])
+        run(["brief"], Sys(NOON + MIN), calm)
+    calm.ntfy_enabled = False
+    _checkin(calm, Sys(NOON + 200 * MIN))  # nobody replied: the brief is dropped
+    calm.ntfy_enabled = True
+    outbox.tend(calm, Sys(NOON + 202 * MIN))
+    assert ["做好了" in m["title"] for m in ntfy.got] == [True]

@@ -17,7 +17,7 @@ from ai_workbench.doctor.config import DoctorConfig
 from ai_workbench.doctor.engine import Doctor
 from ai_workbench.doctor.model import Status
 from ai_workbench.doctor.state import DoctorState, load_state, save_state
-from ai_workbench.doctor.system import CmdResult, RealSystem
+from ai_workbench.doctor.system import CmdResult, RealSystem, kill_tree
 from ai_workbench.secretary import watcher
 from ai_workbench.secretary.cli import run
 from ai_workbench.secretary.config import SecretaryConfig, load_config
@@ -52,8 +52,7 @@ def laptop():
     system = Laptop()
     yield system
     for p in system.procs:
-        p.kill()
-        p.wait(timeout=10)
+        kill_tree(p)
 
 
 @pytest.fixture
@@ -79,7 +78,7 @@ def _doctor(cfg, system, state=None):
 
 
 def _until_gone(cfg):
-    """On Windows the venv's python is a launcher: its child ends a moment after it."""
+    """The system frees the lock a moment after the process ends."""
     sec, end = load_config(cfg.secretary_config), time.monotonic() + 20
     while watcher.alive(sec):
         assert time.monotonic() < end, "the watcher did not end"
@@ -92,8 +91,8 @@ def test_a_killed_watcher_is_started_again(cfg, laptop, monkeypatch):
     assert doctor.run_once().incidents[0].outcome == "recovered"  # none was running
     assert doctor.run_once().incidents == [] and len(laptop.procs) == 1  # alive: left alone
 
-    laptop.procs[0].kill()  # no cleanup of its own
-    laptop.procs[0].wait(timeout=10)
+    # No cleanup of its own. The tree: on Windows the venv's python is only a launcher.
+    kill_tree(laptop.procs[0])
     _until_gone(cfg)
     report = doctor.run_once()
     assert report.incidents[0].symptom == "secretary_down"
