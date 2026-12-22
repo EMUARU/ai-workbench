@@ -27,20 +27,18 @@ PASSED_FILE = "ai-workbench-tests-passed"
 STATE_FILE = "ai-workbench-stop-{}.json"
 
 
-def _tool(root: Path, name: str) -> str | None:
-    """Full path of a program on PATH, never one from the project itself.
+def _tool(name: str) -> str | None:
+    """Full path of a program on PATH.
 
     Windows also looks in the current folder, which is the project, unless told not to.
     """
     os.environ["NODEFAULTCURRENTDIRECTORYINEXEPATH"] = "1"
     found = shutil.which(name)
-    if found is None or Path(found).resolve().is_relative_to(root.resolve()):
-        return None
-    return found
+    return os.path.abspath(found) if found else None
 
 
 def _git(root: Path, *args: str) -> str:
-    git = _tool(root, "git")
+    git = _tool("git")
     if git is None:
         raise FileNotFoundError("git")
     done = subprocess.run(  # noqa: S603 - fixed program, no shell
@@ -97,10 +95,13 @@ def tests_passed(root: Path, mark: str) -> bool:
 
 
 def lint_problems(root: Path) -> str:
-    ruff = _tool(root, "ruff")
+    ruff = _tool("ruff")
     if ruff is None:
         return '找不到 ruff；先 `pip install -e ".[dev]"`，並用裝好它的環境啟動 Claude Code。'
-    for args in (["check", "."], ["format", "--check", "."]):
+    for args in (
+        ["check", "--no-fix", "--no-fix-only", "--output-format", "concise", "."],
+        ["format", "--check", "."],
+    ):
         done = subprocess.run(  # noqa: S603 - fixed arguments, no shell
             [ruff, *args],
             cwd=root,

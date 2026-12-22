@@ -17,6 +17,7 @@ PARTIAL_RUN_OPTIONS = (
     "collectonly",
     "setuponly",
     "setupplan",
+    "inifilename",  # -c other.ini
     "override_ini",  # -o testpaths=... would shrink a "full" run
 )
 

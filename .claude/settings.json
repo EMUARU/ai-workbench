@@ -65,7 +65,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard_bash.py\""
+            "command": "python -I \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard_bash.py\""
           }
         ]
       }
@@ -75,7 +75,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python \"$CLAUDE_PROJECT_DIR/.claude/hooks/check_on_stop.py\"",
+            "command": "python -I \"$CLAUDE_PROJECT_DIR/.claude/hooks/check_on_stop.py\"",
             "timeout": 180
           }
         ]

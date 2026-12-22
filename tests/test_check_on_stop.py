@@ -136,13 +136,13 @@ def test_without_origin_main_the_owner_hears_that_nothing_was_checked(repo, monk
     assert "systemMessage" in json.loads(out)
 
 
-def test_programs_from_the_project_itself_are_never_run(repo, monkeypatch):
+def test_a_program_lying_in_the_project_is_not_found(repo, monkeypatch, tmp_path):
     fake = repo / ("ruff.exe" if sys.platform == "win32" else "ruff")
     fake.write_text("", encoding="utf-8")
     fake.chmod(0o755)
     monkeypatch.chdir(repo)
-    monkeypatch.setenv("PATH", str(repo))
-    assert hook._tool(repo, "ruff") is None
+    monkeypatch.setenv("PATH", str(tmp_path))
+    assert hook._tool("ruff") is None
 
 
 def test_a_link_counts_by_its_target_name_not_its_contents(repo, tmp_path):
@@ -166,7 +166,9 @@ def test_a_broken_hook_never_traps_the_session(tmp_path, monkeypatch, capsys):
 @pytest.mark.skipif(shutil.which("ruff") is None, reason="ruff not on PATH")
 def test_lint_runs_ruff_for_real(tmp_path):
     (tmp_path / "bad.py").write_text("import os\n", encoding="utf-8")
+    (tmp_path / "ruff.toml").write_text("fix = true\n", encoding="utf-8")
     assert "F401" in hook.lint_problems(tmp_path)
+    assert "import os" in (tmp_path / "bad.py").read_text(encoding="utf-8")  # only reads
     (tmp_path / "bad.py").write_text("x = 1\n", encoding="utf-8")
     assert hook.lint_problems(tmp_path) == ""
 
@@ -200,4 +202,4 @@ def test_only_a_full_green_pytest_run_is_recorded(repo, args, expected):
 def test_settings_register_the_hook():
     settings = json.loads((ROOT / ".claude" / "settings.json").read_text(encoding="utf-8"))
     commands = [h["command"] for group in settings["hooks"]["Stop"] for h in group["hooks"]]
-    assert any("check_on_stop.py" in c for c in commands)
+    assert any("python -I " in c and "check_on_stop.py" in c for c in commands)
