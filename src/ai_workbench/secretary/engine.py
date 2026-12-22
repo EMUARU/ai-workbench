@@ -552,7 +552,7 @@ def brief_markdown(
     )
     out = [f"# {title} {local.strftime('%Y-%m-%d %a %H:%M')}", ""]
     if kind == "evening":
-        events = Path(cfg.quota_ledger or "ledger/quota-daily.csv").with_name("task-events.jsonl")
+        events = cfg.quota_file.with_name("task-events.jsonl")
         out.append("## 當天任務事件")
         count = 0
         if events.exists():

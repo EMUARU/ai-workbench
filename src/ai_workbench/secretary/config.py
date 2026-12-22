@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import tomllib
 from dataclasses import dataclass, field
-from pathlib import Path, PurePosixPath, PureWindowsPath
+from pathlib import Path, PurePath, PureWindowsPath
 
 from ai_workbench import vendors
 
@@ -112,6 +112,14 @@ class SecretaryConfig:
     names: dict[str, str] = field(default_factory=dict)  # role id -> own name
     persona_section_ok: bool = True  # False: [persona] was not a table (falls back)
 
+    folder: str = ""  # the settings file's folder, set by load_config; not a setting
+
+    @property
+    def quota_file(self) -> Path:
+        """Where readings are kept. An empty ``quota_ledger`` still has a place for
+        readings recorded by hand; it only keeps the briefs from watching it."""
+        return Path(self.quota_ledger or Path(self.folder, "ledger", "quota-daily.csv"))
+
 
 _SECTIONS = {
     "paths": {
@@ -173,15 +181,25 @@ _SECTIONS = {
 _FILES = _SECTIONS["paths"] - {"gh", "openclaw", "self_command"}
 
 
-def _anchor(cfg: SecretaryConfig, folder: Path) -> None:
+def _absolute(value: str, folder: PurePath) -> str:
+    """``value`` counted from ``folder``. ``/data`` takes the drive of ``folder``."""
+    win = PureWindowsPath(value)
+    if win.drive and not win.root:  # C:data depends on what is current on drive C
+        raise ValueError(f"{value}: write a slash after the drive letter")
+    return value if win.is_absolute() else str(folder / value)
+
+
+def _anchor(cfg: SecretaryConfig, folder: PurePath) -> None:
     """Relative paths, the defaults too, count from the settings file's folder: the
     watcher, the agent's commands and doctor start in different folders, and must not
     each keep their own work record."""
     for key in _FILES:
-        value = getattr(cfg, key)
-        absolute = PureWindowsPath(value).is_absolute() or PurePosixPath(value).is_absolute()
-        if value and not absolute:
-            setattr(cfg, key, str(folder / value))
+        if value := getattr(cfg, key):
+            try:
+                setattr(cfg, key, _absolute(value, folder))
+            except ValueError as exc:
+                raise ValueError(f"paths.{key} = {exc}") from None
+    cfg.folder = str(folder)
 
 
 def load_config(path: str | Path | None) -> SecretaryConfig:

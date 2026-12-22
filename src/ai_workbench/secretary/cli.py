@@ -167,7 +167,7 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _ledgers(cfg: SecretaryConfig) -> tuple[Path, Path]:
-    quota = Path(cfg.quota_ledger or "ledger/quota-daily.csv")
+    quota = cfg.quota_file
     spend = Path(cfg.spend_ledger) if cfg.spend_ledger else quota.with_name("spend.csv")
     return quota, spend
 
