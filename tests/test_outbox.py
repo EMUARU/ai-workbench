@@ -502,19 +502,18 @@ def test_the_watcher_pushes_while_it_reads_usage(cfg, ntfy, monkeypatch):
 # --- found in the GPT review of #110 --------------------------------------------
 
 
-def test_a_failed_hand_off_does_not_forget_a_push_that_has_begun(cfg, ntfy):
-    """1: the hand-off failed slowly; by then the 10-minute push had gone out."""
-    sys_ = Sys(rc=1)
+def test_a_failed_hand_off_does_not_forget_a_push_that_has_begun(cfg, ntfy, monkeypatch):
+    """1: the slow hand-off fails while the 10-minute push is on its way."""
+    batch = _checkin(cfg, Sys())["batch"]
 
-    def slow(cmd, timeout_s):
-        sys_.t += 11 * MIN
-        outbox.flush(cfg, sys_)
-        return CmdResult(1)
+    def send(*a):
+        outbox._edit(cfg, lambda sec: sec.withdraw(batch, NOON + 11 * MIN))
+        return ntfy.send(*a)
 
-    sys_.run = slow
-    batch = _checkin(cfg, sys_)["batch"]
+    monkeypatch.setattr(push, "SEND", send)
+    outbox.flush(cfg, Sys(NOON + 11 * MIN))
     assert batch in _state(cfg).sent and _state(cfg).told
-    _watch(cfg, sys_.t + MIN)
+    _watch(cfg, NOON + 12 * MIN)
     assert len(ntfy.got) == 1
 
 
@@ -623,9 +622,10 @@ def test_one_broken_entry_does_not_hold_up_the_others(cfg, ntfy, bad):
 def test_a_poll_answer_that_was_cut_short_is_not_a_no(cfg, server, monkeypatch):
     """9"""
     cfg.ntfy_server, got = server
-    got.append({"sequence_id": "other", "message": "x" * 200})
-    assert push.has(cfg, "b", NOON) is False
-    monkeypatch.setattr(push, "MAX_POLL_BYTES", 100)
+    got += [{"sequence_id": "other"}, {"sequence_id": "b"}]
+    assert push.has(cfg, "b", NOON) is True
+    first_line = len(json.dumps(got[0])) + 1  # cut exactly between two messages
+    monkeypatch.setattr(push, "MAX_POLL_BYTES", first_line)
     assert push.has(cfg, "b", NOON) is None
 
 
