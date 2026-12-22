@@ -40,9 +40,10 @@ The result says why, so the window can show the owner one line per dispatch.
 from __future__ import annotations
 
 import math
+import re
 import tomllib
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from ai_workbench.router import usage
@@ -75,6 +76,7 @@ KINDS = ("subscription", "api")
 TIERS = ("strong", "standard", "light")
 PACE_SLACK = 0.15  # an account may run this share of its weekly budget ahead of pace
 WEEK = timedelta(days=7)
+CLOCK_SLACK = timedelta(minutes=5)  # a reading may be this far ahead of the clock
 
 
 @dataclass(frozen=True)
@@ -199,8 +201,7 @@ def load_config(path: Path) -> RouterConfig:
     An id may be anything: ``claude``, ``claude-api``, ``gemini-pro``... The ledger rows
     and routes use the same id.
     """
-    with path.open("rb") as fh:
-        data = tomllib.load(fh)
+    data = tomllib.loads(path.read_text(encoding="utf-8-sig"))
     disp = data.get("dispatch") or {}
     stop = _number("dispatch", disp, "stop_at_weekly_pct", 70, 1, 100)
     stale = _number("dispatch", disp, "stale_hours", 1, 0.1, 24 * 30)
@@ -242,23 +243,95 @@ class Quota:
     used_pct: float | None
     why_unknown: str = ""
     reset_at: datetime | None = None
+    read_at: datetime | None = None  # when the reading was taken (known readings only)
+    bad_time: bool = False  # unknown because a time is wrong: may hide a full window
+    used_up: bool = False  # with bad_time: one of the readings in doubt says it is full
+
+
+Row = tuple[datetime | None, dict]  # when it was taken (None: a wrong time), ledger row
+_SECONDS = re.compile(r"\d\d:\d\d:\d\d")
+
+
+def _earlier(a: Row, b: Row) -> bool:
+    """Whether ``a`` was taken before ``b``. False when either time is wrong.
+
+    Many writers drop the seconds, so they count only when both rows have them."""
+    (ta, row_a), (tb, row_b) = a, b
+    if ta is None or tb is None:
+        return False
+    if not (_SECONDS.search(row_a["date"]) and _SECONDS.search(row_b["date"])):
+        ta, tb = (t.astimezone(UTC).replace(second=0, microsecond=0) for t in (ta, tb))
+    return ta < tb
+
+
+def _doubtful(readings: list[Row]) -> list[Row]:
+    """The rows to look at when it is not certain which one is newest; [] when it is.
+
+    The ledger only grows, so its order says which row was written last. A row whose time
+    is wrong may be the one that said "used up", so there is doubt when such a row was
+    written last, or when the last row claims an earlier time than one before it. Only a
+    good reading written after them ends it.
+
+    The first row returned is the last settled one, if any: its time agrees with every
+    row before and after it, so it replaces everything before it.
+    """
+    last = readings[-1]
+    if last[0] is not None and not any(_earlier(last, r) for r in readings[:-1]):
+        return []
+    for i in range(len(readings) - 1, -1, -1):
+        row = readings[i]
+        if (
+            row[0] is not None
+            and not any(_earlier(row, r) for r in readings[:i])
+            and not any(_earlier(r, row) for r in readings[i + 1 :])
+        ):
+            return readings[i:]
+    return readings
+
+
+def _in_doubt(rows: list[Row], window: str, now: datetime, fresh_for: timedelta) -> Quota:
+    """What is still certain about a window when the order of its readings is not."""
+    resets = [usage._parse_time(row.get("reset_at", "")) for _, row in rows]
+    full_at = FIVE_HOUR_FULL_PCT if window == "5h" else 100.0
+    full = []  # resets of the rows that say "used up" and still count
+    for (t, row), reset in zip(rows, resets, strict=True):
+        try:
+            if not full_at <= float(row.get("used_pct") or "nan") <= 100:
+                continue
+        except ValueError:
+            continue
+        # Until the reset; without a known reset, as long as the reading is fresh.
+        if reset > now if reset else t is not None and now - t <= fresh_for:
+            full.append(reset)
+    if full:
+        ends = max((r for r in full if r is not None), default=None)
+        return Quota(None, "讀數的時間不對", ends, bad_time=True, used_up=True)
+    if all(reset is not None and reset <= now for reset in resets):
+        return Quota(None, "上次讀數之後已重置，現在不明")
+    return Quota(None, "讀數的時間不對", bad_time=True)
 
 
 def latest_quota(rows: list[dict], now: datetime, stale_hours: float) -> dict:
     """{(provider, window): Quota} from quota-daily.csv rows (eval rows ignored)."""
-    latest: dict[tuple[str, str], tuple[datetime, dict]] = {}
+    windows: dict[tuple[str, str], list[Row]] = {}
     for row in rows:
-        t = usage._parse_time(row.get("date", ""))
-        if t is None or row.get("purpose", "daily") == "eval":
+        if row.get("purpose", "daily") == "eval":
             continue
         key = (normalize(row.get("provider", "")), row.get("window", "").strip().lower())
-        if key not in latest or t >= latest[key][0]:
-            latest[key] = (t, row)
+        t = usage._parse_time(row.get("date", ""))
+        if t is not None and t - now > CLOCK_SLACK:
+            t = None  # cannot be right, so nobody knows when it was taken
+        windows.setdefault(key, []).append((t, row))
     out = {}
-    for key, (t, row) in latest.items():
+    for key, readings in windows.items():
+        limit = min(5.0, stale_hours) if key[1] == "5h" else stale_hours
+        doubtful = _doubtful(readings)
+        if doubtful:
+            out[key] = _in_doubt(doubtful, key[1], now, timedelta(hours=limit))
+            continue
+        t, row = readings[-1]
         cell = (row.get("used_pct") or "").strip()
         reset = usage._parse_time(row.get("reset_at", ""))
-        limit = min(5.0, stale_hours) if key[1] == "5h" else stale_hours
         try:
             pct = float(cell)
         except ValueError:
@@ -272,7 +345,7 @@ def latest_quota(rows: list[dict], now: datetime, stale_hours: float) -> dict:
         elif now - t > timedelta(hours=limit):
             out[key] = Quota(None, f"讀數已超過 {limit:g} 小時")
         else:
-            out[key] = Quota(pct, reset_at=reset)
+            out[key] = Quota(pct, reset_at=reset, read_at=t)
     return out
 
 
@@ -377,6 +450,10 @@ def _limits(
         return False, "帳本沒有每週讀數", SOFT
     if weekly.used_pct is None:
         return False, f"每週讀數不明（{weekly.why_unknown}）", SOFT
+    five = quotas.get((provider, "5h"))
+    if five is not None and five.bad_time:
+        # An unknown 5-hour window normally does not block, but this one may be full.
+        return False, f"5 小時讀數不明（{five.why_unknown}）", SOFT
     budget = rule.stop_at_weekly_pct - rule.reserve_pct
     if weekly.used_pct >= rule.stop_at_weekly_pct:
         return (
@@ -407,7 +484,6 @@ def _limits(
                         SOFT,
                     )
                 why += f"；超前進度（應在 {allowed:.0f}% 以內），只因是困難工作才派"
-    five = quotas.get((provider, "5h"))
     if five is None or five.used_pct is None:
         why += "；5 小時額度不明"
     return True, why, ""
@@ -429,9 +505,13 @@ def _hard_limit(provider: str, quotas: dict, rule: ProviderRule, ctx: Context) -
     weekly = quotas.get((provider, "weekly"))
     if weekly is not None and weekly.used_pct is not None and weekly.used_pct >= 100:
         return "本週額度已用完"
+    if weekly is not None and weekly.used_up:
+        return "本週額度已用完（之後的讀數時間不對，不算）"
     five = quotas.get((provider, "5h"))
     if five is not None and five.used_pct is not None and five.used_pct >= FIVE_HOUR_FULL_PCT:
         return f"5 小時額度已用 {five.used_pct:g}%"
+    if five is not None and five.used_up:
+        return "5 小時額度已用完（之後的讀數時間不對，不算）"
     return ""
 
 

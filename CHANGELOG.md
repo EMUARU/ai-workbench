@@ -11,6 +11,7 @@
 - 換廠商不必改程式：`secretary.toml` 的 `[vendors.<id>]` 可以停用、啟用或新增一家，用量總表、額度讀取、登入檢查和桌面登入選單都照它。內建 Gemini，預設關閉。說明見 `docs/vendors.md`。
 - AI 登入失效提醒：Claude 到期前每天推播一次；ChatGPT、Codex、Muse 連續 3 次檢查失敗就推播。桌面捷徑 `scripts/windows/ai-relogin.ps1` 可重新登入四種工具。說明見 `docs/usage.md`。
 - 祕書每小時從官方 `muse usage --json` 讀 Muse 的 5 小時與每週額度（#65）。視窗還沒用過、讀數過舊或已過重設時間時記為不明，不當成 0%。
+- 每輪聊天自動選模型（#88，預設關閉）：`router.hints` 在每次讀完額度後寫 `route-hints.json`，OpenClaw 外掛 `plugins/per-turn-router` 依它換這一輪的模型。讀數不明不換、主人在對話裡選過的模型不動、到停派門檻就不再自動選、選到的模型掛掉會退回原本的並冷卻 15 分鐘。`scripts/e2e_per_turn.py` 用真的 OpenClaw 加假模型測整條路徑。說明見 `docs/router-per-turn.md`。另外修正：帳本裡時間不對的讀數（例如在未來）不再被當成新鮮讀數，那個額度視窗會停止自動派到下一筆正常讀數為止，背景派工也適用；`router.toml` 可以是帶 BOM 的 UTF-8。
 - `docs/router-per-turn.md`（#88）：每輪對話經 OpenClaw `before_model_resolve` 走分派規則的研究。結論是自己寫薄外掛、讀 `router` 先寫好的檔案；證明不用過期讀數、延遲有上限（要設 hook 逾時，預設沒有）、出錯回到原模型、不進付費通道；列出筆電要確認的四件事。
 - `docs/usage.md` 新增「OpenUsage 的讀法能不能搬」（#79）：Claude、ChatGPT 不搬，Muse 值得搬但要先在筆電確認 token；搬的時候金鑰不落地、缺的窗口記成不明；Claude 用量端點每小時約 30 次的讀取上限與設定下限。
 - 祕書打擾次數寫成上限並加性質測試（`docs/secretary.md`「打擾的上限」）：一天最多 48 次、安靜時段只推非常緊急、沒確認的事每 120 分鐘才重推（一晚最多 5 次）。修正：同一件事重複出現時會推兩行並擠掉別的事，現在只佔一格。
