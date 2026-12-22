@@ -356,14 +356,14 @@ def _remind_sign_ins(system: System, cfg: SecretaryConfig) -> list[str]:
 FLUSH_EVERY_S = 120
 
 
-def _look_after_pushes(system: System, cfg: SecretaryConfig) -> None:
-    """For as long as the watcher lives: every 2 minutes, send what the phone is owed."""
-    while True:
+def _look_after_pushes(system: System, cfg: SecretaryConfig, stop: threading.Event) -> None:
+    """Until the watcher ends: every 2 minutes, send what the phone is owed."""
+    while not stop.is_set():
         try:
             outbox.tend(cfg, system)
         except Exception as exc:  # noqa: BLE001 - the watcher itself must never die
             print(f"outbox failed: {exc!r}", file=sys.stderr, flush=True)
-        time.sleep(FLUSH_EVERY_S)
+        stop.wait(FLUSH_EVERY_S)
 
 
 def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[int, str]:
@@ -402,43 +402,55 @@ def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[in
                 daemon=True,
             ).start()
         # Its own thread: reading usage can take 10 minutes, and a push should not wait.
-        threading.Thread(target=_look_after_pushes, args=(system, cfg), daemon=True).start()
+        stop = threading.Event()
+        pusher = None
         last_refresh = float("-inf")
-        while True:
-            try:
-                code, out = run(["checkin", "--notify"], system, cfg)
-                if '"fire": true' in out:
-                    print(out, flush=True)
-            except Exception as exc:  # noqa: BLE001 - the watcher itself must never die
-                print(f"secretary checkin failed: {exc!r}", file=sys.stderr, flush=True)
-            if cfg.prep_enabled:
+        try:
+            while True:
+                if pusher is None or not pusher.is_alive():  # should not die; if it does, again
+                    pusher = threading.Thread(
+                        target=_look_after_pushes,
+                        args=(system, cfg, stop),
+                        name="pushes",
+                        daemon=True,
+                    )
+                    pusher.start()
                 try:
-                    run(["prep", "tick"], system, cfg)
-                except Exception as exc:  # noqa: BLE001
-                    print(f"prep tick failed: {exc!r}", file=sys.stderr, flush=True)
-            if cfg.platform_activity_poll:
-                try:
-                    poll_platform_activity(system, cfg)
-                except Exception as exc:  # noqa: BLE001
-                    print(f"activity poll failed: {exc!r}", file=sys.stderr, flush=True)
-            if (
-                cfg.usage_refresh_min
-                and time.monotonic() - last_refresh >= cfg.usage_refresh_min * 60
-            ):
-                last_refresh = time.monotonic()
-                try:
-                    # no model call: OpenClaw reads its own usage bars
-                    guard = claude_login.not_renewing if renew else nullcontext
-                    with guard():
-                        refresh_usage(system, cfg, scheduled=True)
-                except Exception as exc:  # noqa: BLE001
-                    print(f"usage refresh failed: {exc!r}", file=sys.stderr, flush=True)
-            for remind in (_remind_claude_login, _remind_sign_ins):
-                try:
-                    remind(system, cfg)
-                except Exception as exc:  # noqa: BLE001
-                    print(f"sign-in reminder failed: {exc!r}", file=sys.stderr, flush=True)
-            time.sleep(cfg.interval_min * 60)
+                    code, out = run(["checkin", "--notify"], system, cfg)
+                    if '"fire": true' in out:
+                        print(out, flush=True)
+                except Exception as exc:  # noqa: BLE001 - the watcher itself must never die
+                    print(f"secretary checkin failed: {exc!r}", file=sys.stderr, flush=True)
+                if cfg.prep_enabled:
+                    try:
+                        run(["prep", "tick"], system, cfg)
+                    except Exception as exc:  # noqa: BLE001
+                        print(f"prep tick failed: {exc!r}", file=sys.stderr, flush=True)
+                if cfg.platform_activity_poll:
+                    try:
+                        poll_platform_activity(system, cfg)
+                    except Exception as exc:  # noqa: BLE001
+                        print(f"activity poll failed: {exc!r}", file=sys.stderr, flush=True)
+                if (
+                    cfg.usage_refresh_min
+                    and time.monotonic() - last_refresh >= cfg.usage_refresh_min * 60
+                ):
+                    last_refresh = time.monotonic()
+                    try:
+                        # no model call: OpenClaw reads its own usage bars
+                        guard = claude_login.not_renewing if renew else nullcontext
+                        with guard():
+                            refresh_usage(system, cfg, scheduled=True)
+                    except Exception as exc:  # noqa: BLE001
+                        print(f"usage refresh failed: {exc!r}", file=sys.stderr, flush=True)
+                for remind in (_remind_claude_login, _remind_sign_ins):
+                    try:
+                        remind(system, cfg)
+                    except Exception as exc:  # noqa: BLE001
+                        print(f"sign-in reminder failed: {exc!r}", file=sys.stderr, flush=True)
+                time.sleep(cfg.interval_min * 60)
+        finally:
+            stop.set()
 
     if args.cmd in ("reply", "ack"):
         text = ""
@@ -475,7 +487,7 @@ def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[in
                     title = push.brief_title(args.kind, who)
                     sec.arm(res["batch"], title, 3, res["markdown"])
                     sec.supersede(args.kind, res["batch"])
-                    sec.carry_work(res["batch"], items, now)
+                    sec.carry_work(res["batch"], items)
             sec.state.save(state_path)
         if args.cmd == "brief":
             return 0, res["markdown"]
