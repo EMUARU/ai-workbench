@@ -17,6 +17,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -24,6 +25,12 @@ from pathlib import Path
 
 MAX_TRIES = 3
 PASSED_FILE = "ai-workbench-tests-passed"
+# Names that may hold logins: the name counts, the file is never opened.
+PRIVATE = re.compile(
+    r"(^|/)(\.env[^/]*|[^/]*(auth|credential|secret|token)[^/]*\.json|[^/]*\.(pem|key)"
+    r"|id_[^/]*|[^/.]*credentials|(secrets|\.ssh|\.openclaw|\.codex/auth)/.*)$",
+    re.IGNORECASE,
+)
 STATE_FILE = "ai-workbench-stop-{}.json"
 
 
@@ -33,7 +40,13 @@ def _tool(name: str) -> str | None:
     Windows also looks in the current folder, which is the project, unless told not to.
     """
     os.environ["NODEFAULTCURRENTDIRECTORYINEXEPATH"] = "1"
-    found = shutil.which(name)
+    here = os.path.normcase(os.getcwd())
+    folders = [
+        folder
+        for folder in os.environ.get("PATH", "").split(os.pathsep)
+        if os.path.isabs(folder) and os.path.normcase(os.path.normpath(folder)) != here
+    ]
+    found = shutil.which(name, path=os.pathsep.join(folders))
     return os.path.abspath(found) if found else None
 
 
@@ -75,7 +88,9 @@ def fingerprint(root: Path) -> str:
     for name in names:
         path = root / name
         digest.update(b"\0" + name.encode("utf-8", "surrogateescape") + b"\0")
-        if path.is_symlink():  # where it points, not what is there
+        if PRIVATE.search(name):
+            digest.update(b"not read")
+        elif path.is_symlink():  # where it points, not what is there
             digest.update(b"link" + os.fsencode(path.readlink()))
         elif path.is_file():
             with path.open("rb") as file:

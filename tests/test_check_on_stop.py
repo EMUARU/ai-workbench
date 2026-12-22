@@ -7,6 +7,7 @@ runs project code itself: hooks run outside the sandbox and skip the permission 
 import importlib.util
 import io
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -141,8 +142,21 @@ def test_a_program_lying_in_the_project_is_not_found(repo, monkeypatch, tmp_path
     fake.write_text("", encoding="utf-8")
     fake.chmod(0o755)
     monkeypatch.chdir(repo)
-    monkeypatch.setenv("PATH", str(tmp_path))
-    assert hook._tool("ruff") is None
+    for path in (str(tmp_path), ".", str(repo), os.pathsep.join([".", "", str(tmp_path)])):
+        monkeypatch.setenv("PATH", path)
+        assert hook._tool("ruff") is None
+
+
+def test_files_that_may_hold_logins_are_never_opened(repo, monkeypatch):
+    names = ["auth-backup.json", ".env.local", "secrets/a.txt", "server.key"]
+    (repo / "secrets").mkdir()
+    for name in names:
+        (repo / name).write_text("x", encoding="utf-8")
+    opened = []
+    real = Path.open
+    monkeypatch.setattr(Path, "open", lambda p, *a, **k: opened.append(p.name) or real(p, *a, **k))
+    assert hook.fingerprint(repo)
+    assert opened == []
 
 
 def test_a_link_counts_by_its_target_name_not_its_contents(repo, tmp_path):
