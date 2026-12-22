@@ -19,6 +19,7 @@ import urllib.parse
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from hypothesis import given, settings
@@ -1150,7 +1151,9 @@ def _stop_during_a_push(cfg, ntfy, monkeypatch, finish_after_s=None):
 
     monkeypatch.setattr(push, "SEND", send)
     monkeypatch.setattr(cli_module, "backup", None)  # its error is caught; keeps this short
-    monkeypatch.setattr(cli_module.time, "sleep", end_it)
+    # cli's own sleep only: waiting for a file lock sleeps too, in the push thread as well.
+    clock = SimpleNamespace(sleep=end_it, monotonic=time.monotonic)
+    monkeypatch.setattr(cli_module, "time", clock)
     # Only the push thread pushes here.
     real = outbox.tend
 
