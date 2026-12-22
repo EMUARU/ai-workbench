@@ -1,5 +1,6 @@
 """The PreToolUse hook blocks what AGENTS.md forbids (issue #71, guidebook §2.3.2)."""
 
+import fnmatch
 import importlib.util
 import json
 import subprocess
@@ -213,6 +214,7 @@ def test_commands_that_discard_unsaved_work_are_blocked(command):
         "git commit -m 'explain git reset --hard'",
         "git log --grep=clean",
         "git checkout clean",
+        "git cleanup",  # an alias, not `git clean`
         "git reset HEAD -- --hard",  # a file with that name
     ],
 )
@@ -226,3 +228,18 @@ def test_settings_deny_the_discard_commands_instead_of_asking():
     for start in ("Bash(git reset --hard", "Bash(git clean"):
         assert any(r.startswith(start) for r in rules["deny"])
         assert not any(r.startswith(start) for r in rules["ask"])
+
+
+def test_the_clean_rule_covers_only_that_command():
+    text = (ROOT / ".claude" / "settings.json").read_text(encoding="utf-8")
+    patterns = [
+        r.removeprefix("Bash(").removesuffix(")")
+        for r in json.loads(text)["permissions"]["deny"]
+        if r.startswith("Bash(git clean")
+    ]
+
+    def denied(command):  # "*" stands for any text
+        return any(fnmatch.fnmatchcase(command, p) for p in patterns)
+
+    assert denied("git clean") and denied("git clean -fd")
+    assert not denied("git cleanup") and not denied("git clean-merged --dry-run")

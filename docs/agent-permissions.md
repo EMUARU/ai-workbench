@@ -10,7 +10,7 @@
 | 關掉「全部略過」 | `disableBypassPermissionsMode: "disable"` | 任何人都不能用 bypassPermissions 模式（指南 §2.3.1 ②） |
 | 沙箱 | `sandbox` | shell 指令只能寫專案資料夾、不能讀 `~/.ssh`、`~/.openclaw` 等、對外連線只允許套件庫與 GitHub、不准跳出沙箱重跑 |
 | Hook | `.claude/hooks/guard_bash.py` | 執行 shell 指令前再檢查一次：push 到 main（含在 main 上直接 `git push`、`HEAD:main`、`git.exe`、`git -C`）、強制 push（`-f`、`-uf`、`+ref`、`--force`）、`--mirror`、`--all`、碰密鑰檔或 `secrets/`、`.ssh/` 資料夾、下載後直接執行、打開付費通道、`rm -rf ~`、`git reset --hard`、`git clean`。會拆開 `bash -c '…'` 與 `eval '…'` 再檢查；付費通道不論 `on` 前面放了哪些選項（`--config r.toml on`）都擋。指令先依引號切成一個個簡單指令再比對，所以引號裡的文字（例如 commit 訊息）不會誤擋；例外是單獨一個詞剛好是 `git`、後面接 `clean` 之類的，會寧可多擋；引號不成對就擋。擋下時告訴模型原因（輸出強制 UTF-8，避免 Windows 主控台亂碼） |
-| 收工檢查 | `.claude/hooks/check_on_stop.py` | Claude 要收工時，若和 `origin/main` 比有改到程式（不算 `.md`）：`ruff` 沒過，或目前這份程式沒有一次完整全綠的 `pytest`，就退回去繼續做，最多 3 次，之後放行並告訴主人「不算完成」。hook 只跑 `ruff` 和唯讀的 `git`，從 `PATH` 找、不看目前資料夾；**不自己跑 `pytest`**：hook 不受權限規則和沙箱限制，而測試檔是代理能改的。`tests/conftest.py` 在完整全綠後記下檔案指紋，hook 只比對 |
+| 收工檢查 | `.claude/hooks/check_on_stop.py` | Claude 要收工時，若和 `origin/main` 比有改到程式（不算 `.md`）：`ruff` 沒過，或目前這份程式沒有一次完整全綠的 `pytest`，就退回去繼續做，最多 3 次，之後放行並告訴主人「不算完成」。hook 只跑 `ruff` 和唯讀的 `git`，從 `PATH` 找、不看目前資料夾；**不自己跑 `pytest`**：hook 不受權限規則和沙箱限制，而測試檔是代理能改的。`tests/conftest.py` 在完整全綠後記下檔案指紋，hook 只比對。改動只在 git 暫存區（或 commit）、資料夾裡卻是舊版時，`pytest` 測不到，也會退回；同一個檔案分段暫存、資料夾裡是新版的不算 |
 | Codex | `.codex/config.toml` | `workspace-write`＋`on-request`＋不開網路；不用 `danger-full-access` |
 | GitHub | `main` 分支保護 | 必須 PR、四項 CI 必過、管理員也適用、禁止 force push。這是最後一道、也是模型改不掉的一道 |
 

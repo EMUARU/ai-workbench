@@ -97,6 +97,54 @@ def test_tested_change_may_stop_also_after_commit(repo, monkeypatch, capsys):
     assert _stop(repo, monkeypatch, capsys)[0] == 0
 
 
+def _only_staged(repo, name="app.py"):
+    """Stage a change, then put the folder back, so only the index still has it."""
+    path = repo / name
+    before = path.read_bytes() if path.exists() else None
+    path.write_text("x = 2\n", encoding="utf-8")
+    _git(repo, "add", name)
+    if before is None:
+        path.unlink()
+    else:
+        path.write_bytes(before)
+
+
+@pytest.mark.parametrize("committed", [False, True])
+@pytest.mark.parametrize("name", ["app.py", "new.py"])
+def test_a_change_only_in_the_index_is_noticed(repo, monkeypatch, capsys, name, committed):
+    _only_staged(repo, name)
+    if committed:  # the folder still has the old version, so tests cannot see it now either
+        _git(repo, "commit", "-qm", "staged only")
+    hook.record_tests_passed(repo, hook.fingerprint(repo))  # that run saw the old version
+    code, _, err = _stop(repo, monkeypatch, capsys)
+    assert code == 2 and name in err
+
+
+def test_giving_up_on_a_staged_change_does_not_cover_a_later_one(repo, monkeypatch, capsys):
+    _only_staged(repo)
+    assert [_stop(repo, monkeypatch, capsys, again=n > 0)[0] for n in range(5)] == [2, 2, 2, 0, 0]
+    (repo / "app.py").write_text("x = 3\n", encoding="utf-8")
+    _git(repo, "add", "app.py")
+    (repo / "app.py").write_text("x = 1\n", encoding="utf-8")
+    assert _stop(repo, monkeypatch, capsys)[0] == 2
+
+
+def test_staged_documents_alone_may_stop(repo, monkeypatch, capsys):
+    _only_staged(repo, "notes.md")
+    (repo / "notes.md").write_text("hi\n", encoding="utf-8")
+    assert _stop(repo, monkeypatch, capsys)[0] == 0
+
+
+def test_staging_a_tested_change_or_part_of_it_needs_no_new_run(repo, monkeypatch, capsys):
+    (repo / "app.py").write_text("x = 2\n", encoding="utf-8")
+    _git(repo, "add", "app.py")
+    (repo / "app.py").write_text("x = 2\ny = 3\n", encoding="utf-8")
+    hook.record_tests_passed(repo, hook.fingerprint(repo))
+    assert _stop(repo, monkeypatch, capsys)[0] == 0  # the owner may stage in parts
+    _git(repo, "add", "app.py")
+    assert _stop(repo, monkeypatch, capsys)[0] == 0
+
+
 def test_edit_after_the_test_run_needs_a_new_run(repo, monkeypatch, capsys):
     (repo / "app.py").write_text("x = 2\n", encoding="utf-8")
     hook.record_tests_passed(repo, hook.fingerprint(repo))

@@ -74,20 +74,46 @@ def _private_file(root: Path, name: str) -> Path:
     return Path(_git(root, "rev-parse", "--absolute-git-dir").strip()) / name
 
 
-def fingerprint(root: Path) -> str:
-    """Identify the changes since main, committed or not; "" when there are none.
-
-    Markdown is left out: a wording change should not cost a full test run.
-    """
+def _base(root: Path) -> str:
     # Without origin/main this fails and the owner is told that nothing was checked:
     # comparing with HEAD instead would quietly skip everything already committed.
-    base = _git(root, "merge-base", "HEAD", "origin/main").strip()
-    listed = _git(root, "diff", "--name-only", "--no-renames", "--relative", "-z", base)
-    listed += _git(root, "ls-files", "--others", "--exclude-standard", "-z")
-    names = sorted({n for n in listed.split("\0") if n and not n.lower().endswith(".md")})
-    if not names:
+    return _git(root, "merge-base", "HEAD", "origin/main").strip()
+
+
+def _code_names(listed: str) -> set[str]:
+    """Markdown is left out: a wording change should not cost a full test run."""
+    return {n for n in listed.split("\0") if n and not n.lower().endswith(".md")}
+
+
+def _changed(root: Path, base: str, *staged: str) -> set[str]:
+    return _code_names(
+        _git(root, "diff", *staged, "--name-only", "--no-renames", "--relative", "-z", base)
+    )
+
+
+def index_only(root: Path) -> list[str]:
+    """Files whose change is in the git index while the folder still has main's version.
+
+    Tests read the folder, so they cannot see such a change. A file that differs in both
+    places is left alone: staging in parts is normal, and the folder's version gets tested.
+    """
+    base = _base(root)
+    return sorted(_changed(root, base, "--cached") - _changed(root, base))
+
+
+def fingerprint(root: Path) -> str:
+    """Identify the changes since main, committed, staged or neither; "" without any."""
+    base = _base(root)
+    untracked = _git(root, "ls-files", "--others", "--exclude-standard", "-z")
+    names = sorted(_changed(root, base) | _code_names(untracked))
+    staged = set(index_only(root))
+    if not names and not staged:
         return ""
     digest = hashlib.sha256(base.encode())
+    if staged:
+        for entry in _git(root, "ls-files", "--stage", "-z").split("\0"):
+            if entry.partition("\t")[2] in staged:  # "mode blob stage<tab>name"
+                digest.update(b"\0staged " + entry.encode("utf-8", "surrogateescape"))
     for name in names:
         path = root / name
         digest.update(b"\0" + name.encode("utf-8", "surrogateescape") + b"\0")
@@ -157,6 +183,12 @@ def decide(root: Path, session: str, again: bool) -> tuple[int, str]:
     if mine.get("gave_up") == mark:
         return 0, ""  # the owner was told about exactly these files already
     problem = lint_problems(root)
+    if not problem and (staged := index_only(root)):
+        problem = (
+            f"這些檔案的改動只在 git 暫存區或 commit 裡，資料夾裡還是舊版，`pytest` 測不到："
+            f"{'、'.join(staged[:10])}。是你放的，就讓兩邊一致再重跑 `pytest`；"
+            "不是你放的不要動，直接告訴主人。"
+        )
     if not problem and not tests_passed(root, mark):
         problem = "目前的程式還沒有一次完整、全綠的 `pytest`（不帶參數）；改過檔案就要重跑。"
     if not problem:
