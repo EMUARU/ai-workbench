@@ -283,6 +283,7 @@ def test_an_openclaw_pointed_elsewhere_is_refused(cfg, monkeypatch):
 def test_the_usual_places_named_out_loud_are_not_elsewhere(cfg, monkeypatch, tmp_path):
     """The Gateway sets OPENCLAW_STATE_DIR itself, so a job it starts has it."""
     monkeypatch.setenv("OPENCLAW_STATE_DIR", str(tmp_path / "x" / ".." / ".openclaw"))
+    assert prep_agent.problem(cfg) == ""
     monkeypatch.setenv("OPENCLAW_CONFIG_PATH", str(tmp_path / ".openclaw" / "openclaw.json"))
     assert prep_agent.problem(cfg) == ""
     monkeypatch.setenv("OPENCLAW_STATE_DIR", str(tmp_path / "other"))
