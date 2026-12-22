@@ -30,7 +30,7 @@ finish() {
   local code=$? d
   trap - EXIT
   if [ -n "$swapping" ]; then
-    log "還原到一半失敗，換回原本的資料"
+    log "還原沒有做完，換回原本的資料"
     for d in .openclaw data; do
       new=$(staged "$d")
       there "$new" || as_user mv "$AIW_HOME/$d" "$new"  # 不在暫存區，表示已經換上去了
@@ -61,25 +61,24 @@ done
 quiet as_user env OPENCLAW_STATE_DIR="$work/none" OPENCLAW_CONFIG_PATH="$work/none/openclaw.json" \
   openclaw backup restore "$work/openclaw.tar.gz" --target "$work/openclaw" --json ||
   die "OpenClaw 的備份解不開"
-as_user tar -C "$work" -xzf "$work/data.tar.gz" || die "data.tar.gz 解不開"
+as_user tar -C "$work" -xzf "$work/data.tar.gz" data || die "data.tar.gz 解不開"
 state=$(as_user find "$work/openclaw" -type d -path '*/payload/posix/home/aiw/.openclaw' -prune)
 as_user test -f "$state/openclaw.json" || die "備份裡找不到 OpenClaw 的資料"
+# 祕書的資料裡不該有連結；有的話換上去之後可能指回自己或指到別處
+links=$(as_user find "$work/data" -type l) && [ -z "$links" ] || die "祕書的資料裡有連結"
 as_user test -f "$work/data/config/secretary.toml" || die "備份裡找不到祕書的資料"
 lines=$work/data/secretary/work-export.jsonl
 ! there "$lines" || quiet as_user /opt/aiw-venv/bin/python -m ai_workbench.secretary \
   --config "$work/data/config/secretary.toml" backup --restore "$lines" "$work/data/secretary/work.sqlite3" ||
   die "工作紀錄還原不了"
 
+as_user mkdir "$old" || die "建不了 $old"
+swapping=1  # 從這裡開始，中途停下來都由 finish 換回去、重新啟動服務
 systemctl stop aiw-join.service
 as_user systemctl --user stop "${units[@]}" 2>/dev/null || true  # 新主機上可能還沒有這些服務
 for unit in "${units[@]}"; do
-  ! as_user systemctl --user is-active --quiet "$unit" || {
-    systemctl restart --no-block aiw-join.service
-    die "$unit 停不下來"
-  }
+  ! as_user systemctl --user is-active --quiet "$unit" || die "$unit 停不下來"
 done
-as_user mkdir "$old"
-swapping=1
 for d in .openclaw data; do
   ! there "$AIW_HOME/$d" || as_user mv "$AIW_HOME/$d" "$old/$d"
   as_user mv "$(staged "$d")" "$AIW_HOME/$d"
@@ -87,8 +86,8 @@ done
 swapping=
 
 log "資料已換回備份的內容，重新啟動服務（舊的在 $old）"
-log "備份之後才有的紀錄，這裡看不到。先核對再叫它繼續，免得同一件事做兩次："
-as_user /opt/aiw-venv/bin/python "$here/newer_records.py" "$old/data" "$AIW_HOME/data" ||
+log "換掉的和還原的紀錄不一樣的地方。先核對再叫它繼續，免得同一件事做兩次："
+as_user /opt/aiw-venv/bin/python "$here/compare_records.py" "$old/data" "$AIW_HOME/data" ||
   log "舊的紀錄讀不出來，請對照手機推播和聊天"
 quiet as_user openclaw doctor --non-interactive || log "openclaw doctor 有話要說，請看 openclaw doctor"
 systemctl restart aiw-join.service

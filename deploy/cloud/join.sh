@@ -45,6 +45,7 @@ done
 
 log "祕書"
 workspace=$AIW_HOME/.openclaw/workspace
+as_user test ! -e "$workspace/AGENTS.md" -o -f "$workspace/AGENTS.md" || { log "AGENTS.md 不是一般檔案"; exit 1; }
 as_user grep -q 'aiw-cloud-rules' "$workspace/AGENTS.md" ||
   as_user tee -a "$workspace/AGENTS.md" <"$here/cloud-rules.md" >/dev/null
 as_user secretary orders --write "$workspace/AGENTS.md"

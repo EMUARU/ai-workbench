@@ -49,17 +49,18 @@ def test_installer_runs_only_after_the_reviewed_commit_is_checked_out(tmp_path, 
         stub = tmp_path / name
         stub.write_text(
             f'#!/bin/sh\necho "{name} $*" >>"{tmp_path}/log"\n'
-            f'case "$*" in *{fails}*) exit 1;; esac\n'
+            f'case "$*" in *"{fails} --quiet"*) exit 1;; esac\n'
         )
         stub.chmod(0o755)
     command = json.loads(runs[0].strip().removeprefix("- "))
     env = {"PATH": f"{tmp_path}:/usr/bin:/bin"}
     subprocess.run(command, env=env, capture_output=True)
     log = (tmp_path / "log").read_text()
+    assert ("checkout" in log.replace("--no-checkout", "")) is (fails != "clone")
     assert ("bash " in log) is (fails == "nothing")
 
 
-def test_records_newer_than_the_backup_are_listed(tmp_path):
+def test_records_that_differ_after_a_restore_are_listed(tmp_path):
     now = datetime(2027, 1, 10, 9, tzinfo=UTC)
     for name in ("old", "new"):
         folder = tmp_path / name / "secretary"
@@ -72,19 +73,31 @@ def test_records_newer_than_the_backup_are_listed(tmp_path):
 
     def compare(a: str, b: str) -> str:
         return subprocess.run(
-            [sys.executable, "-X", "utf8", CLOUD / "newer_records.py", tmp_path / a, tmp_path / b],
+            [
+                sys.executable,
+                "-X",
+                "utf8",
+                CLOUD / "compare_records.py",
+                tmp_path / a,
+                tmp_path / b,
+            ],
             capture_output=True,
             text=True,
             encoding="utf-8",
             check=True,
         ).stdout
 
+    new = tmp_path / "new" / "secretary"
+    CommitmentStore(new / "commitments.jsonl").add("只在備份裡的事", now)
     out = compare("old", "new")
+    assert "只在備份裡的事：原本沒有這件，還原後 open" in out
     assert "備份後才交辦" in out
     assert "繳費：原本 done，還原後 open" in out
     assert "都有" not in out
     assert compare("new", "new").strip() == "沒有差別"
-    assert "對照手機推播" in compare("missing", "new")
+    nothing_to_compare = compare("missing", "new")
+    assert "對照手機推播" in nothing_to_compare
+    assert "都有：原本沒有這件" in nothing_to_compare
 
 
 def test_each_host_gets_its_own_long_topic():

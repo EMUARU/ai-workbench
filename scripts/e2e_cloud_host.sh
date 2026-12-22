@@ -118,6 +118,8 @@ broken 'grep openclaw SHA256SUMS >s; cat s s >SHA256SUMS; rm s'
 must "雜湊清單少一個檔案不會還原" "$refused"
 broken 'tar -czf data.tar.gz SHA256SUMS; sha256sum openclaw.tar.gz data.tar.gz >SHA256SUMS'
 must "少了祕書資料的備份不會還原" "$refused"
+broken 'ln -s /home/aiw/data data; tar -czf data.tar.gz data; sha256sum openclaw.tar.gz data.tar.gz >SHA256SUMS'
+must "資料夾其實是連結的備份不會還原" "$refused"
 broken 'rm data.tar.gz; ln -s /etc/shadow data.tar.gz; echo "$(printf 0%.0s $(seq 64))  data.tar.gz" >SHA256SUMS'
 must "不會用 root 的身分讀備份指到的檔案" "$refused"
 # 讓最後一步的搬移失敗：兩個資料夾都要換回原樣
