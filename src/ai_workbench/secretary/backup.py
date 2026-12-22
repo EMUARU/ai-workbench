@@ -119,7 +119,7 @@ def restore(lines: Path, target: Path) -> int:
     rows = [json.loads(x) for x in lines.read_text(encoding="utf-8").split("\n") if x]
     for r in rows:
         seq, body = (r.get("seq"), r.get("body")) if isinstance(r, dict) else (None, None)
-        if type(seq) is not int or not 0 < seq < 2**63 or not isinstance(body, str):
+        if type(seq) is not int or not -(2**63) <= seq < 2**63 or not isinstance(body, str):
             raise BackupError("匯出檔裡有看不懂的一筆")
     with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
         new = Path(tmp) / "new.sqlite3"

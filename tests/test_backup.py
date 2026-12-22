@@ -253,6 +253,14 @@ def test_a_bad_export_leaves_no_file_behind(cfg, tmp_path, rows):
     assert list(new.parent.iterdir()) == []
 
 
+def test_any_row_number_sqlite_allows_comes_back(tmp_path):
+    rows = [(-(2**63), "a"), (-1, "b"), (0, "c"), (2**63 - 1, "d")]
+    lines, new = tmp_path / "x.jsonl", tmp_path / "x.sqlite3"
+    lines.write_text("".join(json.dumps({"seq": s, "body": b}) + "\n" for s, b in rows), "utf-8")
+    assert backup.restore(lines, new) == 4
+    assert backup._rows(new) == rows
+
+
 def test_settings_are_read(tmp_path):
     path = tmp_path / "s.toml"
     assert SecretaryConfig().backup_push is False
