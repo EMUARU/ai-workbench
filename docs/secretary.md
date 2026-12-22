@@ -79,10 +79,41 @@ secretary commit snooze C1211-1 --due +2d
 
 ```text
 secretary prep tick                 背景程序會自動跑；開始該準備的事
-secretary prep done <KEY>           準備完成、不需要老闆決定
+secretary prep done <KEY>           準備完成、不需要老闆決定（主代理用；受限代理由程式記）
 secretary decide add "<問題>" --option "<選項1>" --option "<選項2>" --recommend 1 [--prep <KEY>]
 secretary decide list | answer <ID> <選項> | drop <ID>
 ```
+
+### 受限的準備代理
+
+上面的「只做草稿」原本是寫給主代理的規則，而主代理有 shell、檔案和訊息工具，讀到惡意網頁時可能被說服去做別的事。設 `prep_agent = "prep"` 後，改由另一個 OpenClaw 代理準備，靠**工具清單**限制，不靠它聽話：
+
+- 它只有 `web_search`、`web_fetch`。沒有 shell、檔案、訊息、子代理，也不能執行 `secretary`。
+- 每次開始前，祕書先讀 `openclaw.json`：工具清單多了任何東西、有技能、沒有自己的 workspace，或讀不到，就不開始，晨報會說原因。`openclaw.json.last-good`（Gateway 最後套用的設定）也要通過，因為改了檔案不等於 Gateway 已經在用。
+- 做完後再核對 OpenClaw 回報「這一輪給了哪些工具」；多了或沒有回報，就不採用。這份回報不含模型執行環境自己帶的工具（例如 ChatGPT 的 `apply_patch`），那些要靠下面的實測。
+- 草稿檔（`<state_dir>/prep-drafts/`）和決定都由祕書程式寫，不是代理寫。問題和選項限制字數、不准有連結，在晨報標成 `[外部內容]`。
+- 背景程序一次做一件，每件約 30 分鐘為限（手動 `prep tick` 可能和它同時做不同件）。開始前先問 OpenClaw 在不在，不在就等下次檢查；交出去之後失敗或逾時不重做（可能還在跑），晨報說沒有完成。
+
+`openclaw.json` 的 `agents.entries` 加：
+
+```json
+"prep": {
+  "workspace": "D:\\AI_Workbench\\openclaw-prep",
+  "skills": [],
+  "tools": { "allow": ["web_search", "web_fetch"], "fs": { "workspaceOnly": true } },
+  "memory": { "search": { "provider": "none" } }
+}
+```
+
+筆電實測（2026-12-22，OpenClaw 2026.12.10，ChatGPT 執行環境）：把代理自己的規則拿掉、直接要它寫檔，系統回「No execution environment is selected for this turn」，檔案沒有產生；讀 `127.0.0.1` 和 `file://` 都被擋；工具裡沒有 shell、訊息、子代理。Claude 執行環境還沒測。
+
+要能搜尋，`openclaw.json` 要另外設 `tools.web.search.provider`（例如 `"codex"`，用同一個 ChatGPT 帳號）；沒設時受限代理只能讀網址。這是整台共用的設定，其他代理的搜尋也會改走它。
+
+限制：
+
+- 它還是能上網，所以給它的文字有可能出現在搜尋字或網址裡。祕書只給它那件事的標題、期限和做法；私密的事不要寫進有期限的承諾或 `prep_routines`。
+- 它讀不到履歷、技能或 repo，需要那些資料的準備（例如客製履歷）還不能交給它。
+- 草稿是外部內容，用會自動載入圖片的程式打開可能連到外部網站。主代理之後讀草稿、照你的選擇做下一步時，仍受原本的「先問老闆」規則管，那一段還是規則，不是隔離。
 
 ## 驗收把關
 
@@ -104,7 +135,7 @@ new → running → executed → verified → delivered → accepted
 - 做好、送到的工作會出現在晨報「交辦的工作：做好了，等你確認」（只寫幾項驗收全過，不顯示指令參數）；退回 3 次還沒過也會點名。
 - 交付時手機會收到一則「W1222-1 做好了，等你確認」（只有編號，內容不經過 ntfy；位置、每項結束碼、產出雜湊在 `secretary outbox` 和對話裡）。它算進每日 `max_interrupts_per_day`。次數用完或安靜時段先等著；等待中若晨報或晚間收尾已經列出它，或你已經接受，就不另外推。`deliver` 記下後當掉也會補推。
 - 「接受」是老闆的話。現在由代理照老闆的回覆執行 `work accept <ID> --ref "<老闆在哪裡說的>"`（`--ref` 必填），紀錄會標成「代理轉述」；還沒有只限老闆本人的通道（手機面板之後補）。
-- 限制：上面的檢查擋得住錯誤、競爭和粗糙的竄改，擋不住能直接寫資料庫或呼叫內部程式的人偽造一整套前後一致的紀錄。主動準備的背景代理本來就會執行 `secretary`（`prep done`、`decide add`），所以目前這些規則是**防失誤，不是防惡意**；要防惡意需要行程或檔案權限的隔離（之後與受限的準備代理一起做，證明的假設 A1）。Windows 上 `.bat`／`.cmd` 會經過 cmd.exe，參數規則和一般程式不同，驗收條件盡量直接呼叫程式。輸出雜湊是對解碼後的文字算的。驗收輸出的最後 300 字會留在紀錄檔裡。
+- 限制：上面的檢查擋得住錯誤、競爭和粗糙的竄改，擋不住能直接寫資料庫或呼叫內部程式的人偽造一整套前後一致的紀錄。受限的準備代理不能執行 `secretary`，但主代理和它的子代理可以，所以對它們來說這些規則是**防失誤，不是防惡意**；要防惡意需要行程或檔案權限的隔離（證明的假設 A1）。Windows 上 `.bat`／`.cmd` 會經過 cmd.exe，參數規則和一般程式不同，驗收條件盡量直接呼叫程式。輸出雜湊是對解碼後的文字算的。驗收輸出的最後 300 字會留在紀錄檔裡。
 
 ```text
 secretary work add "<目標>" --check "<指令>" [--check ...] [--output <檔案>]

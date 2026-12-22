@@ -14,7 +14,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from ai_workbench.doctor.system import System
-from ai_workbench.secretary import backup
+from ai_workbench.secretary import backup, prep_agent
 from ai_workbench.secretary.commitments import CommitmentStore
 from ai_workbench.secretary.config import SecretaryConfig
 from ai_workbench.secretary.model import Item, Urgency
@@ -410,7 +410,11 @@ def decisions(system: System, cfg: SecretaryConfig, now: datetime) -> list[Item]
     for d in store.open():
         options = "／".join(f"{n}. {o}" for n, o in enumerate(d.options, 1))
         detail = f"{options}；推薦：{d.options[d.recommend - 1]}；ID {d.id}"
-        items.append(Item("decision", d.id, d.question, Urgency.INFO, detail=detail))
+        if d.untrusted:  # the brief leaves out an outside item's detail: say it all in the title
+            title = f"{d.question}（{detail}）"
+            items.append(Item("decision", d.id, title, Urgency.INFO, untrusted=True))
+        else:
+            items.append(Item("decision", d.id, d.question, Urgency.INFO, detail=detail))
     broken = store.broken()
     if broken:
         title = f"決定紀錄有 {broken} 行讀不懂，已略過（{cfg.decisions_file}）"
@@ -422,9 +426,25 @@ def preparations(system: System, cfg: SecretaryConfig, now: datetime) -> list[It
     """A preparation that never reported back is said out loud, not silently lost."""
     if not cfg.prep_enabled:
         return []
+    state = PrepState(cfg)
+    data = state.load()
+    if cfg.prep_agent and (why := prep_agent.problem(cfg)):
+        title = f"準備代理的設定不安全，不開始準備：{why}"
+        unsafe = [Item("prep", "agent-settings", title, Urgency.INFO)]
+    else:
+        unsafe = []
+    recent = now - timedelta(days=1)
     return [
-        Item("prep", key, f"準備超過 {cfg.prep_hours:g} 小時沒有回報：{key}", Urgency.INFO)
-        for key, _ in PrepState(cfg).silent(cfg, now)
+        *unsafe,
+        *(
+            Item("prep", key, f"準備超過 {cfg.prep_hours:g} 小時沒有回報：{key}", Urgency.INFO)
+            for key, _ in state.silent(cfg, now)
+        ),
+        *(
+            Item("prep", f"{key}:failed", f"準備沒有完成：{key}（{reason}）", Urgency.INFO)
+            for key, reason in data["failed"].items()
+            if key in data["done"] and datetime.fromisoformat(data["done"][key]) >= recent
+        ),
     ]
 
 

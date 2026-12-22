@@ -6,6 +6,7 @@
 
 ### Added
 
+- 受限的準備代理（ADR 0020，預設關）：`[prep] prep_agent` 指定一個只有 `web_search`、`web_fetch` 的 OpenClaw 代理來寫草稿。開始前檢查它的設定、做完核對它拿到的工具，草稿和決定由祕書程式寫。說明見 `docs/secretary.md`「受限的準備代理」。
 - 每日備份可以上傳（#58，預設關）：`[paths] data_repo` 加 `[backup] backup_push = true`，每天把設定、帳本、故障與祕書紀錄送到私有 repo 的 `laptop` 分支。說明見 `docs/secretary.md`「每日備份」。
 - 每日備份（#58，預設關）：設 `[paths] backup_dir` 後，祕書每天備份工作紀錄、留 14 天，匯出成文字並當場驗證還原得回來。備份只留在這台電腦，不上傳。新指令 `secretary backup`。說明見 `docs/secretary.md`「每日備份」。
 - 代理規則裡「交辦的工作要有證據」那段（`work add`／`verify`／`deliver`）改成一律寫入，不再要先打開 `[prep]`；「等老闆決定的事」仍只在打開時才有（#50、#58）。更新後要重跑 `secretary orders --write`。

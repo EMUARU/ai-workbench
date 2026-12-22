@@ -48,6 +48,7 @@ from ai_workbench.secretary import (
     outbox,
     persona,
     prep,
+    prep_agent,
     push,
     sign_ins,
     watcher,
@@ -386,6 +387,15 @@ def _look_after_pushes(system: System, cfg: SecretaryConfig, stop: threading.Eve
         stop.wait(FLUSH_EVERY_S)
 
 
+def _prepare(system: System, cfg: SecretaryConfig) -> None:
+    try:
+        code, out = run(["prep", "tick"], system, cfg)
+        if code:
+            print(out, file=sys.stderr, flush=True)
+    except Exception as exc:  # noqa: BLE001 - the watcher itself must never die
+        print(f"prep tick failed: {exc!r}", file=sys.stderr, flush=True)
+
+
 def _watch(system: System, cfg: SecretaryConfig) -> None:
     renew = cfg.claude_login_renew and _vendor_on(cfg, "claude")
     if renew:
@@ -396,7 +406,7 @@ def _watch(system: System, cfg: SecretaryConfig) -> None:
         ).start()
     # Its own thread: reading usage can take 10 minutes, and a push should not wait.
     stop = threading.Event()
-    pusher = None
+    pusher = preparer = None
     last_refresh = float("-inf")
     try:
         while True:
@@ -414,11 +424,12 @@ def _watch(system: System, cfg: SecretaryConfig) -> None:
                     print(out, flush=True)
             except Exception as exc:  # noqa: BLE001 - the watcher itself must never die
                 print(f"secretary checkin failed: {exc!r}", file=sys.stderr, flush=True)
-            if cfg.prep_enabled:
-                try:
-                    run(["prep", "tick"], system, cfg)
-                except Exception as exc:  # noqa: BLE001
-                    print(f"prep tick failed: {exc!r}", file=sys.stderr, flush=True)
+            # Its own thread: the restricted agent is waited for, up to half an hour a job.
+            if cfg.prep_enabled and (preparer is None or not preparer.is_alive()):
+                preparer = threading.Thread(
+                    target=_prepare, args=(system, cfg), name="prep", daemon=True
+                )
+                preparer.start()
             if cfg.platform_activity_poll:
                 try:
                     poll_platform_activity(system, cfg)
@@ -586,9 +597,24 @@ def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[in
             return 1, f"[prep] 設定有誤：{exc}"
         started, failed = [], []
         for job in jobs_now:
+            # Asked before every job: the one before may have taken half an hour.
+            if cfg.prep_agent:
+                if not prep_agent.ready(system, cfg):
+                    return 1, "OpenClaw 沒有回應，下次檢查再開始準備"
+                if why := prep_agent.problem(cfg):  # last: asking can take two minutes
+                    return 1, f"準備代理的設定不安全，不開始準備：{why}"
+                now = system.now()
             # Claim first: a second watcher or a manual tick cannot start it twice, and a
             # crash after the handoff leaves it started (named in the brief), not repeated.
             if not state.claim(job.key, now):
+                continue
+            if cfg.prep_agent:  # one at a time, each to its end
+                try:
+                    why = prep_agent.prepare(system, cfg, state, job)
+                except Exception as exc:  # noqa: BLE001 - one bad job must not stop the others
+                    why = f"程式錯誤 {type(exc).__name__}"
+                    state.mark_failed(job.key, why, system.now())
+                (failed if why else started).append(job.key)
                 continue
             try:
                 ok = hand_to_agent(system, cfg, prep.prep_message(job, cfg.self_command))
