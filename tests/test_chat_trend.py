@@ -129,6 +129,17 @@ def test_a_week_far_in_the_future_is_not_a_crash(tmp_path):
     assert main([str(_write(tmp_path, ["9999-W52,1,2,0"]))], TODAY) == 0
 
 
+def test_an_open_quote_is_reported_where_it_starts(tmp_path, capsys):
+    """The quote swallows the rest of the file; the last line is not the wrong one."""
+    good = [f"{w},1,2,0" for w in WEEKS]
+    head = '"week,voluntary_chats,chats,corrections\n'
+    assert main([str(_write(tmp_path, good, head))], TODAY) == 2
+    assert "第 1 行" in capsys.readouterr().err
+    rows = [good[0], f'"{good[1]}', *good[2:]]
+    assert main([str(_write(tmp_path, rows))], TODAY) == 2
+    assert "第 3 行" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("head", ["", "week,chats\n", '"week,voluntary_chats\n', '"week"x,chats\n'])
 def test_a_wrong_header_is_reported_as_line_1(tmp_path, capsys, head):
     assert main([str(_write(tmp_path, [], head))], TODAY) == 2
