@@ -19,7 +19,7 @@
 - **原生 Windows 沒有沙箱。** Claude Code 的沙箱只支援 macOS、Linux、WSL2（[官方文件](https://code.claude.com/docs/en/sandboxing)）。主人的筆電是 Windows，所以那裡只有權限規則、hook 和 GitHub 保護三層。要有沙箱就在 WSL2 裡跑 Claude Code。
 - **所以沒有設 `failIfUnavailable`。** 設了的話，沙箱不能用的環境會拒絕啟動，等於筆電上的 Claude Code 打不開。
 - **Hook 是輔助。** 字串比對可以被繞過（指南 §2.3.2 ③）。目前會處理：多行指令、反斜線續行、`bash -c`／`cmd /c`／`eval`、`$(…)` 與反引號、餵給 shell 的 heredoc；不會處理：變數展開（`b=main; git push origin $b`）、別名、腳本檔裡的指令。真正的保護是登入資料不讓代理拿到、以及 GitHub 的分支保護。`--force-with-lease` 推到自己的分支刻意不擋，交給權限規則問主人（重開已合併的分支要用）；推到 main 照擋。2026-12-19 用 Hypothesis 把已知會擋的指令包進 13 種 shell 寫法（`env`、`sudo`、`&&`、`;`、`||`、子 shell、`if`、`$(…)`、`bash -c`、`eval`…）驗證仍會擋（`tests/test_guard_bypass.py`），找到並修掉兩個繞過：`eval`、`lane --config … on`。
-- **收工檢查是提醒，不是保證。** 紀錄是普通檔案，可以偽造；3 次後會放行；只改 `.md` 不檢查；分開跑部分測試不算完整一次；同一個檔案分段暫存（暫存區、資料夾、main 三個版本都不同）時只看資料夾那一版，暫存的那一版沒測過也不會說。Codex 和雲端 thread 不套用。真正的關卡是 CI。
+- **收工檢查是提醒，不是保證。** 紀錄是普通檔案，可以偽造；3 次後會放行；只改 `.md` 不檢查；分開跑部分測試不算完整一次；同一個檔案分段暫存（暫存區、資料夾、main 三個版本都不同）時只看資料夾那一版，暫存的那一版沒測過也不會說。3 次是同一輪收工裡連續退回的總數，中途改檔或換了原因都不重算。git submodule 換版本不在指紋裡。Codex 和雲端 thread 不套用。真正的關卡是 CI。
 - **禁止清單沒有涵蓋所有會丟修改的指令。** `git checkout -- .`、`git restore`、`git stash drop` 仍照一般權限詢問。
 - **沒有 managed settings。** 指南建議組織用管理端設定讓使用者無法放寬（§2.3.2 ②）。一人專案沒有管理端；主人自己可以在 `.claude/settings.local.json` 放寬，這是有意的。
 - **雲端工作階段不套用這些設定。** Claude Code 在 claude.ai 專案的雲端 thread 不讀 repo 的 `.claude/settings.json`（[官方文件](https://code.claude.com/docs/en/settings#settings-in-cloud-sessions)）；那裡由雲端環境自己的網路與權限規則管。

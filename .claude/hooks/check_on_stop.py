@@ -107,7 +107,8 @@ def _look(root: Path) -> tuple[str, set[str], dict[str, str]]:
     index, commit = _changes(root, "--cached", base), _changes(root, base, "HEAD")
     hidden = {name: how for name, how in commit.items() if name not in folder}
     for name, how in index.items():
-        dropped = how.endswith(" D") and os.path.lexists(root / name)
+        path = root / name  # a folder of that name is a change the tests do see
+        dropped = how.endswith(" D") and (path.is_symlink() or path.is_file())
         if name not in folder or dropped:
             hidden[name] = hidden.get(name, "") + how
     untracked = _git(root, "ls-files", "--others", "--exclude-standard", "-z").split("\0")
@@ -222,7 +223,8 @@ def decide(root: Path, session: str, again: bool) -> tuple[int, str]:
 def main() -> int:
     for stream in (sys.stdin, sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
-            stream.reconfigure(encoding="utf-8")  # Windows consoles default to cp932 etc.
+            # Windows consoles default to cp932 etc.; file names may hold any bytes on Linux.
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
     try:
         event = json.load(sys.stdin)
         root = Path(os.environ.get("CLAUDE_PROJECT_DIR") or event["cwd"])

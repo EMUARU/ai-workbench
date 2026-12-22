@@ -132,6 +132,32 @@ def test_a_file_dropped_from_git_but_left_in_the_folder_is_noticed(
     assert code == 2 and "app.py" in err
 
 
+def test_a_file_replaced_by_a_folder_is_an_ordinary_change(repo, monkeypatch, capsys):
+    (repo / "app.py").unlink()
+    (repo / "app.py").mkdir()
+    (repo / "app.py" / "main.py").write_text("x = 2\n", encoding="utf-8")
+    _git(repo, "add", "-A")
+    hook.record_tests_passed(repo, hook.fingerprint(repo))
+    assert _stop(repo, monkeypatch, capsys)[0] == 0
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="other systems refuse such names")
+def test_a_name_that_is_not_utf_8_can_be_reported(repo):
+    name = os.fsdecode(b"bad\xff.py")
+    (repo / name).write_text("x = 1\n", encoding="utf-8")
+    _git(repo, "add", name)
+    (repo / name).unlink()
+    (repo / "ruff.toml").write_text("", encoding="utf-8")
+    event = json.dumps({"session_id": "s", "cwd": str(repo)})
+    done = subprocess.run(
+        [sys.executable, "-I", str(HOOK)],
+        input=event.encode(),
+        capture_output=True,
+        env={**os.environ, "CLAUDE_PROJECT_DIR": str(repo)},
+    )
+    assert done.returncode == 2 and b"bad\\udcff.py" in done.stderr
+
+
 def test_a_commit_undone_only_in_the_folder_and_the_index_is_noticed(repo, monkeypatch, capsys):
     (repo / "app.py").write_text("x = 2\n", encoding="utf-8")
     _git(repo, "commit", "-qam", "change")
