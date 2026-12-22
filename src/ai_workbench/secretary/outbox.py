@@ -29,6 +29,8 @@ from ai_workbench.secretary.work import Task, WorkStore
 # ntfy shows a message to pollers some seconds after accepting it, and a request we lost
 # sight of may still be on its way: "not there" counts only after this long.
 SETTLE = timedelta(minutes=2)
+# How long one attempt can take when nobody saw it end (the process was killed).
+ATTEMPT = timedelta(seconds=30)
 # ntfy cannot be asked: push again after this long (a replaced push beats a lost one).
 ASK_FOR = timedelta(hours=1)
 NOT_READY = "還在整理。打開後可以問「剛剛有什麼事」"
@@ -107,11 +109,22 @@ def announce_work(cfg: SecretaryConfig, system: System) -> None:
     known = state.pending.keys() | state.sent.keys()
     now = system.now()
     for t in done:
-        if (batch := _work_batch(t)) in known:
-            continue
-        since = datetime.fromisoformat(t.history[-1]["at"])
-        args = (batch, push.work_title(cfg, t.id), _evidence(t), since, now)
-        _edit(cfg, lambda sec, args=args: sec.announce(*args))
+        try:
+            if (batch := _work_batch(t)) in known or t.id in state.carried:
+                continue
+            since = datetime.fromisoformat(t.history[-1]["at"])
+            args = (batch, t.id, push.work_title(cfg, t.id), _evidence(t), since, now)
+            _edit(cfg, lambda sec, args=args: sec.announce(*args))
+        except (ValueError, TypeError, KeyError, IndexError):
+            continue  # one odd record must not hold up the others; the brief lists it
+
+
+def _answered(cfg: SecretaryConfig, tid: str) -> bool:
+    """The owner has already said yes to this work."""
+    try:
+        return WorkStore(cfg.work_file).get(tid).state == "accepted"
+    except (OSError, ValueError, KeyError, sqlite3.Error):
+        return False
 
 
 def tend(cfg: SecretaryConfig, system: System) -> list[str]:
@@ -139,11 +152,19 @@ def flush(cfg: SecretaryConfig, system: System) -> list[str]:
 
 
 def _push_one(cfg: SecretaryConfig, system: System, batch: str) -> bool:
-    info = _load(cfg).pending.get(batch)
-    if info is None:
+    # Looked up again for each one: the pushes before it took time, and quiet hours may
+    # have begun.
+    state = _load(cfg)
+    info = state.pending.get(batch)
+    if info is None or batch not in Secretary(cfg, state).due(system.now()):
+        return False
+    if info.get("work") and _answered(cfg, info["work"]):
+        _edit(cfg, lambda sec: sec.cancel(batch, "老闆已經確認"))
         return False
     if info.get("push_at"):  # an earlier attempt ended without an answer
-        waited = system.now() - datetime.fromisoformat(info["push_at"])
+        began = datetime.fromisoformat(info["push_at"])
+        ended = datetime.fromisoformat(info["push_end"]) if "push_end" in info else began + ATTEMPT
+        waited = system.now() - ended
         there = push.has(cfg, batch, datetime.fromisoformat(info["push_first"]))
         if there:
             return _edit(cfg, lambda sec: sec.pushed(batch, system.now()))
@@ -156,13 +177,17 @@ def _push_one(cfg: SecretaryConfig, system: System, batch: str) -> bool:
     if answer == push.ACCEPTED:
         return _edit(cfg, lambda sec: sec.pushed(batch, system.now()))
     if answer == push.REFUSED:
-        _edit(cfg, lambda sec: sec.push_refused(batch))
+        _edit(cfg, lambda sec: sec.push_refused(batch, system.now()))
+    else:
+        _edit(cfg, lambda sec: sec.push_unanswered(batch, system.now()))
     return False
 
 
 def _stage(info: dict) -> str:
     if info.get("accepted_at"):
         return "ntfy 已接受推播"
+    if info.get("cancelled"):
+        return f"不用推播了（{info['cancelled']}）"
     if info.get("push_at"):
         return "推播送出過，還不確定有沒有收到"
     if info.get("result_at"):
@@ -171,9 +196,14 @@ def _stage(info: dict) -> str:
 
 
 def show(cfg: SecretaryConfig, last: int) -> str:
-    """Recent batches, newest first: how far each one got, and what it said."""
+    """Recent batches, last rung first: how far each one got, and what it said."""
     state = _load(cfg)
-    rows = sorted((state.sent | state.pending).items(), key=lambda kv: kv[1]["at"], reverse=True)
+    # What rang last comes first: that is what the owner is asking about.
+    rows = sorted(
+        (state.sent | state.pending).items(),
+        key=lambda kv: kv[1].get("accepted_at") or kv[1].get("push_at") or kv[1]["at"],
+        reverse=True,
+    )
     out = []
     for batch, info in rows[:last]:
         out.append(f"## {batch}：{_stage(info)}")

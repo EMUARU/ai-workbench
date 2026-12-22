@@ -335,6 +335,7 @@ def _step(tasks: dict[str, Task], ev: dict) -> None:
         t.history.append({"to": "running", "at": at, "why": str(ev.get("why", ""))})
     elif op == "deliver":
         _need(t.state == "verified", f"現在是 {t.state}，不能交付")
+        _need(_aware(at), "時間要帶時區")
         where = ev.get("where")
         _need(isinstance(where, str) and bool(where), "沒有交付位置")
         same = where == t.output and ev.get("digest") == t.digest
