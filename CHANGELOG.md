@@ -6,10 +6,11 @@
 
 ### Added
 
-- 每輪聊天自動選模型（#88，預設關閉）：`router.hints` 在每次讀完額度後寫 `route-hints.json`，OpenClaw 外掛 `plugins/per-turn-router` 依它換這一輪的模型。讀數不明不換、主人選過的模型不動、選到的模型掛掉會退回原本的並冷卻 15 分鐘。`scripts/e2e_per_turn.py` 用真的 OpenClaw 加假模型測整條路徑。說明見 `docs/router-per-turn.md`。
+- 端到端驗收情境 `docs/acceptance/phone-handoff-e2e.md`：手機交辦 → 斷線、重啟 Gateway／Orca／祕書 → 團隊做完 → 手機收到可核對的成果；分兩段：先跑一次不注入故障的真實交付（看成果有沒有被採用、主人付出多少力氣，由紀錄整理），#58 修好、Orca 試用通過後再跑故障驗收；標出哪些步驟要主人在筆電前（#50）。
 - 換廠商不必改程式：`secretary.toml` 的 `[vendors.<id>]` 可以停用、啟用或新增一家，用量總表、額度讀取、登入檢查和桌面登入選單都照它。內建 Gemini，預設關閉。說明見 `docs/vendors.md`。
 - AI 登入失效提醒：Claude 到期前每天推播一次；ChatGPT、Codex、Muse 連續 3 次檢查失敗就推播。桌面捷徑 `scripts/windows/ai-relogin.ps1` 可重新登入四種工具。說明見 `docs/usage.md`。
 - 祕書每小時從官方 `muse usage --json` 讀 Muse 的 5 小時與每週額度（#65）。視窗還沒用過、讀數過舊或已過重設時間時記為不明，不當成 0%。
+- 每輪聊天自動選模型（#88，預設關閉）：`router.hints` 在每次讀完額度後寫 `route-hints.json`，OpenClaw 外掛 `plugins/per-turn-router` 依它換這一輪的模型。讀數不明不換、主人選過的模型不動、選到的模型掛掉會退回原本的並冷卻 15 分鐘。`scripts/e2e_per_turn.py` 用真的 OpenClaw 加假模型測整條路徑。說明見 `docs/router-per-turn.md`。
 - `docs/router-per-turn.md`（#88）：每輪對話經 OpenClaw `before_model_resolve` 走分派規則的研究。結論是自己寫薄外掛、讀 `router` 先寫好的檔案；證明不用過期讀數、延遲有上限（要設 hook 逾時，預設沒有）、出錯回到原模型、不進付費通道；列出筆電要確認的四件事。
 - `docs/usage.md` 新增「OpenUsage 的讀法能不能搬」（#79）：Claude、ChatGPT 不搬，Muse 值得搬但要先在筆電確認 token；搬的時候金鑰不落地、缺的窗口記成不明；Claude 用量端點每小時約 30 次的讀取上限與設定下限。
 - 祕書打擾次數寫成上限並加性質測試（`docs/secretary.md`「打擾的上限」）：一天最多 48 次、安靜時段只推非常緊急、沒確認的事每 120 分鐘才重推（一晚最多 5 次）。修正：同一件事重複出現時會推兩行並擠掉別的事，現在只佔一格。
@@ -51,6 +52,7 @@
 
 ### Fixed
 
+- ADR 0020 狀態由 Proposed 改為 Accepted：決定與實作（#93、#95、#100–#102）主人已同意合併，表頭與 ADR 索引之前沒跟上。
 - 自我修復不再多開一份 Gateway：登入後先等 Gateway 自己的開機啟動項（`boot_grace_s`），啟動前先確認沒有監督程式在跑，並改用 OpenClaw 的隱藏啟動檔（`gateway_launcher`）。之前開機時會多出第二份監督程式，每 33 秒跳出一個終端機視窗。
 - 筆電實測找到的問題：`scopes render` 補上 `agents.defaults.systemAgent`（兩個代理時 OpenClaw 需要）並讓一般代理用關鍵字搜尋；`scopes scan`／`audit` 在日文或中文編碼的 Windows 不再因字元當掉；`audit` 讀不到設定時說出 OpenClaw 的原因，不再誤報「沒有代理」。文件補上：Claude Code 要新版、Gateway 執行中不能用 `--method cli` 登入、`memory index` 要在 Gateway 停止時跑；拒答評測寫上 ChatGPT 實測結果。
 - 移除誤提交的執行狀態檔 `secretary-state/usage-refresh.txt`（#32 時測試寫進 repo），測試改在暫存資料夾執行，`.gitignore` 擋 `secretary-state/`、`doctor-state/` 與 OpenClaw 記憶檔。

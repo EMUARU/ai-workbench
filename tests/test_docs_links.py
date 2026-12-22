@@ -9,7 +9,9 @@ DOCS = Path(__file__).resolve().parents[1] / "docs"
 LINK = re.compile(r"\]\((?!https?://|#)([^)#]+)")
 
 
-@pytest.mark.parametrize("name", ["ai-usage-log.md", "incident-response.md"])
+@pytest.mark.parametrize(
+    "name", ["ai-usage-log.md", "incident-response.md", "acceptance/phone-handoff-e2e.md"]
+)
 def test_relative_links_resolve(name):
     path = DOCS / name
     broken = [
