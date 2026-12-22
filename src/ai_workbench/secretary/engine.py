@@ -37,6 +37,7 @@ from ai_workbench.secretary.model import Item, Urgency
 
 TOLD_KEEP_DAYS = 14
 BRIEF_ROWS_PER_SOURCE = 15
+REFUSALS_TO_LET_GO = 4  # of a brief's push, about 14 minutes: its work then rings by itself
 
 SOURCE_TITLES = {
     "decision": "等你決定（已準備好）",
@@ -69,7 +70,7 @@ def _batch_ok(info: object) -> bool:
     lists = info.get("lists", [])
     if not (isinstance(lists, list) and all(isinstance(tid, str) for tid in lists)):
         return False
-    if not isinstance(info.get("work", ""), str):
+    if not isinstance(info.get("work", ""), str) or type(info.get("refusals", 0)) is not int:
         return False
     times = ("result_at", "push_at", "push_first", "push_end", "retry_at", "accepted_at")
     if not all(_time_ok(info[k]) for k in times if k in info):
@@ -178,6 +179,8 @@ class Secretary:
         for batch, info in list(self.state.pending.items()):
             if info.get("title") and push.enabled(self.cfg):
                 continue  # owes a push: it ends only when that push is accepted
+            if info.get("work"):  # push is off, and there is no chat reply to count instead
+                continue  # rings once push is back on, unless the owner has said yes by then
             if now - datetime.fromisoformat(info["at"]) <= limit:
                 continue
             if info.get("result_at"):  # push was turned off after the reply was saved
@@ -250,12 +253,6 @@ class Secretary:
         for fp in info["fps"]:
             self.state.told[fp] = stamp
         self.state.sent[batch] = info
-        lists = info.get("lists", [])
-        for tid in [*lists, info["work"]] if info.get("work") else lists:
-            self.state.carried.setdefault(tid, stamp)
-        for other, owed in list(self.state.pending.items()):
-            if owed.get("work") in lists:
-                self.cancel(other, f"{batch} 已經列出")
         return len(info["fps"])
 
     # -- the phone push a batch owes (#58) -------------------------------------
@@ -267,7 +264,8 @@ class Secretary:
             "title": title,
             "priority": priority,
             "material": material,
-            # Allowed out during quiet hours: what the check-in rules let through then.
+            # Allowed out during quiet hours: what the check-in rules let through then, and
+            # anything very urgent, also when the normal budget paid for it (outbox.md).
             "night": priority >= 5 or info.get("kind") == "critical",
         }
 
@@ -305,14 +303,20 @@ class Secretary:
 
     def carry_work(self, brief: str, items: list[Item]) -> None:
         """The armed ``brief`` shows these. Finished work among them waits: once the brief
-        rings it needs no push of its own (``ack``); if the brief is replaced or dropped,
+        rings it needs no push of its own (``pushed``); if the brief is replaced or dropped,
         its list goes with it and the work rings after all."""
         rows = _brief_rows(items).get("work", [])[:BRIEF_ROWS_PER_SOURCE]
         self.state.pending[brief]["lists"] = [i.key for i in rows]
 
     def _listed(self) -> set[str]:
-        """Work shown by a brief that still has to ring."""
-        return {tid for info in self.state.pending.values() for tid in info.get("lists", [])}
+        """Work shown by a brief that still has to ring. A brief that ntfy keeps refusing
+        no longer holds up its work."""
+        return {
+            tid
+            for info in self.state.pending.values()
+            if info.get("refusals", 0) < REFUSALS_TO_LET_GO
+            for tid in info.get("lists", [])
+        }
 
     def cancel(self, batch: str, why: str) -> None:
         """The push is no longer needed."""
@@ -368,7 +372,7 @@ class Secretary:
         info = self.state.pending.get(batch)
         if info is None or batch not in self.due(now):  # quiet hours may just have begun
             return False
-        info["push_at"] = now.isoformat(timespec="seconds")
+        info["push_at"] = now.isoformat()  # exact: the wait before a retry counts from it
         info.setdefault("push_first", info["push_at"])
         info.pop("push_end", None)
         return True
@@ -394,8 +398,15 @@ class Secretary:
         info = self.state.pending.get(batch) or self.state.sent.get(batch)
         if info is None:
             return False
-        info["accepted_at"] = now.isoformat(timespec="seconds")
+        stamp = info["accepted_at"] = now.isoformat(timespec="seconds")
         self.ack(batch, now)
+        # Only a push that rang counts for work, for good: its own, or a brief's.
+        lists = info.get("lists", [])
+        for tid in [*lists, info["work"]] if info.get("work") else lists:
+            self.state.carried.setdefault(tid, stamp)
+        for other, owed in list(self.state.pending.items()):
+            if owed.get("work") in lists:
+                self.cancel(other, f"{batch} 已經列出")
         return True
 
     def _budget(self, fresh: list[Item], now: datetime) -> tuple[list[Item], str]:

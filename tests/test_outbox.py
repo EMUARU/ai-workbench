@@ -937,6 +937,44 @@ def test_the_push_thread_is_started_again_and_ends_with_the_watcher(cfg, ntfy, m
     assert len(stops) == 2 and stops[-1].is_set()  # started again once, then told to end
 
 
+def test_the_wait_after_a_killed_attempt_is_not_a_second_short(cfg, ntfy, monkeypatch):
+    """Nobody saw the attempt end: 30 s for it, then two minutes, from its exact start."""
+    batch = _checkin(cfg, Sys())["batch"]
+    began = NOON + MIN + timedelta(seconds=0.9)
+
+    class Killed(BaseException):
+        pass
+
+    def dies(*a):
+        raise Killed
+
+    monkeypatch.setattr(push, "SEND", dies)
+    with pytest.raises(Killed):
+        run(["reply", batch], Sys(began), cfg)
+    monkeypatch.setattr(push, "SEND", ntfy.send)
+    assert outbox.flush(cfg, Sys(began + timedelta(seconds=149.5))) == []
+    assert outbox.flush(cfg, Sys(began + timedelta(seconds=150))) == [batch]
+
+
+@pytest.mark.parametrize("urgency, rings", [("CRITICAL", 1), ("URGENT", 0)])
+def test_only_the_very_urgent_rings_at_night_on_the_normal_budget(cfg, ntfy, urgency, rings):
+    """Stated in outbox.md: the critical budget is used up, and the push slips past 23:00."""
+    cfg.max_critical_per_day = 0
+    late = datetime(2026, 12, 11, 14, 58, tzinfo=UTC)  # 22:58 Taipei
+    item = engine.Item("platform", "x", "Gateway 停了", engine.Urgency[urgency])
+
+    def claim(sec):
+        result = sec.checkin([item], late)
+        title, prio = push.checkin_title(1, result["urgent"], result["critical"])
+        sec.arm(result["batch"], title, prio, "")
+        return result["batch"]
+
+    batch = outbox._edit(cfg, claim)
+    assert _state(cfg).pending[batch]["kind"] == "normal"
+    outbox.flush(cfg, Sys(late + 12 * MIN))
+    assert len(ntfy.got) == rings
+
+
 # --- found in the recheck of #111 -----------------------------------------------
 
 
@@ -1046,3 +1084,40 @@ def test_a_brief_dropped_with_push_off_does_not_count_as_told(calm, ntfy, monkey
     calm.ntfy_enabled = True
     outbox.tend(calm, Sys(NOON + 202 * MIN))
     assert ["做好了" in m["title"] for m in ntfy.got] == [True]
+
+
+# --- found in the last check of #111 --------------------------------------------
+
+
+def test_work_refused_before_push_was_turned_off_rings_when_it_is_back(calm, ntfy):
+    ntfy.mode = "refuse"
+    _deliver(calm, _verified(calm))
+    ntfy.mode, calm.ntfy_enabled = "ok", False
+    _checkin(calm, Sys(NOON + 200 * MIN))  # past ack_timeout_min
+    assert _state(calm).carried == {} and ntfy.got == []
+    calm.ntfy_enabled = True
+    outbox.tend(calm, Sys(NOON + 202 * MIN))
+    outbox.tend(calm, Sys(NOON + 204 * MIN))
+    assert len(ntfy.got) == 1
+
+
+@pytest.mark.parametrize("announced", [False, True])
+def test_a_brief_ntfy_keeps_refusing_does_not_hold_up_its_work(calm, ntfy, monkeypatch, announced):
+    tid = _verified(calm)
+    ntfy.mode = "refuse"
+    if announced:
+        _deliver(calm, tid)
+    else:
+        _deliver_and_die(calm, tid, NOON, monkeypatch)
+    with monkeypatch.context() as mp:
+        mp.setattr(outbox, "tend", lambda *a: [])
+        run(["brief"], Sys(NOON + MIN), calm)
+    ntfy.mode = "ok"
+
+    def send(url, data, *rest):
+        return 400 if "晨報" in json.loads(data)["title"] else ntfy.send(url, data, *rest)
+
+    monkeypatch.setattr(push, "SEND", send)
+    for k in range(30):
+        outbox.tend(calm, Sys(NOON + (3 + 2 * k) * MIN))
+    assert [m["title"] for m in ntfy.got] == [f"祕書：{tid} 做好了，等你確認"]
