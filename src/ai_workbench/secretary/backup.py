@@ -200,6 +200,7 @@ def _push(system: System, cfg: SecretaryConfig, lines: Path | None) -> str:
             raise BackupError("data_repo 裡沒有要上傳的資料夾")
         for name in present:
             _no_links(repo / name)
+        for name in FOLDERS:  # also one that is gone from the live repo
             if (new / name).exists():
                 shutil.rmtree(new / name)
         # The live repo picks the files: its ignore rules may be local or not committed.
@@ -211,9 +212,9 @@ def _push(system: System, cfg: SecretaryConfig, lines: Path | None) -> str:
             if source.is_file() and ".sqlite3" not in source.name and source.suffix != ".part":
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(source, target)
-        # --force: these folders now hold only what the live repo picked, so the clone's own
+        # --force: the new clone now holds only what the live repo picked, so its own
         # (committed) ignore rules must not drop any of it.
-        git(new, "add", "--all", "--force", "--", *present)
+        git(new, "add", "--all", "--force", "--", ".")
         if lines:
             staged = git(new, "show", f":{inside}", ok=(0, 128))
             if staged.rc or staged.out != lines.read_text(encoding="utf-8"):

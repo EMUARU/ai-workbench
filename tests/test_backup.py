@@ -236,6 +236,16 @@ def test_a_repo_without_the_four_folders_uploads_nothing(cfg, repo, tmp_path):
     assert git(repo, "branch", "--list", "laptop") == ""
 
 
+def test_a_folder_deleted_on_the_laptop_leaves_the_branch(cfg, repo, tmp_path):
+    assert backup.run(Machine(), cfg)[0]
+    (tmp_path / "data" / "config" / "a.toml").unlink()
+    (tmp_path / "data" / "config").rmdir()
+    ok, note = backup.run(Machine(), cfg)
+    assert ok, note
+    files = git(repo, "ls-tree", "-r", "--name-only", "laptop").split("\n")
+    assert files == [".gitignore", "secretary/work-export.jsonl"]
+
+
 def test_an_upload_without_the_work_record_is_a_failure(cfg, repo, tmp_path):
     (tmp_path / "data" / "secretary" / ".gitignore").write_text("*.jsonl\n", encoding="utf-8")
     ok, note = backup.run(Machine(), cfg)
