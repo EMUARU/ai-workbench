@@ -1121,3 +1121,116 @@ def test_a_brief_ntfy_keeps_refusing_does_not_hold_up_its_work(calm, ntfy, monke
     for k in range(30):
         outbox.tend(calm, Sys(NOON + (3 + 2 * k) * MIN))
     assert [m["title"] for m in ntfy.got] == [f"祕書：{tid} 做好了，等你確認"]
+
+
+# --- follow-ups (#58) --------------------------------------------------------------
+
+
+class Stop(BaseException):
+    """What ends the watcher, like Ctrl+C."""
+
+
+def _stop_during_a_push(cfg, ntfy, monkeypatch, finish_after_s=None):
+    """Two pushes are owed; the watcher is told to end while the first is on its way."""
+    for tid in (_verified(cfg), _verified(cfg)):
+        _deliver_and_die(cfg, tid, NOON, monkeypatch)
+    sending, finish = threading.Event(), threading.Event()
+
+    def send(*a):
+        sending.set()
+        assert finish.wait(30)
+        return ntfy.send(*a)
+
+    def end_it(_):
+        assert sending.wait(10)
+        if finish_after_s is not None:
+            threading.Timer(finish_after_s, finish.set).start()
+        raise Stop
+
+    monkeypatch.setattr(push, "SEND", send)
+    monkeypatch.setattr(cli_module, "backup", None)  # its error is caught; keeps this short
+    monkeypatch.setattr(cli_module.time, "sleep", end_it)
+    # Only the push thread pushes here.
+    real = outbox.tend
+
+    def tend(*a, **k):
+        return real(*a, **k) if threading.current_thread().name == "pushes" else []
+
+    monkeypatch.setattr(outbox, "tend", tend)
+    with pytest.raises(Stop):
+        run(["watch"], Sys(), cfg)
+    return finish
+
+
+def test_the_watcher_waits_for_a_push_on_its_way_and_begins_no_other(calm, ntfy, monkeypatch):
+    _stop_during_a_push(calm, ntfy, monkeypatch, finish_after_s=0.3)
+    state = _state(calm)  # read right after the watcher ended
+    assert len(ntfy.got) == 1 and len(state.sent) == 1
+    (left,) = state.pending.values()
+    assert "push_at" not in left  # not begun, so the next watcher just sends it
+
+
+def test_a_stuck_push_does_not_keep_the_watcher_alive(calm, ntfy, monkeypatch):
+    monkeypatch.setattr(cli_module, "STOP_WAIT_S", 0.2)
+    finish = _stop_during_a_push(calm, ntfy, monkeypatch)
+    assert ntfy.got == [] and len(_state(calm).pending) == 2
+    finish.set()
+    for t in threading.enumerate():
+        if t.name == "pushes":
+            t.join(10)
+
+
+@pytest.mark.parametrize("bad", [None, [], ["W1211-1"], "W1211-1", 3])
+def test_an_unreadable_carried_list_does_not_stop_pushes(calm, ntfy, bad):
+    tid = _verified(calm)
+    path = outbox.state_path(calm)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"carried": bad}), encoding="utf-8")
+    _deliver(calm, tid)
+    _watch(calm, NOON + 2 * MIN)
+    assert len(ntfy.got) == 1 and list(_state(calm).carried) == [tid]
+
+
+@pytest.mark.parametrize("bad", [None, 3, "soon", "2026-12-10T12:00:00"])
+def test_an_unreadable_start_time_does_not_silence_finished_work(calm, ntfy, bad):
+    tid = _verified(calm)
+    path = outbox.state_path(calm)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"work_since": bad}), encoding="utf-8")
+    _deliver(calm, tid)
+    _watch(calm, NOON + 2 * MIN)
+    assert len(ntfy.got) == 1
+
+
+def _slow_record(monkeypatch, sys_, until):
+    """Reading the work record ends at ``until``."""
+    real = WorkStore.snapshot
+
+    def snapshot(self):
+        sys_.t = until
+        return real(self)
+
+    monkeypatch.setattr(WorkStore, "snapshot", snapshot)
+
+
+def test_work_announced_after_midnight_is_paid_for_by_the_new_day(calm, ntfy, monkeypatch):
+    calm.quiet_start = calm.quiet_end = "00:00"  # no quiet hours
+    calm.max_interrupts_per_day = 1
+    noon = _verified(calm)
+    _deliver(calm, noon)  # today's one is used
+    late = datetime(2026, 12, 11, 15, 59, 59, tzinfo=UTC)  # 23:59:59 Taipei
+    _deliver_and_die(calm, _verified(calm), NOON, monkeypatch)
+    sys_ = Sys(late)
+    _slow_record(monkeypatch, sys_, late + timedelta(seconds=2))
+    outbox.announce_work(calm, sys_)
+    assert _state(calm).fired == {"2026-12-11": {"normal": 1}, "2026-12-12": {"normal": 1}}
+
+
+def test_work_is_not_announced_when_quiet_hours_began_meanwhile(calm, ntfy, monkeypatch):
+    before = datetime(2026, 12, 11, 14, 59, 59, tzinfo=UTC)  # 22:59:59 Taipei
+    calm.quiet_start = "23:00"
+    _deliver_and_die(calm, _verified(calm), NOON, monkeypatch)
+    sys_ = Sys(before)
+    _slow_record(monkeypatch, sys_, before + timedelta(seconds=2))
+    outbox.announce_work(calm, sys_)
+    assert _state(calm).pending == {} and _state(calm).fired == {}

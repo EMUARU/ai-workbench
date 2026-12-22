@@ -106,13 +106,16 @@ class State:
         if not path.exists():
             return cls()
         data = json.loads(path.read_text(encoding="utf-8"))
+        # Unreadable here means "not told yet" and "start looking now": work may ring a
+        # second time, but it is never kept quiet.
+        carried, since = data.get("carried"), data.get("work_since")
         return cls(
             told=data.get("told", {}),
             pending=_batches(data.get("pending", {})),
             fired=data.get("fired", {}),
             sent=_batches(data.get("sent", {})),
-            carried=data.get("carried", {}),
-            work_since=data.get("work_since", ""),
+            carried=carried if isinstance(carried, dict) else {},
+            work_since=since if _time_ok(since) else "",
         )
 
     def save(self, path: Path) -> None:

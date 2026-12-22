@@ -16,6 +16,7 @@ docs/proofs/outbox.md.
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -100,9 +101,9 @@ def announce_work(cfg: SecretaryConfig, system: System) -> None:
     right after recording the delivery is made up for by the next run."""
     if not push.enabled(cfg):
         return
-    state, now = _load(cfg), system.now()
+    state = _load(cfg)
     if not state.work_since:
-        _edit(cfg, lambda sec: sec.watch_work(now))
+        _edit(cfg, lambda sec: sec.watch_work(system.now()))
     try:
         tasks = WorkStore(cfg.work_file).snapshot().tasks.values()
     except (OSError, ValueError, sqlite3.Error):
@@ -114,8 +115,10 @@ def announce_work(cfg: SecretaryConfig, system: System) -> None:
             if (batch := _work_batch(t)) in known or t.id in state.carried:
                 continue
             since = datetime.fromisoformat(t.history[-1]["at"])
-            args = (batch, t.id, push.work_title(cfg, t.id), _evidence(t), since, now)
-            _edit(cfg, lambda sec, args=args: sec.announce(*args))
+            args = (batch, t.id, push.work_title(cfg, t.id), _evidence(t), since)
+            # The time now, not at the start: reading the record and waiting for the lock
+            # can pass midnight (whose budget pays?) or the start of quiet hours.
+            _edit(cfg, lambda sec, args=args: sec.announce(*args, system.now()))
         except (ValueError, TypeError, KeyError, IndexError):
             continue  # one odd record must not hold up the others; the brief lists it
 
@@ -128,14 +131,20 @@ def _answered(cfg: SecretaryConfig, tid: str) -> bool | None:
         return None
 
 
-def tend(cfg: SecretaryConfig, system: System) -> list[str]:
+def _never() -> bool:
+    return False
+
+
+def tend(cfg: SecretaryConfig, system: System, stopping: Callable[[], bool] = _never) -> list[str]:
     """One look at everything the phone is still owed."""
     announce_work(cfg, system)
-    return flush(cfg, system)
+    return flush(cfg, system, stopping)
 
 
-def flush(cfg: SecretaryConfig, system: System) -> list[str]:
-    """Push everything that is due. Returns the batches ntfy accepted."""
+def flush(cfg: SecretaryConfig, system: System, stopping: Callable[[], bool] = _never) -> list[str]:
+    """Push everything that is due. Returns the batches ntfy accepted.
+
+    Once ``stopping()`` is true no further push begins; the next run sends the rest."""
     if not push.enabled(cfg):
         return []
     if not _load(cfg).pending:
@@ -145,6 +154,8 @@ def flush(cfg: SecretaryConfig, system: System) -> list[str]:
         # One pusher at a time. The system frees this lock when its holder dies.
         with locked(state_path(cfg).with_name("push")):
             for batch in Secretary(cfg, _load(cfg)).due(system.now()):
+                if stopping():
+                    break
                 if _push_one(cfg, system, batch):
                     done.append(batch)
     except TimeoutError:
