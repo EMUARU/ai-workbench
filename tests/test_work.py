@@ -217,12 +217,18 @@ def test_history_survives_a_new_process(cfg):
     assert again.state == "running" and again.executor == "codex"
 
 
-def test_standing_orders_say_done_means_verified(cfg):
+@pytest.mark.parametrize("prep_on", [True, False])
+def test_standing_orders_say_done_means_verified(cfg, prep_on):
+    """The work rules do not depend on prepared work, which is off by default (#50)."""
     from ai_workbench.secretary import orders
 
+    cfg.prep_enabled = prep_on
     text = orders.render(cfg)
     assert "secretary work add" in text and "secretary work verify" in text
     assert "沒有通過 verify 不能說完成" in text
+    assert "secretary work deliver" in text and "secretary work accept" in text
+    assert text.count("### 交辦的工作要有證據") == 1
+    assert ("decide answer" in text) is prep_on
 
 
 # --- GPT review of #101 (F1–F15) ---------------------------------------------
