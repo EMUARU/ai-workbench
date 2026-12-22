@@ -58,6 +58,8 @@ def _row(cells: list[str]) -> Week:
     voluntary, chats, corrections = map(int, counts)
     if voluntary > chats:
         raise ValueError("主動聊天次數不能多過聊天次數")
+    if corrections and not chats:
+        raise ValueError("沒有聊天，不會有更正")
     return Week(monday, name, voluntary, chats, corrections)
 
 
@@ -65,33 +67,43 @@ def read_weeks(path: Path, today: date) -> list[Week]:
     """The finished weeks, oldest first. Raises ValueError naming the wrong line."""
     weeks: dict[date, Week] = {}
     with path.open(encoding="utf-8-sig", newline="") as file:
-        rows = csv.reader(file)
+        rows = csv.reader(file, strict=True)
         if [c.strip() for c in next(rows, [])] != COLUMNS:
             raise ValueError(f"第 1 行要是 {','.join(COLUMNS)}")
-        for cells in rows:
-            if not cells:
-                continue
-            try:
+        try:
+            for cells in rows:
+                if not cells:
+                    continue
                 week = _row(cells)
                 if week.monday in weeks:
                     raise ValueError("這一週寫了兩次")
-            except ValueError as error:
-                raise ValueError(f"第 {rows.line_num} 行：{error}") from None
-            weeks[week.monday] = week
-    return [w for day, w in sorted(weeks.items()) if day + timedelta(days=7) <= today]
+                weeks[week.monday] = week
+        except csv.Error:
+            raise ValueError(f"第 {rows.line_num} 行：引號或格式不對") from None
+        except ValueError as error:
+            raise ValueError(f"第 {rows.line_num} 行：{error}") from None
+    return [w for day, w in sorted(weeks.items()) if day <= _last_finished(today)]
+
+
+def _last_finished(today: date) -> date:
+    """The Monday of the last week that is over."""
+    return today - timedelta(days=today.weekday() + 7)
 
 
 def _rate(corrections: int, chats: int) -> str:
     return f"{corrections / chats:.2f}" if chats else "不明"
 
 
-def compare(weeks: list[Week]) -> Trend:
-    """Compare the last 4 weeks with the 4 before. A missing week is not a zero."""
+def compare(weeks: list[Week], today: date) -> Trend:
+    """Compare the last 4 weeks with the 4 before. A missing week is not a zero, and old
+    data says nothing about now."""
+    end = _last_finished(today)
     last = weeks[-2 * WINDOW :]
-    if len(last) < 2 * WINDOW or last[-1].monday - last[0].monday != timedelta(
-        weeks=2 * WINDOW - 1
-    ):
-        return Trend(lines=[f"還不能比：要有連續 {2 * WINDOW} 個完整的週，中間不能缺"])
+    wanted = [end - timedelta(weeks=k) for k in reversed(range(2 * WINDOW))]
+    if [w.monday for w in last] != wanted:
+        year, week, _ = end.isocalendar()
+        why = f"要有到 {year}-W{week:02} 為止連續 {2 * WINDOW} 個完整的週，中間不能缺"
+        return Trend(lines=[f"還不能比：{why}"])
     old, new = last[:WINDOW], last[WINDOW:]
     voluntary = [sum(w.voluntary for w in part) for part in (old, new)]
     chats = [sum(w.chats for w in part) for part in (old, new)]
@@ -122,7 +134,8 @@ def main(argv: list[str] | None = None, today: date | None = None) -> int:
         print("用法：python -m ai_workbench.evals.trend <每週次數.csv>", file=sys.stderr)
         return 2
     try:
-        trend = compare(read_weeks(Path(args[0]), today or date.today()))
+        today = today or date.today()  # this computer's own date
+        trend = compare(read_weeks(Path(args[0]), today), today)
     except OSError as error:
         print(f"讀不到檔案（{type(error).__name__}）", file=sys.stderr)
         return 2

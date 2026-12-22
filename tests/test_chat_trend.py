@@ -26,7 +26,7 @@ def _eight(before, after):
 
 
 def _alerts(tmp_path, before, after):
-    return compare(read_weeks(_write(tmp_path, _eight(before, after)), TODAY)).alerts
+    return compare(read_weeks(_write(tmp_path, _eight(before, after)), TODAY), TODAY).alerts
 
 
 def test_a_steady_month_has_no_alert_and_shows_both_means(tmp_path, capsys):
@@ -76,13 +76,29 @@ def test_the_week_that_is_not_over_does_not_count(tmp_path):
 def test_only_the_last_eight_weeks_count_across_a_new_year(tmp_path):
     names = ["2026-W01", *(f"2026-W{n}" for n in range(47, 54)), "2027-W01"]  # 2026 has W53
     rows = [f"{w},{9 if k == 0 else 1},9,0" for k, w in enumerate(names)]
-    result = compare(read_weeks(_write(tmp_path, rows), date(2027, 1, 20)))
+    result = compare(read_weeks(_write(tmp_path, rows), date(2027, 1, 13)), date(2027, 1, 13))
     assert result.enough and result.alerts == []
 
 
-@pytest.mark.parametrize("missing", [0, 3, 6])
+def test_a_busy_week_weighs_more_than_a_quiet_one(tmp_path):
+    before = [(5, 10, 2)] * 4
+    # 5 corrections in 31 chats is 0.16; the mean of the weekly rates would be 0.55
+    after = [(5, 1, 1), (5, 1, 1), (5, 10, 1), (5, 19, 2)]
+    rows = [f"{w},{min(v, c)},{c},{x}" for w, (v, c, x) in zip(WEEKS, before + after, strict=True)]
+    alerts = compare(read_weeks(_write(tmp_path, rows), TODAY), TODAY).alerts
+    assert not any("更正率" in a for a in alerts)
+
+
+def test_old_data_does_not_alert(tmp_path, capsys):
+    rows = [f"2026-W{n},{10 if n < 27 else 1},10,0" for n in range(23, 31)]
+    assert main([str(_write(tmp_path, rows))], TODAY) == 0
+    out = capsys.readouterr().out
+    assert "還不能比" in out and "2026-W51" in out and "提醒" not in out
+
+
+@pytest.mark.parametrize("missing", [1, 4, 7])  # nine weeks, so eight are left
 def test_a_missing_week_is_not_taken_for_zero(tmp_path, capsys, missing):
-    rows = _eight((10, 10, 2), (5, 10, 2))
+    rows = ["2026-W43,10,10,2", *_eight((10, 10, 2), (5, 10, 2))]
     del rows[missing]
     assert main([str(_write(tmp_path, rows))], TODAY) == 0
     out = capsys.readouterr().out
@@ -100,11 +116,17 @@ def test_a_missing_week_is_not_taken_for_zero(tmp_path, capsys, missing):
         "2026-W51,1,1.5,0",
         "2025-W53,1,2,0",  # 2025 has no week 53
         "2026-51,1,2,0",
+        "2026-W51,0,0,5",  # corrections without a chat
+        '2026-W51,1,2,"0',  # a quote that never closes
     ],
 )
 def test_a_wrong_row_is_reported_with_its_line(tmp_path, capsys, row):
     assert main([str(_write(tmp_path, ["2026-W50,1,2,0", row]))], TODAY) == 2
     assert "第 3 行" in capsys.readouterr().err
+
+
+def test_a_week_far_in_the_future_is_not_a_crash(tmp_path):
+    assert main([str(_write(tmp_path, ["9999-W52,1,2,0"]))], TODAY) == 0
 
 
 def test_a_repeated_week_a_wrong_header_or_no_file_is_an_error(tmp_path, capsys):
