@@ -16,7 +16,8 @@
       "Bash(git push --force *)",
       "Bash(git push -f *)",
       "Bash(git reset --hard*)",
-      "Bash(git clean*)",
+      "Bash(git clean)",
+      "Bash(git clean *)",
       "Bash(python -m ai_workbench.router.lane on*)",
       "Bash(python -m ai_workbench.router.lane * on*)"
     ],

@@ -7,7 +7,7 @@
 ### Added
 
 - 額度可讀性檢查（ADR 0022，#79）：`python -m ai_workbench.router.readability` 列出每家最近 3 天讀到幾次額度。兩家以上讀不穩時，平台不自己派雲端工作，只給建議；恢復後自動解除。`[dispatch] advisory` 與 `[readability]` 可調。讀額度的預設間隔從 60 改成 30 分鐘，補上原本約 9% 時間沒有可用讀數的空檔。設定檔自己寫了 `usage_refresh_min = 60` 的要改成 30 或刪掉那一行。帳本多一欄 `refresh`，第一次寫入時自動補上。
-- Claude Code 收工檢查與更嚴的禁止清單（#71）：改了程式但 `ruff` 沒過或還沒完整跑過 `pytest`，Claude 會被退回，最多 3 次；`git reset --hard`、`git clean` 從「先詢問」改成直接禁止。說明見 `docs/agent-permissions.md`。
+- Claude Code 收工檢查與更嚴的禁止清單（#71）：改了程式但 `ruff` 沒過或還沒完整跑過 `pytest`，Claude 會被退回，最多 3 次；`git reset --hard`、`git clean` 從「先詢問」改成直接禁止。說明見 `docs/agent-permissions.md`。改動只在 git 裡（暫存區或 commit）、資料夾裡還是舊版時也會被退回；`git clean` 的規則不再誤擋 `git cleanup` 這類名字。
 - 受限的準備代理（ADR 0020，預設關）：`[prep] prep_agent` 指定一個只有 `web_search`、`web_fetch` 的 OpenClaw 代理來寫草稿。開始前檢查它的設定、做完核對它拿到的工具，草稿和決定由祕書程式寫。說明見 `docs/secretary.md`「受限的準備代理」。
 - 每日備份可以上傳（#58，預設關）：`[paths] data_repo` 加 `[backup] backup_push = true`，每天把設定、帳本、故障與祕書紀錄送到私有 repo 的 `laptop` 分支。說明見 `docs/secretary.md`「每日備份」。
 - 每日備份（#58，預設關）：設 `[paths] backup_dir` 後，祕書每天備份工作紀錄、留 14 天，匯出成文字並當場驗證還原得回來。備份只留在這台電腦，不上傳。新指令 `secretary backup`。說明見 `docs/secretary.md`「每日備份」。
@@ -65,6 +65,7 @@
 
 ### Fixed
 
+- 晚間收尾不再誤報「準備代理的設定不安全」：OpenClaw 會替它啟動的程式設 `OPENCLAW_STATE_DIR`，值就是平常的資料夾時不算換了設定檔；指到別處、換了家目錄或設定組仍然不開始準備。
 - ADR 0020 狀態由 Proposed 改為 Accepted：決定與實作（#93、#95、#100–#102）主人已同意合併，表頭與 ADR 索引之前沒跟上。
 - 自我修復不再多開一份 Gateway：登入後先等 Gateway 自己的開機啟動項（`boot_grace_s`），啟動前先確認沒有監督程式在跑，並改用 OpenClaw 的隱藏啟動檔（`gateway_launcher`）。之前開機時會多出第二份監督程式，每 33 秒跳出一個終端機視窗。
 - 筆電實測找到的問題：`scopes render` 補上 `agents.defaults.systemAgent`（兩個代理時 OpenClaw 需要）並讓一般代理用關鍵字搜尋；`scopes scan`／`audit` 在日文或中文編碼的 Windows 不再因字元當掉；`audit` 讀不到設定時說出 OpenClaw 的原因，不再誤報「沒有代理」。文件補上：Claude Code 要新版、Gateway 執行中不能用 `--method cli` 登入、`memory index` 要在 Gateway 停止時跑；拒答評測寫上 ChatGPT 實測結果。
