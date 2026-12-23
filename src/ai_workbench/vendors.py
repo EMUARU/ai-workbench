@@ -208,6 +208,11 @@ def _status(vendor: Vendor, rc: int, text: str) -> str:
     return OK if rc == 0 and said_so else UNKNOWN
 
 
+def _label(cmd: list[str]) -> str:
+    """How the ledger names a command: the program and its first word that is no option."""
+    return " ".join([cmd[0], *[x for x in cmd[1:] if not x.startswith("-")][:1]])
+
+
 def read(system: System, vendor: Vendor, openclaw: str) -> tuple[list[dict], str, str]:
     """Ledger rows, why something is missing ("" if nothing is), and the sign-in status.
 
@@ -220,7 +225,7 @@ def read(system: System, vendor: Vendor, openclaw: str) -> tuple[list[dict], str
         res, why = _run(system, vendor.usage_cmd, openclaw)
         if res is not None:
             status = _status(vendor, res.rc, res.out + res.err)
-            cmd = " ".join(vendor.usage_cmd[:2])
+            cmd = _label(vendor.usage_cmd)
             if status == FAILED:
                 why = f"{vendor.short} 登入已失效"
             elif res.rc != 0:
@@ -374,7 +379,7 @@ def readings(vendor: Vendor, text: str, now: datetime) -> tuple[list[dict], str]
                 "purpose": "daily",
                 "used_pct": f"{pct:g}",
                 "reset_at": reset.isoformat(timespec="minutes"),
-                "source": " ".join(vendor.usage_cmd[:2]),
+                "source": _label(vendor.usage_cmd),
             }
         )
     missing = [w for w in vendor.windows if w not in {r["window"] for r in rows}]

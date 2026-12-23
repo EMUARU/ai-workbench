@@ -69,7 +69,7 @@ def test_not_run_while_openclaw_reads_claude_79(refresh):
 @pytest.mark.parametrize("openclaw_out", [openclaw("openai"), None])
 def test_fills_in_when_openclaw_has_no_claude_79(refresh, openclaw_out):
     got, ran, _ = refresh(openclaw_out, lines())
-    assert got == {("5h", "100", "claude -p"), ("weekly", "33", "claude -p")}
+    assert got == {("5h", "100", "claude /usage"), ("weekly", "33", "claude /usage")}
     assert len(ran) == 1
 
 
@@ -84,7 +84,7 @@ def test_no_report_is_unverified_never_zero_79(refresh, out):
 
 def test_a_failed_command_is_unverified_79(refresh):
     got, _, note = refresh(openclaw("openai"), lines(), rc=1)
-    assert {p for _, p, _ in got} == {"unverified"} and "claude -p" in note
+    assert {p for _, p, _ in got} == {"unverified"} and "claude /usage" in note
 
 
 def test_a_missing_window_is_unverified_79(refresh):
@@ -95,7 +95,7 @@ def test_a_missing_window_is_unverified_79(refresh):
 def test_a_model_scoped_row_is_not_the_weekly_limit_79(refresh):
     scoped = {**LIMITS[1], "kind": "weekly_scoped", "percent": 1}
     got, _, _ = refresh(openclaw("openai"), lines([scoped, *LIMITS]))
-    assert ("weekly", "33", "claude -p") in got
+    assert ("weekly", "33", "claude /usage") in got
 
 
 def test_a_model_turn_stops_the_command_for_a_day_79(refresh):
