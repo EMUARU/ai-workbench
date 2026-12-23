@@ -60,7 +60,7 @@ T
 in_box 'chmod +x /usr/bin/tailscale; chmod 777 /fake; install -m 666 /dev/null /fake/tailscale.log; systemd-run -q --unit fake-ntfy python3 /fake/ntfy.py'
 
 proxy=()
-[ -z "${E2E_PROXY:-}" ] || proxy=(-e "https_proxy=$E2E_PROXY" -e "no_proxy=127.0.0.1,localhost" 
+[ -z "${E2E_PROXY:-}" ] || proxy=(-e "https_proxy=$E2E_PROXY" -e "no_proxy=127.0.0.1,localhost"
   -e NODE_EXTRA_CA_CERTS=/fake/ca.crt -e PIP_CERT=/fake/ca.crt -e CURL_CA_BUNDLE=/fake/ca.crt)
 start=$SECONDS
 docker exec "${proxy[@]}" $box bash /opt/ai-workbench/deploy/cloud/install.sh
