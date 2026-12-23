@@ -6,8 +6,10 @@
 
 ### Added
 
-- Claude Code 收工檢查與更嚴的禁止清單（#71）：改了程式但 `ruff` 沒過或還沒完整跑過 `pytest`，Claude 會被退回，最多 3 次；`git reset --hard`、`git clean` 從「先詢問」改成直接禁止。說明見 `docs/agent-permissions.md`。
+- 額度可讀性檢查（ADR 0022，#79）：`python -m ai_workbench.router.readability` 列出每家最近 3 天讀到幾次額度。兩家以上讀不穩時，平台不自己派雲端工作，只給建議；恢復後自動解除。`[dispatch] advisory` 與 `[readability]` 可調。讀額度的預設間隔從 60 改成 30 分鐘，補上原本約 9% 時間沒有可用讀數的空檔。設定檔自己寫了 `usage_refresh_min = 60` 的要改成 30 或刪掉那一行。帳本多一欄 `refresh`，第一次寫入時自動補上。
+- Claude Code 收工檢查與更嚴的禁止清單（#71）：改了程式但 `ruff` 沒過或還沒完整跑過 `pytest`，Claude 會被退回，最多 3 次；`git reset --hard`、`git clean` 從「先詢問」改成直接禁止。說明見 `docs/agent-permissions.md`。改動只在 git 裡（暫存區或 commit）、資料夾裡還是舊版時也會被退回；`git clean` 的規則不再誤擋 `git cleanup` 這類名字。
 - 受限的準備代理（ADR 0020，預設關）：`[prep] prep_agent` 指定一個只有 `web_search`、`web_fetch` 的 OpenClaw 代理來寫草稿。開始前檢查它的設定、做完核對它拿到的工具，草稿和決定由祕書程式寫。說明見 `docs/secretary.md`「受限的準備代理」。
+- 通知的三個小修正（#58）：祕書背景程序正常結束時等送到一半的推播記下結果（最多 40 秒），不再開始新的；`state.json` 的 `carried`、`work_since` 格式不對時不再擋住工作完成的推播；剛好跨過午夜或安靜時段開始時，用拿到鎖之後的時間算次數；完成的工作照交付先後推播。
 - 每日備份可以上傳（#58，預設關）：`[paths] data_repo` 加 `[backup] backup_push = true`，每天把設定、帳本、故障與祕書紀錄送到私有 repo 的 `laptop` 分支。說明見 `docs/secretary.md`「每日備份」。
 - 每日備份（#58，預設關）：設 `[paths] backup_dir` 後，祕書每天備份工作紀錄、留 14 天，匯出成文字並當場驗證還原得回來。備份只留在這台電腦，不上傳。新指令 `secretary backup`。說明見 `docs/secretary.md`「每日備份」。
 - 代理規則裡「交辦的工作要有證據」那段（`work add`／`verify`／`deliver`）改成一律寫入，不再要先打開 `[prep]`；「等老闆決定的事」仍只在打開時才有（#50、#58）。更新後要重跑 `secretary orders --write`。
@@ -16,6 +18,7 @@
 - 通知不漏也不重複（#58）：祕書先存好代理的回覆，再推播，ntfy 接受了才記為已告知；程式中途被終止會補送，並先問 ntfy 有沒有收過，盡量不重複（少數情況仍可能重複一次）。新指令 `secretary reply`、`secretary outbox`，新設定 `reply_wait_min`。保證與限制見 `docs/proofs/outbox.md`。更新後要重跑 `secretary orders --write`，並重啟背景程序。
 - 談心與查資料的驗收項目 `docs/acceptance/chat-and-research-quality.md` 與 ADR 0021：長期個性契合（從對話紀錄看更正次數與主動聊天次數的 4 週趨勢，不要求每次打分）、不漏掉能改變結論的證據；比較 Orca、Hermes、手機面板等窗口時，除了工程成果（主人付出的力氣算成本），也比談心、查資料，以及主人主動想打開哪個（被通知才開不算、追進度算成本），最後由主人決定留哪個。`ai_workbench.evals.bounds` 算「連續 n 次沒出錯」能證明的失敗率上限（有性質測試）。
 - 評測題目格式加 `kind`（ADR 0021）：工程（預設；填寫完整的舊題目不用改，空白的 repo、commit、prompt 現在會報錯）、查資料（要附關鍵證據的網址、日期與查證日）、談心（固定對話，中途更正一次、之後至少 5 輪）。`for_answerer()` 只給作答模型看得到的部分；`python -m ai_workbench.evals <資料夾>` 檢查整個資料夾的題目。
+- 談心 C2 的 4 週趨勢（ADR 0021）：`python -m ai_workbench.evals.trend <每週次數.csv>` 比較最近 4 週和前 4 週，主動聊天掉一半以上或更正率高 50% 以上就提醒。還沒有自動產生每週次數的腳本。
 - 端到端驗收情境 `docs/acceptance/phone-handoff-e2e.md`：手機交辦 → 斷線、重啟 Gateway／Orca／祕書 → 團隊做完 → 手機收到可核對的成果；分兩段：先跑一次不注入故障的真實交付（看成果有沒有被採用、主人付出多少力氣，由紀錄整理），#58 修好、Orca 試用通過後再跑故障驗收；標出哪些步驟要主人在筆電前（#50）。
 - 換廠商不必改程式：`secretary.toml` 的 `[vendors.<id>]` 可以停用、啟用或新增一家，用量總表、額度讀取、登入檢查和桌面登入選單都照它。內建 Gemini，預設關閉。說明見 `docs/vendors.md`。
 - AI 登入失效提醒：Claude 到期前每天推播一次；ChatGPT、Codex、Muse 連續 3 次檢查失敗就推播。桌面捷徑 `scripts/windows/ai-relogin.ps1` 可重新登入四種工具。說明見 `docs/usage.md`。
@@ -65,6 +68,7 @@
 
 ### Fixed
 
+- 晚間收尾不再誤報「準備代理的設定不安全」：OpenClaw 會替它啟動的程式設 `OPENCLAW_STATE_DIR`，值就是平常的資料夾時不算換了設定檔；指到別處、換了家目錄或設定組仍然不開始準備。
 - ADR 0020 狀態由 Proposed 改為 Accepted：決定與實作（#93、#95、#100–#102）主人已同意合併，表頭與 ADR 索引之前沒跟上。
 - 自我修復不再多開一份 Gateway：登入後先等 Gateway 自己的開機啟動項（`boot_grace_s`），啟動前先確認沒有監督程式在跑，並改用 OpenClaw 的隱藏啟動檔（`gateway_launcher`）。之前開機時會多出第二份監督程式，每 33 秒跳出一個終端機視窗。
 - 筆電實測找到的問題：`scopes render` 補上 `agents.defaults.systemAgent`（兩個代理時 OpenClaw 需要）並讓一般代理用關鍵字搜尋；`scopes scan`／`audit` 在日文或中文編碼的 Windows 不再因字元當掉；`audit` 讀不到設定時說出 OpenClaw 的原因，不再誤報「沒有代理」。文件補上：Claude Code 要新版、Gateway 執行中不能用 `--method cli` 登入、`memory index` 要在 Gateway 停止時跑；拒答評測寫上 ChatGPT 實測結果。

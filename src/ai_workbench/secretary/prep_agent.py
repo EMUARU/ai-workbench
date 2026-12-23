@@ -105,10 +105,17 @@ def problem(cfg: SecretaryConfig) -> str:
     Both the settings file and OpenClaw's copy of the last settings its Gateway accepted
     are checked: an edit can sit in the file for minutes before the Gateway uses it.
     """
-    moved = [k for k in MOVED if os.environ.get(k)]
+    path = config_file()
+    # The Gateway sets OPENCLAW_STATE_DIR to the usual folder for everything it starts.
+    usual = {"OPENCLAW_CONFIG_PATH": path, "OPENCLAW_STATE_DIR": path.parent}
+    moved = [
+        k
+        for k in MOVED
+        if (value := os.environ.get(k))
+        and not (k in usual and _folder(value) == _folder(str(usual[k])))
+    ]
     if moved:
         return f"環境變數 {', '.join(moved)} 讓 OpenClaw 用別的設定檔"
-    path = config_file()
     if why := _agent_problem(path, cfg.prep_agent):
         return why
     why = _agent_problem(path.with_name(path.name + ".last-good"), cfg.prep_agent)

@@ -8,6 +8,17 @@ stop_at_weekly_pct = 70
 stale_hours = 1
 # true = private tasks may only go to the local model (off: private uses cloud subscriptions).
 private_local_only = false
+# Only suggest, never start background work: "auto" = when [readability] says too few vendors
+# can be read, "on" = always, "off" = never. What the owner asks for directly still runs.
+advisory = "auto"
+
+# When a vendor's remaining quota counts as readable (docs/usage.md, ADR 0022).
+# Check yours with: python -m ai_workbench.router.readability --ledger ... --config <this file>
+[readability]
+days = 3              # look at the automatic readings of the last days
+min_share = 0.9       # a vendor read less often than this is unreliable
+min_rounds = 24       # fewer readings than this: no verdict yet
+max_unreliable = 2    # this many unreliable vendors: only suggest
 
 # If a kind of task sent to non-strong accounts needs rework this often (over the last
 # `days`, with at least `min_samples` results), send that kind straight to a strong account.

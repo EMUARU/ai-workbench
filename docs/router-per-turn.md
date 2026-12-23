@@ -26,7 +26,7 @@
 ## 開啟方式
 
 1. `router.toml` 填 `[per_turn]`（範本 `config/templates/router.example.toml`）。
-2. `secretary.toml` 的 `[paths]` 填 `router_config` 和 `route_hints`，並把 `[quota] usage_refresh_min` 改成 30（原因見「空檔」）。
+2. `secretary.toml` 的 `[paths]` 填 `router_config` 和 `route_hints`；`[quota] usage_refresh_min` 維持預設的 30（原因見「空檔」）。
 3. 安裝外掛，照 [`plugins/per-turn-router/README.md`](../plugins/per-turn-router/README.md)。
 
 關掉：`[per_turn] enabled = false`，下次讀額度時生效，在那之前已寫好的檔案仍有效，最久到 `stale_hours`（預設 1 小時）；要立刻生效就跑一次 `python -m ai_workbench.router.hints`，或停用外掛。

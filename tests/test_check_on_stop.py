@@ -97,6 +97,106 @@ def test_tested_change_may_stop_also_after_commit(repo, monkeypatch, capsys):
     assert _stop(repo, monkeypatch, capsys)[0] == 0
 
 
+def _only_staged(repo, name="app.py"):
+    """Stage a change, then put the folder back, so only the index still has it."""
+    path = repo / name
+    before = path.read_bytes() if path.exists() else None
+    path.write_text("x = 2\n", encoding="utf-8")
+    _git(repo, "add", name)
+    if before is None:
+        path.unlink()
+    else:
+        path.write_bytes(before)
+
+
+@pytest.mark.parametrize("committed", [False, True])
+@pytest.mark.parametrize("name", ["app.py", "new.py"])
+def test_a_change_only_in_the_index_is_noticed(repo, monkeypatch, capsys, name, committed):
+    _only_staged(repo, name)
+    if committed:  # the folder still has the old version, so tests cannot see it now either
+        _git(repo, "commit", "-qm", "staged only")
+    hook.record_tests_passed(repo, hook.fingerprint(repo))  # that run saw the old version
+    code, _, err = _stop(repo, monkeypatch, capsys)
+    assert code == 2 and name in err
+
+
+@pytest.mark.parametrize("committed", [False, True])
+def test_a_file_dropped_from_git_but_left_in_the_folder_is_noticed(
+    repo, monkeypatch, capsys, committed
+):
+    _git(repo, "rm", "-q", "--cached", "app.py")  # tests still see app.py, a clone will not
+    if committed:
+        _git(repo, "commit", "-qm", "drop")
+    hook.record_tests_passed(repo, hook.fingerprint(repo))
+    code, _, err = _stop(repo, monkeypatch, capsys)
+    assert code == 2 and "app.py" in err
+
+
+@pytest.mark.parametrize("committed", [False, True])
+def test_a_file_replaced_by_a_folder_is_an_ordinary_change(repo, monkeypatch, capsys, committed):
+    (repo / "app.py").unlink()
+    (repo / "app.py").mkdir()
+    (repo / "app.py" / "main.py").write_text("x = 2\n", encoding="utf-8")
+    _git(repo, "add", "-A")
+    if committed:
+        _git(repo, "commit", "-qm", "folder")
+    hook.record_tests_passed(repo, hook.fingerprint(repo))
+    assert _stop(repo, monkeypatch, capsys)[0] == 0
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="other systems refuse such names")
+def test_a_name_that_is_not_utf_8_can_be_reported(repo):
+    name = os.fsdecode(b"bad\xff.py")
+    (repo / name).write_text("x = 1\n", encoding="utf-8")
+    _git(repo, "add", name)
+    (repo / name).unlink()
+    (repo / "ruff.toml").write_text("", encoding="utf-8")
+    event = json.dumps({"session_id": "s", "cwd": str(repo)})
+    done = subprocess.run(
+        [sys.executable, "-I", str(HOOK)],
+        input=event.encode(),
+        capture_output=True,
+        env={**os.environ, "CLAUDE_PROJECT_DIR": str(repo)},
+    )
+    assert done.returncode == 2 and b"bad\\udcff.py" in done.stderr
+
+
+def test_a_commit_undone_only_in_the_folder_and_the_index_is_noticed(repo, monkeypatch, capsys):
+    (repo / "app.py").write_text("x = 2\n", encoding="utf-8")
+    _git(repo, "commit", "-qam", "change")
+    _git(repo, "checkout", "-q", "origin/main", "--", "app.py")
+    hook.record_tests_passed(repo, hook.fingerprint(repo))
+    code, _, err = _stop(repo, monkeypatch, capsys)
+    assert code == 2 and "app.py" in err
+    _git(repo, "commit", "-qam", "undo")  # now all three agree with main
+    assert _stop(repo, monkeypatch, capsys) == (0, "", "")
+
+
+def test_giving_up_on_a_staged_change_does_not_cover_a_later_one(repo, monkeypatch, capsys):
+    _only_staged(repo)
+    assert [_stop(repo, monkeypatch, capsys, again=n > 0)[0] for n in range(5)] == [2, 2, 2, 0, 0]
+    (repo / "app.py").write_text("x = 3\n", encoding="utf-8")
+    _git(repo, "add", "app.py")
+    (repo / "app.py").write_text("x = 1\n", encoding="utf-8")
+    assert _stop(repo, monkeypatch, capsys)[0] == 2
+
+
+def test_staged_documents_alone_may_stop(repo, monkeypatch, capsys):
+    _only_staged(repo, "notes.md")
+    (repo / "notes.md").write_text("hi\n", encoding="utf-8")
+    assert _stop(repo, monkeypatch, capsys)[0] == 0
+
+
+def test_staging_a_tested_change_or_part_of_it_needs_no_new_run(repo, monkeypatch, capsys):
+    (repo / "app.py").write_text("x = 2\n", encoding="utf-8")
+    _git(repo, "add", "app.py")
+    (repo / "app.py").write_text("x = 2\ny = 3\n", encoding="utf-8")
+    hook.record_tests_passed(repo, hook.fingerprint(repo))
+    assert _stop(repo, monkeypatch, capsys)[0] == 0  # the owner may stage in parts
+    _git(repo, "add", "app.py")
+    assert _stop(repo, monkeypatch, capsys)[0] == 0
+
+
 def test_edit_after_the_test_run_needs_a_new_run(repo, monkeypatch, capsys):
     (repo / "app.py").write_text("x = 2\n", encoding="utf-8")
     hook.record_tests_passed(repo, hook.fingerprint(repo))
@@ -133,6 +233,15 @@ def test_edits_between_tries_cannot_extend_the_three_tries(repo, monkeypatch, ca
         (repo / "app.py").write_text(f"x = {i + 10}\n", encoding="utf-8")
         codes.append(_stop(repo, monkeypatch, capsys, again=i > 0)[0])
     assert codes == [2, 2, 2, 0]
+
+
+def test_a_new_problem_does_not_start_the_count_again(repo, monkeypatch, capsys):
+    (repo / "app.py").write_text("x = 2\n", encoding="utf-8")
+    assert [_stop(repo, monkeypatch, capsys, again=n > 0)[0] for n in range(3)] == [2, 2, 2]
+    hook.record_tests_passed(repo, hook.fingerprint(repo))  # that one is solved
+    monkeypatch.setattr(hook, "lint_problems", lambda root: "app.py:1: F401 unused")
+    code, out, _ = _stop(repo, monkeypatch, capsys, again=True)
+    assert code == 0 and "F401" in json.loads(out)["systemMessage"]
 
 
 def test_sessions_count_their_own_tries(repo, monkeypatch, capsys):
