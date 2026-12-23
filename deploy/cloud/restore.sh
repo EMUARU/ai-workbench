@@ -25,17 +25,25 @@ staged() { if [ "$1" = data ]; then echo "$work/data"; else echo "$state"; fi; }
 
 there() { as_user test -e "$1"; }
 
+put_back() {
+  local d new
+  for d in .openclaw data; do
+    new=$(staged "$d")
+    if ! there "$new"; then as_user mv "$AIW_HOME/$d" "$new" || return; fi  # 不在暫存區，表示已經換上去了
+    if there "$old/$d"; then as_user mv "$old/$d" "$AIW_HOME/$d" || return; fi
+  done
+}
+
 # 還沒換完就停下來：把舊的搬回原位，服務照舊啟動
 finish() {
-  local code=$? d
+  local code=$?
   trap - EXIT
   if [ -n "$swapping" ]; then
     log "還原沒有做完，換回原本的資料"
-    for d in .openclaw data; do
-      new=$(staged "$d")
-      there "$new" || as_user mv "$AIW_HOME/$d" "$new"  # 不在暫存區，表示已經換上去了
-      ! there "$old/$d" || as_user mv "$old/$d" "$AIW_HOME/$d"
-    done
+    put_back || {
+      log "換不回去。原本的資料在 $old，備份展開在 $work，都沒有刪；服務先停著，要人處理"
+      exit 1
+    }
     as_user rmdir "$old" || true
     systemctl restart --no-block aiw-join.service
   fi
