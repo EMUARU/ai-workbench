@@ -10,7 +10,9 @@ state() { tailscale status --json 2>/dev/null | jq -r '.BackendState // empty'; 
 
 if [ "$(state)" != Running ]; then
   log "等主人核准這台主機加入 Tailscale"
-  tailscale up --hostname="${CLOUD_HOSTNAME:-aiw-cloud}" --advertise-tags=tag:aiw-cloud 2>&1 |
+  # --operator 每次都要寫：下面設過之後，重新登入時少寫任何一個現有設定，tailscale up 會拒絕執行
+  tailscale up --hostname="${CLOUD_HOSTNAME:-aiw-cloud}" --advertise-tags=tag:aiw-cloud \
+    --operator="$AIW_USER" 2>&1 |
     while IFS= read -r line; do
       if [[ $line =~ https://login\.tailscale\.com/a/[A-Za-z0-9]+ ]]; then
         until push "雲端主機等你核准" "點開，用平常的 Tailscale 帳號登入，按 Connect" "${BASH_REMATCH[0]}"; do

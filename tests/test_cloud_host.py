@@ -131,7 +131,8 @@ def test_cloud_secretary_settings_load_and_keep_to_this_host():
     assert cfg.usage_refresh_min == 0  # the laptop reads the shared quota
     assert not cfg.data_repo
     for path in (cfg.work_file, cfg.commitments_file, cfg.state_dir, cfg.backup_dir):
-        assert path.startswith("/home/aiw/data/")
+        here = Path(path)  # Windows puts a drive in front
+        assert here.as_posix().removeprefix(here.drive).startswith("/home/aiw/data/")
     who = persona.from_config(cfg)
     assert not who.problems
     assert who.chief == "雲端總管"  # the phone can tell the two hosts apart
@@ -146,6 +147,14 @@ def test_gateway_is_private_and_tools_are_narrowed():
     tools = json.loads((CLOUD / "openclaw.cloud.json").read_text(encoding="utf-8"))["tools"]
     assert tools["elevated"]["enabled"] is False
     assert tools["fs"]["workspaceOnly"] is True
+
+
+def test_signing_in_to_tailscale_again_keeps_every_setting():
+    """`tailscale up` refuses to run when it leaves out a setting made earlier."""
+    join = (CLOUD / "join.sh").read_text(encoding="utf-8")
+    up = re.search(r"\n +tailscale up (.*?)2>&1", join, re.S)[1]
+    kept = re.search(r"\ntailscale set (--\w+)", join)[1]
+    assert kept in up
 
 
 def test_scripts_run_on_linux():
