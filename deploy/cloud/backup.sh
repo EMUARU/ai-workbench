@@ -15,8 +15,13 @@ mkdir "$part"
 
 secretary backup  # 工作紀錄的一致副本；正在寫入的 work.sqlite3 本身不進備份
 quiet openclaw backup create --verify --output "$part/openclaw.tar.gz" --json
-tar -C "$AIW_HOME" --exclude='work.sqlite3*' --exclude='*.lock' --exclude='secretary-state/watch*' \
-  -czf "$part/data.tar.gz" data
+# 打包時剛好有檔案在寫，tar 會回傳 1，那份可能不完整：過幾秒重做，連續 3 次才算失敗
+for try in 1 2 3; do
+  tar -C "$AIW_HOME" --exclude='work.sqlite3*' --exclude='*.lock' --exclude='secretary-state/watch*' \
+    -czf "$part/data.tar.gz" data && break
+  [ "$try" -lt 3 ] || exit 1
+  sleep 5
+done
 (cd "$part" && sha256sum openclaw.tar.gz data.tar.gz >SHA256SUMS)
 mv "$part" "$dest/$name"
 find "$dest" -maxdepth 1 -name 'aiw-2*' | sort | head -n -3 | xargs -r rm -rf

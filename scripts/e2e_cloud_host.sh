@@ -105,6 +105,12 @@ must "重跑不會換掉登入用的 token" "[ \$($key) = $token ]"
 ready='for i in $(seq 60); do curl -fs -m 5 http://127.0.0.1:18789/readyz >/dev/null && break; sleep 5; done'
 in_box "$u secretary commit add 雲端承諾 --due +2d; $u secretary work add 雲端工作 --check true; echo 雲端筆記 | $u tee /home/aiw/.openclaw/workspace/note.txt" >/dev/null
 for _ in 1 2 3 4; do in_box "$u /opt/ai-workbench/deploy/cloud/backup.sh" >/dev/null; sleep 1; done
+# tar 第一次說檔案在變，之後正常；再來每次都說
+in_box "printf '%s\n' '#!/bin/sh' '[ ! -e /home/aiw/.tar-always ] && [ ! -e /home/aiw/.tar-once ] || { rm -f /home/aiw/.tar-once; exit 1; }' 'exec /usr/bin/tar \"\$@\"' >/usr/local/bin/tar; chmod 755 /usr/local/bin/tar; $u touch /home/aiw/.tar-once"
+must "打包時檔案剛好在變會重做" "$u /opt/ai-workbench/deploy/cloud/backup.sh && [ ! -e /home/aiw/.tar-once ]"
+in_box "$u touch /home/aiw/.tar-always"
+must "一直在變就算失敗，不留半包" "n=\$(ls -A /home/aiw/backups); ! $u /opt/ai-workbench/deploy/cloud/backup.sh && [ \"\$(ls -A /home/aiw/backups)\" = \"\$n\" ]"
+in_box 'rm /usr/local/bin/tar /home/aiw/.tar-always'
 must "備份只留最近 3 包" '[ $(ls -d /home/aiw/backups/aiw-2* | wc -l) = 3 ]'
 must "備份只有 aiw 讀得到" '[ $(stat -c %a $(ls -d /home/aiw/backups/aiw-2* | tail -1)) = 700 ]'
 in_box "$u sh -c 'rm -rf /home/aiw/.openclaw/workspace/note.txt /home/aiw/data/secretary; echo 壞掉 >/home/aiw/.openclaw/openclaw.json'"

@@ -1,5 +1,5 @@
 {
-  "agents": { "defaults": { "model": { "primary": "openai/gpt-6-astra" } } },
+  "agents": { "defaults": { "model": { "primary": "openai/gpt-6.2-astra" } } },
   "tools": {
     "elevated": { "enabled": false },
     "fs": { "workspaceOnly": true },
