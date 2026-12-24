@@ -228,6 +228,8 @@ def read(system: System, vendor: Vendor, openclaw: str) -> tuple[list[dict], str
             cmd = _label(vendor.usage_cmd)
             if status == FAILED:
                 why = f"{vendor.short} 登入已失效"
+            elif vendor.line and _pick_line(res.out, vendor.line)[1]:
+                why = _turn_note(vendor)  # also when it failed: the turn was used all the same
             elif res.rc != 0:
                 why = f"{cmd} 逾時" if res.timed_out else f"{cmd} 結束碼 {res.rc}"
             else:
@@ -311,6 +313,10 @@ def _time(value: object) -> datetime | None:
 MODEL_TURN = "用掉了模型回合"
 
 
+def _turn_note(vendor: Vendor) -> str:
+    return f"{vendor.short} 讀額度時{MODEL_TURN}，先停一天"
+
+
 def _pick_line(text: str, key: str) -> tuple[dict | None, bool]:
     """The last JSON line holding ``key``, and whether a line says a model turn was used."""
     found, turn = None, False
@@ -337,7 +343,7 @@ def readings(vendor: Vendor, text: str, now: datetime) -> tuple[list[dict], str]
     if vendor.line:
         data, turn = _pick_line(text, vendor.line)
         if turn:
-            return [], f"{vendor.short} 讀額度時{MODEL_TURN}，先停一天"
+            return [], _turn_note(vendor)
         if data is None:
             return [], f"{vendor.short} 的輸出看不懂"
     else:

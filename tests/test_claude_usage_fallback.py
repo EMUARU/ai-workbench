@@ -107,6 +107,15 @@ def test_a_model_turn_stops_the_command_for_a_day_79(refresh):
     assert not ran and {p for _, p, _ in got} == {"unverified"}
 
 
+def test_a_model_turn_counts_even_when_the_command_fails_79(refresh):
+    """Such as a turn that ends in an error: it was asked as a question all the same."""
+    answer = '{"type": "result", "is_error": true, "num_turns": 1}'
+    _, ran, note = refresh(openclaw("openai"), answer, rc=1)
+    assert len(ran) == 1 and vendors.MODEL_TURN in note
+    _, ran, _ = refresh(openclaw("openai"), lines())
+    assert not ran
+
+
 @pytest.mark.parametrize("providers", [("openai", "anthropic"), ("openai",)])
 def test_the_sign_in_is_still_watched_when_asked_79(tmp_path, monkeypatch, providers):
     """A vendor with a fallback command keeps its sign-in check, whoever gave the numbers."""
