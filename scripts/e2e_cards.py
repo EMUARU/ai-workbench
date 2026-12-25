@@ -24,7 +24,8 @@ from zoneinfo import ZoneInfo
 from e2e_panel_chat import FULL, Phone, Slow, message
 from e2e_per_turn import Lab, seconds
 
-from ai_workbench.panel import cards, server
+from ai_workbench.panel import server
+from ai_workbench.secretary import cards
 from ai_workbench.secretary.commitments import CommitmentStore
 from ai_workbench.secretary.config import SecretaryConfig
 

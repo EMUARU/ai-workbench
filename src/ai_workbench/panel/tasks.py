@@ -12,6 +12,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from ai_workbench.panel.chat import ChatError
+from ai_workbench.secretary import cards
 from ai_workbench.secretary.commitments import CommitmentStore
 from ai_workbench.secretary.config import SecretaryConfig
 
@@ -71,4 +72,5 @@ def change(cfg: SecretaryConfig, body: object, now: datetime) -> dict:
             raise ChatError("bad")
     except KeyError:
         raise ChatError("gone") from None
+    cards.refresh(cfg)
     return {"id": cid}

@@ -17,12 +17,12 @@ Measured on a real OpenClaw 2026.12.10 with a fake model: a session of its own i
 1. **What the owner sees:** spaces (everyday, and one per project), each with one continuous chat. The chief proposes a project when a matter will come up often; the owner never has to file anything.
 2. **What runs behind it:** each card has its own OpenClaw session. The page merges the sessions of a space by time, so it reads as one chat. Splitting is an implementation detail and is never named to the owner.
 3. **A card is an entry of the owner's list**, not a second list. It has a page: goal, decisions, where it stands, what is next, whose turn. The page has a hard size limit; the file keeps every decision.
-4. **A card's session starts from the page**, given by a hook at the end of the instructions and never written into the owner's message. The last page it reads is always the newest, also after a compaction. It is marked as data, not instructions.
+4. **A card's session starts from the page**, given by a hook at the end of the instructions and never written into the owner's message. The page is written again before each message and after every change of the list, so a turn starts from the page as it is then, also one that waited and one after a compaction. It is marked as data, not instructions.
 5. **Where a sentence goes is shown before it is sent** and changed by one tap. The guess is made on the phone from the card that was just talked about and the words in the titles. No model is called for it. In doubt it stays in the space's own chat.
-6. **A space is a border for memory**, not a label. General facts are read everywhere, a project's only in it, linked projects read-only.
+6. **A space is a border for memory**, not a label. General facts are read everywhere, a project's only in it, linked projects read-only. Not built here: an entry only carries the space's name for now.
 
 ## Consequences
 
 - A session per card saves only the conversation, not the fixed part (instructions and tools). The saving on the laptop is still to be measured with real use.
 - A card does not know what was said elsewhere unless it is on its page or in memory. That is the price; the page is what must be kept good, and tests bound its size, not its quality.
-- Built in steps, each its own pull request: the record (this one); sessions and the hook; the page; pinned conclusions and search.
+- Built in steps, each its own pull request: the record (this one); sessions and the hook; the page; pinned conclusions and search; memory per space.

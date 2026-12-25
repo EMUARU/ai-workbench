@@ -21,13 +21,14 @@ import os
 import re
 import time
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from ai_workbench.panel import cards
 from ai_workbench.panel.gateway import SCOPES, STOP, Gateway, GatewayError, Refused
+from ai_workbench.secretary import cards
 from ai_workbench.secretary.config import SecretaryConfig
 
 TOKEN_ENV = "OPENCLAW_GATEWAY_TOKEN"  # noqa: S105 - the variable's name
@@ -312,6 +313,17 @@ class _One:
         yield "say", self.tag({"run": run, "add": add, "anew": not grows})
 
 
+@contextmanager
+def _spared(one: _One) -> Iterator[None]:
+    """A card whose conversation the Gateway refuses is left out; the rest goes on."""
+    try:
+        yield
+    except Refused:
+        if not one.card:
+            raise
+        one.stale = False
+
+
 def follow(cfg: SecretaryConfig, shown: int = SHOWN) -> Iterator[tuple[str, dict] | None]:
     """("talk", whole picture), ("say", new words) as they come, None as a heartbeat.
 
@@ -331,12 +343,16 @@ def follow(cfg: SecretaryConfig, shown: int = SHOWN) -> Iterator[tuple[str, dict
                 look = now + LOOK_S if cfg.panel_cards else float("inf")
                 for card in ["", *(cards.talked(cfg) if cfg.panel_cards else [])]:
                     if (key := cards.key(cfg, card)) not in ones:
-                        gw.call("sessions.messages.subscribe", {"key": key})
                         ones[key] = _One(card)
+                        with _spared(ones[key]):
+                            gw.call("sessions.messages.subscribe", {"key": key})
             ready = [(k, one) for k, one in ones.items() if one.stale and now >= one.due]
             for key, one in ready:
-                history = gw.call("chat.history", {"sessionKey": key, "limit": shown})
-                yield "talk", one.picture(history)
+                history = None
+                with _spared(one):
+                    history = gw.call("chat.history", {"sessionKey": key, "limit": shown})
+                if history is not None:
+                    yield "talk", one.picture(history)
             if ready:
                 continue
             if now - beat >= BEAT_S:
@@ -394,7 +410,7 @@ def _others(raw: object) -> list[dict]:
 
 
 def _about(cfg: SecretaryConfig, body: object, *, note: bool = False) -> str:
-    """The conversation meant by ``card``, which must be on the owner's list."""
+    """The conversation meant by ``card``; to say something in it, it must be on the list."""
     card = body.get("card", "") if isinstance(body, dict) else ""
     if card == "":
         return cfg.panel_chat_session

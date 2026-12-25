@@ -44,6 +44,7 @@ from ai_workbench.doctor.system import RealSystem, System
 from ai_workbench.router import hints, usage
 from ai_workbench.secretary import (
     backup,
+    cards,
     claude_login,
     claude_reminder,
     jobs,
@@ -669,6 +670,7 @@ def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[in
             elif args.action == "show":
                 c = store._require(args.id)
             if args.action in ("page", "move", "show"):
+                cards.refresh(cfg)
                 there = store.spaces().get(c.space)
                 return 0, page(c, there.name if there else "")
             if args.action == "done":
@@ -679,6 +681,7 @@ def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[in
                 c = store.snooze(args.id, parse_when(args.due, now, tz))
         except (KeyError, ValueError) as exc:
             return 1, str(exc.args[0])
+        cards.refresh(cfg)
         return 0, f"{c.id} → {c.status}" + (f"，期限 {c.due}" if c.status == "open" else "")
 
     if args.cmd == "space":
@@ -695,6 +698,7 @@ def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[in
                 s = store.close_space(args.id)
         except (KeyError, ValueError) as exc:
             return 1, str(exc.args[0])
+        cards.refresh(cfg)
         return 0, f"{s.id}  {s.name}" + ("（已收起來）" if s.status == "closed" else "")
 
     if args.cmd == "prep":

@@ -11,7 +11,8 @@ from zoneinfo import ZoneInfo
 import pytest
 from fake_gateway import FakeGateway
 
-from ai_workbench.panel import cards, chat
+from ai_workbench.panel import chat, tasks
+from ai_workbench.secretary import cards, cli
 from ai_workbench.secretary.commitments import CommitmentStore
 from ai_workbench.secretary.config import SecretaryConfig
 
@@ -136,6 +137,70 @@ def test_without_cards_the_chat_never_looks_for_them(gw, cfg, store):
     next(it)
     it.close()
     assert [p["key"] for m, p in gw.calls if m == "sessions.messages.subscribe"] == [MAIN]
+
+
+def test_a_turn_that_waited_reads_the_page_as_it_is_then(cfg, store, tmp_path):
+    cid = store.add("找房子", NOW).id
+    key = cards.note(cfg, cid, NOW)
+    toml = tmp_path / "secretary.toml"
+    toml.write_text(f"[paths]\ncommitments_file = {json.dumps(cfg.commitments_file)}\n", "utf-8")
+    talked = sessions(cfg)[key]["talked"]
+    assert cli.main(["--config", str(toml), "commit", "page", cid, "--decided", "改成乙案"]) == 0
+    assert "改成乙案" in sessions(cfg)[key]["page"] and sessions(cfg)[key]["talked"] == talked
+    assert cli.main(["--config", str(toml), "space", "open", "搬家"]) == 0
+    assert cli.main(["--config", str(toml), "commit", "move", cid, "S1"]) == 0
+    assert sessions(cfg)[key]["space"] == "搬家"
+    before = sessions(cfg)[key]["page"]
+    tasks.change(cfg, {"op": "due", "id": cid, "due": "2026-12-30T10:00:00+08:00"}, NOW)
+    assert sessions(cfg)[key]["page"] != before
+    cards.file(cfg).unlink()
+    tasks.change(cfg, {"op": "done", "id": cid}, NOW)
+    assert not cards.file(cfg).exists()  # nothing was talked about
+
+
+def test_a_busy_or_unreadable_file_costs_no_card(cfg, store, monkeypatch):
+    a, b = (store.add(t, NOW).id for t in "甲乙")
+    cards.note(cfg, a, NOW)
+    real, tries = cards.os.replace, []
+
+    def held(*names):  # Windows, while a reader has the file open
+        tries.append(1)
+        if len(tries) < 3:
+            raise PermissionError
+        real(*names)
+
+    monkeypatch.setattr(cards.os, "replace", held)
+    cards.note(cfg, b, NOW + timedelta(minutes=1))
+    assert cards.talked(cfg) == [b, a]
+
+    def refused(*_a, **_k):
+        raise PermissionError
+
+    monkeypatch.setattr(cards.Path, "read_text", refused)
+    with pytest.raises(PermissionError):
+        cards.note(cfg, a, NOW)
+    monkeypatch.undo()
+    assert cards.talked(cfg) == [b, a]
+
+
+def test_a_card_that_is_refused_leaves_the_rest_of_the_chat_alone(gw, cfg, store):
+    cid = store.add("一件", NOW).id
+    cards.note(cfg, cid, NOW)
+
+    def history(p):
+        if p["sessionKey"] != MAIN:
+            return {"error": {"code": "UNAVAILABLE", "message": "no"}}
+        return {"sessionId": "s1", "messages": []}
+
+    gw.answers["chat.history"] = history
+    it = chat.follow(cfg)
+    try:
+        assert next(it)[0] == "talk"
+        gw.event("chat", sessionKey=MAIN, runId="q", state="delta",
+                 deltaText="嗯", message={"content": "嗯"})  # fmt: skip
+        assert next(it) == ("say", {"run": "q", "add": "嗯", "anew": True})
+    finally:
+        it.close()
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")

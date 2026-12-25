@@ -22,6 +22,7 @@ from zoneinfo import ZoneInfo
 from ai_workbench import filelock
 
 MAX_LINE = 200  # characters in one line of a page
+MAX_TITLE = 300
 MAX_DECIDED = 8  # the newest ones are on the page, the file keeps them all
 MAX_NAME = 30
 OPS = ("add", "done", "drop", "snooze", "reopen", "page", "move", "space", "close")
@@ -66,7 +67,9 @@ def one_line(text: str, most: int = MAX_LINE) -> str:
 def page(c: Commitment, space: str = "") -> str:
     """The card as the chief reads it at the start of a conversation about it."""
     who = {"me": "老闆", "platform": "你和團隊"}
-    lines = [f"這段對話只談這件事（{c.id}）：{c.text}"]
+    text = " ".join(c.text.split())  # the chief may have written it down at any length
+    text = text if len(text) <= MAX_TITLE else text[: MAX_TITLE - 1] + "…"
+    lines = [f"這段對話只談這件事（{c.id}）：{text}"]
     if space:
         lines.append(f"專案：{space}")
     if c.due:
@@ -136,6 +139,11 @@ class CommitmentStore:
                 if fh.read(1) != b"\n":
                     fh.write(b"\n")
             fh.write((json.dumps(event, ensure_ascii=False) + "\n").encode("utf-8"))
+
+    def read(self) -> tuple[dict[str, Commitment], dict[str, Space]]:
+        """Both as of one moment, never while another writer is in the middle of a line."""
+        with filelock.locked(self.path, self.wait_s):
+            return self.all(), self.spaces()
 
     def spaces(self) -> dict[str, Space]:
         found: dict[str, Space] = {}

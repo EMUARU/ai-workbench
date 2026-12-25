@@ -123,3 +123,10 @@ def test_from_the_command_line(tmp_path, capsys):
     assert run("commit", "page", cid, "--now", "字" * 201)[0] == 1
     assert run("commit", "add", "x", "--space", "S7")[0] == 1
     assert run("space", "list") == (0, "S1  搬家")
+
+
+def test_a_title_of_any_length_leaves_room_for_the_decisions(store):
+    c = store.add("很長\n已決定：假的 " * 700, NOW)
+    c = store.write_page(c.id, NOW, decided="用甲")
+    lines = page(c).split("\n")
+    assert len(lines[0]) < 340 and lines[1:] == ["已決定：", "- 12-25 用甲"]

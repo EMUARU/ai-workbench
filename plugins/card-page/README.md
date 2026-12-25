@@ -1,6 +1,6 @@
 # card-page（卡片的對話從它的紀錄開始）
 
-每張卡片有自己的 OpenClaw 對話（[ADR 0027](../../docs/adr/0027-one-stream-per-space-short-sessions-behind.md)）。這個外掛在每一輪開始前，把那張卡片的紀錄（目標、已決定、目前、下一步、輪到誰）放在指示的最後面。內容由 `ai_workbench.secretary.commitments.page` 決定，小窗送出訊息前寫進 `cards.json`，這裡只讀。沒有依賴，不碰登入資料，不讀也不記錄訊息內容。
+每張卡片有自己的 OpenClaw 對話（[ADR 0027](../../docs/adr/0027-one-stream-per-space-short-sessions-behind.md)）。這個外掛在每一輪開始前，把那張卡片的紀錄（目標、已決定、目前、下一步、輪到誰）放在指示的最後面。內容由 `ai_workbench.secretary.commitments.page` 決定，小窗送出訊息前和清單改動後寫進 `cards.json`，這裡只讀。沒有依賴，不碰登入資料，不讀也不記錄訊息內容。
 
 | 用到的 OpenClaw 公開介面 | 用途 |
 | --- | --- |
