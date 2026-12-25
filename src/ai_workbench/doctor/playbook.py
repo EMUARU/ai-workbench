@@ -18,6 +18,7 @@ from ai_workbench.doctor.config import DoctorConfig
 from ai_workbench.doctor.model import Status
 from ai_workbench.doctor.state import DoctorState, save_state
 from ai_workbench.doctor.system import System
+from ai_workbench.skills.review import ReviewError, Reviews, bundled
 
 
 @dataclass
@@ -214,6 +215,24 @@ def _start_secretary(ctx: Ctx) -> tuple[bool, str]:
     return False, "啟動了但馬上結束"
 
 
+def _move_out_skills(ctx: Ctx) -> tuple[bool, str]:
+    """An unread skill becomes a draft; it is used again once it was read (docs/skills.md)."""
+    reviews = Reviews(Path(ctx.cfg.skills_home))
+    moved, left = [], []
+    try:
+        for root in map(Path, ctx.cfg.skill_dirs):
+            for state, folder in reviews.check([root]) if root.is_dir() else []:
+                if state == "link" or bundled(root):  # moving these would break something else
+                    left.append(folder.name)
+                    continue
+                reviews.move_out(folder)
+                moved.append(folder.name)
+    except (OSError, ReviewError) as exc:
+        return False, f"移不走（{type(exc).__name__}）"
+    text = f"移到待讀區：{'、'.join(moved)}" if moved else "沒有移動"
+    return not left, text + (f"；要人看：{'、'.join(left)}" if left else "")
+
+
 RESTART = Step("重啟 Gateway", 1, _restart_gateway, restarts_gateway=True)
 # Not budgeted as a step: waiting for one that is already booting is always allowed.
 START = Step("啟動 Gateway", 1, _start_if_absent)
@@ -221,6 +240,7 @@ DOCTOR = Step("openclaw doctor --fix 後重啟", 2, _doctor_fix_then_restart, re
 TAILSCALE_UP = Step("tailscale up 重新連線", 2, _tailscale_up)
 INSTALL_GH = Step("用 winget 重新安裝 gh", 2, _install_gh)
 START_SECRETARY = Step("啟動祕書背景程序", 1, _start_secretary)
+MOVE_OUT_SKILLS = Step("沒讀過的技能移到待讀區", 1, _move_out_skills)
 CLEANUP = Step("清理暫存檔", 2, _cleanup)
 
 
@@ -277,7 +297,7 @@ PLAYBOOK: dict[str, Plan] = {
     "gh_offline": Plan(act_when_degraded=False),
     "secretary_down": Plan([START_SECRETARY], _ask_claude_secretary),
     "secretary_config_bad": Plan([], _ask_claude_secretary),
-    "skill_unread": Plan([], _ask_about_skills),
+    "skill_unread": Plan([MOVE_OUT_SKILLS], _ask_about_skills),
     "skills_unreadable": Plan([], _ask_about_skills),
     "disk_low": Plan([CLEANUP], act_when_degraded=True),
     "disk_full": Plan(

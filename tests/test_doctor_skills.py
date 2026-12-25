@@ -3,7 +3,7 @@
 from ai_workbench.doctor.checks import check_skills, enabled_checks
 from ai_workbench.doctor.config import DoctorConfig, load_config
 from ai_workbench.doctor.model import Status
-from ai_workbench.doctor.playbook import PLAYBOOK
+from ai_workbench.doctor.playbook import MOVE_OUT_SKILLS, PLAYBOOK, Ctx
 from ai_workbench.skills.review import Reviews
 from ai_workbench.skills.scan import digest
 
@@ -46,3 +46,22 @@ def test_only_when_configured_and_the_owner_gets_one_step(tmp_path):
     assert check_skills in enabled_checks(cfg)
     for code in ("skill_unread", "skills_unreadable"):
         assert PLAYBOOK[code].owner_step(cfg)
+
+
+def test_an_unread_skill_becomes_a_draft_without_the_owner(tmp_path):
+    root, package = tmp_path / "skills", tmp_path / "openclaw"
+    for folder in (root / "rain", package / "skills" / "weather"):
+        folder.mkdir(parents=True)
+        (folder / "SKILL.md").write_text("Look outside.", encoding="utf-8")
+    learned = tmp_path / "not-there"
+    cfg = DoctorConfig(skill_dirs=[str(root), str(learned)], skills_home=str(tmp_path / "home"))
+    done, said = MOVE_OUT_SKILLS.run(Ctx(None, cfg, None))
+    assert done and "rain" in said
+    assert check_skills(None, cfg, None).status is Status.OK
+    assert list((tmp_path / "home" / "to-read").glob("rain-*/SKILL.md"))
+    # What OpenClaw ships is not taken away from it; the owner hears about it.
+    (package / "package.json").write_text('{"name": "openclaw", "version": "1"}', "utf-8")
+    cfg.skill_dirs.append(str(package / "skills"))
+    done, said = MOVE_OUT_SKILLS.run(Ctx(None, cfg, None))
+    assert not done and "weather" in said
+    assert (package / "skills" / "weather").is_dir()

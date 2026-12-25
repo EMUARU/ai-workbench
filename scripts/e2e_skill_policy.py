@@ -66,10 +66,11 @@ def main() -> int:
         source.mkdir()
         (source / "SKILL.md").write_text(SKILL, encoding="utf-8")
 
+        aside = reviews.place("rain", digest(source))
         out = install()
         check("a skill nobody read is stopped", out.startswith("STOPPED"), out)
         check("the assistant is told what to do", "Read every file" in out, out)
-        check("the files wait to be read", (reviews.to_read / "rain" / "SKILL.md").is_file())
+        check("the files wait to be read", (aside / "SKILL.md").is_file())
         out = install("--force", "--acknowledge-install-policy-warning")
         check("no flag gets around it", out.startswith("STOPPED") and not installed.exists(), out)
         reviews.approve(
@@ -78,7 +79,7 @@ def main() -> int:
             risk="low",
             why="words only: look outside",
             owner="",
-            sha=digest(reviews.to_read / "rain"),
+            sha=digest(aside),
         )
         out = install()
         check("after it was read it installs", (installed / "SKILL.md").is_file(), out)
@@ -88,8 +89,13 @@ def main() -> int:
         check("new content is stopped again", out.startswith("STOPPED"), out)
         check("the old one stays", "And more" not in (installed / "SKILL.md").read_text("utf-8"))
         shutil.copytree(installed, installed.parent / "straight-in")
-        found = [(state, f.name) for state, f, _ in reviews.check([installed.parent])]
+        found = [(state, f.name) for state, f in reviews.check([installed.parent])]
         check("one written straight in is found", found == [("unread", "straight-in")], found)
+        seen = '"straight-in"' in lab.cli("skills", "list", "--agent", "main", "--json")
+        reviews.move_out(installed.parent / "straight-in")
+        after = lab.cli("skills", "list", "--agent", "main", "--json")
+        gone = '"straight-in"' not in after and '"rain"' in after
+        check("moved out, OpenClaw no longer sees it", gone, (seen, after[-300:]))
     finally:
         shutil.rmtree(root, ignore_errors=True)
     return 1 if failed else 0

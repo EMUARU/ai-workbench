@@ -13,7 +13,7 @@
 | 模型登入 | `openclaw models status --json`（不呼叫模型、不花額度） | 只有登入資料真的失效（`refresh_failed`、`expired`、`missing`），而且同一家沒有其他可用的登入，才請主人重新登入；快到期、執行路線不可用、讀不懂輸出都只記錄 |
 | GitHub | `gh auth status` | 程式不見、登入失效、暫時連不上 |
 | 祕書背景程序 | 它活著時一直握著的檔案鎖（`secretary_config` 有設才檢查） | 鎖沒人握＝已經結束，不論原因 |
-| 技能 | 每個裝好的技能的內容指紋（`skill_dirs`、`skills_home` 都有設才檢查，[skills.md](skills.md)） | 沒讀過、讀過之後又被改過。只通知，不自動刪 |
+| 技能 | 每個裝好的技能的內容指紋（`skill_dirs`、`skills_home` 都有設才檢查，[skills.md](skills.md)） | 沒讀過、讀過之後又被改過：移到待讀區變成草稿，不刪；移不走才通知 |
 | 磁碟 | 各磁碟剩餘空間 | 少於 10 GB 偏低、少於 3 GB 不足 |
 
 ## 分級處理

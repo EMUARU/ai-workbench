@@ -6,7 +6,7 @@
 
 ### Added
 
-- 外來技能要先整份讀過、登記，才裝得進去（`python -m ai_workbench.skills`，`docs/skills.md`）：接 OpenClaw 的 `security.installPolicy`，沒讀過或內容變了就擋下；doctor 可以檢查裝好的技能有沒有被改、有沒有繞過安裝直接放進來的。要設定才會用。
+- 外來技能要先整份讀過、登記，才裝得進去（`python -m ai_workbench.skills`，`docs/skills.md`）：接 OpenClaw 的 `security.installPolicy`，沒讀過或內容變了就擋下；doctor 會把繞過安裝放進來的、裝好後被改過的移到待讀區，不刪。要設定才會用。
 - Each thing on the owner's list is a card with a short page (decided, where it stands, next, whose turn), and can belong to a project space: `secretary commit page|show|move`, `secretary space` (#63, ADR 0027). Behind the panel's chat a card can have a short OpenClaw conversation of its own that starts from its page (`panel_cards`, off; plugin `card-page`). The page on the phone does not offer it yet.
 - 小窗的任務清單可以直接改（#63，ADR 0026）：完成、復原、延後、不做、加一件事、交給總管；分成「等你」「正在做」「之後」。改清單不花額度。
 - 記憶改成一件事一行（ADR 0028，外掛 `plugins/facts`，要安裝才會用）：新的蓋掉舊的並留下日期和原話，主人親口說的才存得進去，可以換位置和復原，分一般、專案、私密。每則訊息只帶相關的幾條。虛構的 120 條事實、65 個問題：OpenClaw 內建搜尋找到 3 題，最好的情況 20 題；這個外掛在沒看過的題目上全部拿得到。說明見 `docs/facts.md`。

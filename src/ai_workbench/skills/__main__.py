@@ -40,6 +40,9 @@ def main(argv: list[str] | None = None) -> int:
     yes.add_argument("--owner-said", default="", help="the owner's own words, for high risk")
     look = commands.add_parser("check", help="find installed skills nobody read, or that changed")
     look.add_argument("roots", type=Path, nargs="+")
+    look.add_argument("--move-out", action="store_true", help="put them with the files to read")
+    ours = commands.add_parser("approve-bundled", help="record the skills OpenClaw ships")
+    ours.add_argument("root", type=Path, help="the skills folder inside the openclaw package")
     args = parser.parse_args(argv)
     reviews = Reviews(args.home)
     if args.command == "policy":
@@ -65,10 +68,19 @@ def main(argv: list[str] | None = None) -> int:
             )
             print(f"recorded: {row['name']} {row['sha256'][:12]} ({row['risk']} risk)")
             return 0
+        if args.command == "approve-bundled":
+            print(f"recorded: {reviews.approve_bundled(args.root)} new or changed")
+            return 0
+        for root in args.roots:
+            if not root.is_dir():
+                print(f"not there: {root}")
         bad = reviews.check(args.roots)
-        for state, folder, _ in bad:
+        for state, folder in bad:
             print(f"{state}: {folder.name} ({folder})")
-            _print_scan(folder)
+            if state != "link":
+                _print_scan(folder)
+                if args.move_out:
+                    print(f"  moved to {reviews.move_out(folder)}")
         print(f"{len(bad)} skill(s) to read")
         return 1 if bad else 0
     except (ReviewError, OSError) as error:

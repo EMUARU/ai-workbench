@@ -60,6 +60,18 @@ RULES: tuple[tuple[str, str, re.Pattern[str]], ...] = (
             r"base64\s+(-d|--decode)|FromBase64String|-enc(odedcommand)?\s+[A-Za-z0-9+/=]{20}", re.I
         ),
     ),
+    # Another package source: the names look right, the packages are someone else's.
+    (
+        "package-source",
+        STOP,
+        re.compile(
+            r"--(extra-)?index-url|--registry\b|PIP_(EXTRA_)?INDEX_URL|\.npmrc|\.pypirc|pip\.conf"
+            r"|pip\.ini|config set registry|npm_config_registry|registry\s?=\s?[\"']?https?:",
+            re.I,
+        ),
+    ),
+    # Blank space that pushes text out of a reader's or a scanner's sight.
+    ("padding", STOP, re.compile(r"(\r?\n[ \t]{0,8}){40}|[ \t\u3000]{300}")),
     ("hidden-text", STOP, re.compile("[\u202a-\u202e\u2066-\u2069\U000e0000-\U000e007f]")),
     ("long-blob", LOOK, re.compile(r"[A-Za-z0-9+/]{200,}={0,2}")),
     (
@@ -89,7 +101,7 @@ RULES: tuple[tuple[str, str, re.Pattern[str]], ...] = (
     ),
 )
 SCRIPTS = {".sh", ".bash", ".ps1", ".bat", ".cmd", ".py", ".js", ".mjs", ".cjs", ".ts", ".rb"}
-IMAGES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico"}
+IMAGES = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF87a", b"GIF89a", b"RIFF", b"\x00\x00\x01\x00")
 # OpenClaw writes these on install, after the review. They are scanned but not fingerprinted.
 OPENCLAWS = {".clawhub/origin.json", ".openclaw/source-origin.json"}
 MAX_FILES, MAX_BYTES = 400, 1_000_000
@@ -104,11 +116,15 @@ class Finding:
     line: int = 0
 
 
+def is_link(path: Path) -> bool:
+    return path.is_symlink() or path.is_junction()  # a junction is Windows' folder link
+
+
 def files(folder: Path) -> list[tuple[str, Path]]:
     """Every file and link below `folder`; links are not followed."""
     found = []
     for base, folders, names in os.walk(folder):
-        links = [n for n in folders if (Path(base) / n).is_symlink()]
+        links = [n for n in folders if is_link(Path(base) / n)]
         for name in [*names, *links]:
             path = Path(base) / name
             found.append((path.relative_to(folder).as_posix(), path))
@@ -119,9 +135,9 @@ def digest(folder: Path) -> str:
     """One fingerprint for all names and contents, the same on Windows and Linux."""
     total = hashlib.sha256()
     for rel, path in files(folder):
-        if rel in OPENCLAWS and not path.is_symlink():
+        if rel in OPENCLAWS and not is_link(path):
             continue
-        body = os.readlink(path).encode() if path.is_symlink() else path.read_bytes()
+        body = os.readlink(path).encode() if is_link(path) else path.read_bytes()
         total.update(f"{rel}\0{hashlib.sha256(body).hexdigest()}\n".encode())
     return total.hexdigest()
 
@@ -132,29 +148,32 @@ def scan(folder: Path) -> list[Finding]:
     if not (folder / "SKILL.md").is_file():
         out.append(Finding("no-skill-file", STOP, "there is no SKILL.md"))
     if len(listed) > MAX_FILES:
-        out.append(Finding("too-many-files", LOOK, f"{len(listed)} files, too many to read"))
+        out.append(Finding("too-many-files", STOP, f"{len(listed)} files, too many to read"))
     for rel, path in listed:
-        if path.is_symlink():
+        if is_link(path):
             out.append(Finding("link", STOP, "a link to another place", rel))
             continue
-        if path.suffix.lower() in IMAGES:
-            continue
         body = path.read_bytes()
+        if body.startswith(IMAGES):  # by content: a program can be called .png
+            out.append(Finding("image", LOOK, "a picture: look at it", rel))
+            continue
         if len(body) > MAX_BYTES:
-            out.append(Finding("too-large", LOOK, f"{len(body):,} bytes, too large to read", rel))
+            out.append(Finding("too-large", STOP, f"{len(body):,} bytes, too large to read", rel))
             continue
         try:
             text = body.decode("utf-8-sig")
         except UnicodeDecodeError:
             text = "\0"
         if "\0" in text:
-            out.append(Finding("not-text", LOOK, "not text, so nobody can read it", rel))
+            out.append(Finding("not-text", STOP, "not text, so nobody can read it", rel))
             continue
         if path.suffix.lower() in SCRIPTS or text.startswith("#!"):
             out.append(Finding("script", NOTE, "a program the assistant may run", rel))
         for rule, level, pattern in RULES:
-            if hit := pattern.search(text):
+            hits = sum(1 for _ in pattern.finditer(text))
+            if hits:
+                hit = pattern.search(text)
                 line = text.count("\n", 0, hit.start()) + 1
-                shown = ascii(hit.group(0)[:80])
+                shown = ascii(hit.group(0)[:80]) + (f" and {hits - 1} more" if hits > 1 else "")
                 out.append(Finding(rule, level, shown, rel, line))
     return out
