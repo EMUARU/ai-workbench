@@ -148,7 +148,7 @@ def test_a_turn_that_waited_reads_the_page_as_it_is_then(cfg, store, tmp_path):
     assert cli.main(["--config", str(toml), "commit", "page", cid, "--decided", "改成乙案"]) == 0
     assert "改成乙案" in sessions(cfg)[key]["page"] and sessions(cfg)[key]["talked"] == talked
     assert cli.main(["--config", str(toml), "space", "open", "搬家"]) == 0
-    assert cli.main(["--config", str(toml), "commit", "move", cid, "S1"]) == 0
+    assert cli.main(["--config", str(toml), "commit", "move", cid, "--space", "S1"]) == 0
     assert sessions(cfg)[key]["space"] == "搬家"
     before = sessions(cfg)[key]["page"]
     tasks.change(cfg, {"op": "due", "id": cid, "due": "2026-12-30T10:00:00+08:00"}, NOW)
