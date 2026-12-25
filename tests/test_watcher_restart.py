@@ -63,7 +63,8 @@ def cfg(tmp_path):
         f'[paths]\nopenclaw = "no-such-openclaw"\nstate_dir = "{q}/s"\n'
         f'commitments_file = "{q}/c.jsonl"\ndecisions_file = "{q}/d.jsonl"\n'
         f'work_file = "{q}/w.sqlite3"\nquota_ledger = "{q}/q.csv"\n'
-        "[github]\ngithub_enabled = false\n",
+        "[github]\ngithub_enabled = false\n"
+        "[quota]\nusage_refresh_min = 0\n",  # a real watcher must not call vendors' programs
         encoding="utf-8",
     )
     return DoctorConfig(
