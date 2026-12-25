@@ -17,7 +17,7 @@
  模型       訂閱：ChatGPT Plus（含 Codex）· Claude Pro · Muse（手動）· 付費通道（預設關、月上限）
 ```
 
-- **入口**：每天用的是換了主題的 OpenClaw 網頁介面。完整自製聊天介面不做，到 Q2 檢討再決定（[ADR 0017](adr/0017-zero-based-2027-strategy.md)）。
+- **入口**：每天用的是換了主題的 OpenClaw 網頁介面。手機小窗可以接同一段對話（[ADR 0025](adr/0025-chat-inside-the-phone-panel.md)）。
 - **老闆層**是我們唯一自建的部分：決定工作交給誰、守住額度、要求證據、隔開私密內容、主動提醒。
 - **執行層**用現成的：OpenClaw 當 runtime，Orca 管寫程式的代理。我們不重寫 worktree、代理面板或 diff 審查（[ADR 0018](adr/0018-boss-layer-above-orca.md)）。
 - **主機**：現在跑在筆電。2027-01 試一個月雲端主機，只放非私密資料。

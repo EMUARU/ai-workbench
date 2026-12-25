@@ -1,0 +1,212 @@
+"""End-to-end check of the panel's chat on a real OpenClaw install (#63, ADR 0025).
+
+    python scripts/e2e_panel_chat.py --openclaw path/to/node_modules/openclaw/openclaw.mjs
+
+Starts its own Gateway with a temporary state folder (like ``e2e_per_turn.py``) and a slow
+fake model, and the panel in front of it. No real settings, sign-ins or models are used.
+Exit code 0: every check passed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import http.client
+import json
+import shutil
+import sys
+import tempfile
+import threading
+import time
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from e2e_per_turn import Lab, seconds
+
+from ai_workbench.panel import server
+from ai_workbench.panel.chat import _gateway
+from ai_workbench.secretary.config import SecretaryConfig
+
+WORDS = ["先說", "一句，", "再說", "第二句，", "最後", "說完。"]
+FULL = "".join(WORDS)
+
+
+class Slow(BaseHTTPRequestHandler):
+    calls = 0
+
+    def do_POST(self):  # noqa: N802
+        type(self).calls += 1
+        self.rfile.read(int(self.headers.get("content-length", 0)))
+        self.send_response(200)
+        self.send_header("content-type", "text/event-stream")
+        self.end_headers()
+        try:
+            for word in [*WORDS, None]:
+                delta = {"role": "assistant", "content": word} if word else {}
+                choice = {"index": 0, "delta": delta, "finish_reason": None if word else "stop"}
+                base = {"id": "x", "object": "chat.completion.chunk", "created": 1, "model": "g1"}
+                chunk = json.dumps(base | {"choices": [choice]})
+                self.wfile.write(f"data: {chunk}\n\n".encode())
+                self.wfile.flush()
+                time.sleep(0.3)
+            self.wfile.write(b"data: [DONE]\n\n")
+        except OSError:
+            pass  # the answer was stopped
+
+    def log_message(self, *args):
+        pass
+
+
+class Phone:
+    """What the page does: listens, and keeps the picture and the words being said."""
+
+    def __init__(self, port: int) -> None:
+        self.port, self.talk, self.saying, self.said = port, {}, "", []
+        self.conn = http.client.HTTPConnection("127.0.0.1", port, timeout=20)
+        self.conn.request("GET", "/api/chat")
+        self.res = self.conn.getresponse()
+        threading.Thread(target=self._listen, daemon=True).start()
+        self.until(lambda: self.talk)
+
+    def _listen(self) -> None:
+        name = ""
+        try:
+            while line := self.res.fp.readline().decode():
+                if line.startswith("event: "):
+                    name = line[7:].strip()
+                elif line.startswith("data: "):
+                    data = json.loads(line[6:])
+                    if name == "talk":
+                        self.saying, self.talk = data["saying"], data
+                    elif name == "say":
+                        self.saying = ("" if data["anew"] else self.saying) + data["add"]
+                    if self.saying:
+                        self.said.append(self.saying)
+        except (OSError, ValueError, AttributeError):
+            pass  # closed by leave()
+
+    def leave(self) -> None:
+        self.conn.close()
+        self.res.close()
+
+    def until(self, true, wait_s: float = 40) -> bool:
+        end = time.monotonic() + wait_s
+        while time.monotonic() < end:
+            if true():
+                return True
+            time.sleep(0.05)
+        return False
+
+    def post(self, path: str, body: dict) -> tuple[int, str]:
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=20)
+        head = {"X-Panel": "1", "Content-Type": "application/json"}
+        conn.request("POST", f"/api/chat/{path}", json.dumps(body), head)
+        res = conn.getresponse()
+        return res.status, json.loads(res.read())["why"]
+
+    def texts(self, who: str) -> list[str]:
+        return [m["text"] for m in self.talk["messages"] if m["who"] == who]
+
+
+def message(text: str, session: str) -> dict:
+    return {"id": uuid.uuid4().hex, "text": text, "session": session}
+
+
+def checks(port: int, cfg: SecretaryConfig, reset):
+    """Yields (what must hold, whether it did, detail)."""
+    p = Phone(port)
+    one = message("第一句", p.talk["session"])
+    start = time.monotonic()
+    got = p.post("send", one)
+    took = time.monotonic() - start
+    yield "a message is taken", got == (200, ""), f"{got}, {took * 1000:.0f} ms"
+    p.until(lambda: p.texts("them") and not p.talk["busy"])
+    grew = all(FULL.startswith(s) for s in p.said) and len(set(p.said)) >= 3
+    yield "the answer grows word by word, in order", grew, str(p.said[-3:])
+    yield "the whole answer stays", p.texts("them") == [FULL], str(p.texts("them"))
+
+    before = Slow.calls
+    two = message("第二句", p.talk["session"])
+    replies = [p.post("send", two) for _ in range(3)]
+    p.until(lambda: len(p.texts("them")) == 2 and not p.talk["busy"])
+    replies.append(p.post("send", two))
+    time.sleep(1)
+    ok = p.texts("me").count("第二句") == 1 and Slow.calls == before + 1
+    yield "sent four times, taken once", ok, f"{replies}, {Slow.calls - before} model calls"
+
+    p.post("send", message("第三句", p.talk["session"]))
+    p.until(lambda: p.saying)
+    p.leave()
+    time.sleep(1)
+    q = Phone(port)
+    joined = q.talk["busy"] and q.saying
+    q.until(lambda: len(q.texts("them")) == 3 and not q.talk["busy"])
+    ok = bool(joined) and q.texts("them")[-1] == FULL
+    ok = ok and all(FULL.startswith(s) for s in q.said)
+    yield "left in the middle and back: nothing lost, nothing twice", ok, str(q.said[:2])
+
+    q.post("send", message("第四句", q.talk["session"]))
+    q.until(lambda: q.saying)
+    stopped = q.post("stop", {})
+    ok = q.until(lambda: not q.talk["busy"], 10)
+    yield "stop ends the answer", ok and stopped == (200, ""), str(stopped)
+
+    said = len(q.said)
+    with _gateway(cfg) as gw:
+        rid = uuid.uuid4().hex
+        params = {"sessionKey": "agent:private:main", "message": "祕密", "idempotencyKey": rid}
+        gw.call("chat.send", params)
+        time.sleep(5)
+        history = gw.call("chat.history", {"sessionKey": "agent:private:main"})
+    ok = FULL in json.dumps(history, ensure_ascii=False) and len(q.said) == said
+    ok = ok and "祕密" not in json.dumps(q.talk, ensure_ascii=False)
+    yield "the private conversation talks, the phone hears nothing", ok, ""
+
+    before = Slow.calls
+    reset()
+    fresh = q.until(lambda: [m["who"] for m in q.talk["messages"]][-1:] == ["line"], 10)
+    got = q.post("send", two)
+    time.sleep(2)
+    ok = fresh and got == (200, "") and Slow.calls == before
+    yield "a new chat shows at once; an old message sent again is not doubled", ok, str(got)
+    got = q.post("send", message("給舊的那段", str(uuid.uuid4())))
+    ok = got == (409, "moved") and Slow.calls == before
+    yield "a message meant for a replaced conversation is refused", ok, str(got)
+    q.leave()
+
+
+def main() -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument("--openclaw", required=True, help="openclaw.mjs of the version to test")
+    p.add_argument("--node", default=shutil.which("node"), help="node that OpenClaw needs")
+    p.add_argument("--start-wait", type=seconds, default=300, metavar="S")
+    args = p.parse_args()
+    model = ThreadingHTTPServer(("127.0.0.1", 0), Slow)
+    threading.Thread(target=model.serve_forever, daemon=True).start()
+    failed = 0
+    with tempfile.TemporaryDirectory(prefix="panel-chat-", ignore_cleanup_errors=True) as tmp:
+        lab = Lab(args.node, args.openclaw, Path(tmp))
+        try:
+            lab.write_config(model.server_address[1])
+            lab.start(args.start_wait)
+            cfg = SecretaryConfig(panel_chat=True, openclaw_config=str(lab.config))
+            site = server.make(cfg, 0)
+            threading.Thread(target=site.serve_forever, daemon=True).start()
+
+            def reset() -> None:  # what "new chat" does in OpenClaw's own page
+                lab.rpc("sessions.reset", {"key": cfg.panel_chat_session, "reason": "new"})
+
+            for name, ok, detail in checks(site.server_address[1], cfg, reset):
+                failed += not ok
+                print(f"{'ok  ' if ok else 'FAIL'} {name}: {detail}", flush=True)
+        finally:
+            if lab.gateway:
+                lab.gateway.kill()
+                lab.gateway.wait()
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -9,25 +9,31 @@ without proxy headers must be addressed to this machine by its own name.
 Only the records are guarded. The page itself holds no data and opens for anyone who
 reaches it, because it has to run to delete the copy a phone kept when access ends.
 
-GET only, a fixed list of files, no directory lookups, nothing to write to.
+A fixed list of files, no directory lookups. The records are only read. With
+``panel_chat`` on, two addresses take a POST: say something in the chat, and stop the
+answer (``chat.py``). A web page the owner happens to open must not be able to use them:
+``ours`` asks for a header that only our own page can send.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import socket
 import sys
 import threading
 import time
 from collections.abc import Callable, Mapping
+from contextlib import suppress
 from datetime import datetime
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from ai_workbench.panel import view
+from ai_workbench.panel import chat, view
+from ai_workbench.panel.gateway import GatewayError
 from ai_workbench.secretary.config import SecretaryConfig
 
 STATIC = Path(__file__).with_name("static")
@@ -50,6 +56,8 @@ CSP = (
 )
 LOGIN = "tailscale-user-login"
 KEEP_S = 15.0  # several looks in a row read the records once
+MAX_BODY = 100_000  # bytes: chat.MAX_SEND characters fit
+MAX_OPEN = 4  # chats held open at once; a new one closes the oldest
 
 
 def check(cfg: SecretaryConfig) -> None:
@@ -65,6 +73,7 @@ def check(cfg: SecretaryConfig) -> None:
         ZoneInfo(cfg.timezone)
     except (ZoneInfoNotFoundError, ValueError, TypeError) as exc:
         raise ValueError("timezone 不認得，例如 Asia/Taipei") from exc
+    chat.check(cfg)
 
 
 def _file(path: str) -> bytes:
@@ -91,6 +100,15 @@ def allowed(headers: Mapping[str, str], owner: str) -> bool:
     return host in ("localhost", "127.0.0.1")
 
 
+def ours(headers: Mapping[str, str]) -> bool:
+    """Whether our own page sent this. Another site cannot add ``X-Panel`` without asking
+    first (a CORS preflight), and nothing here answers such a question."""
+    h = {k.lower(): v for k, v in headers.items()}
+    kind = h.get("content-type", "").split(";")[0].strip().lower()
+    site = h.get("sec-fetch-site", "same-origin")
+    return h.get("x-panel") == "1" and kind == "application/json" and site == "same-origin"
+
+
 class _Handler(BaseHTTPRequestHandler):
     server: _Server
     server_version = "panel"
@@ -110,10 +128,72 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send(HTTPStatus.INTERNAL_SERVER_ERROR, "現在讀不到。".encode())
                 return
             self._send(HTTPStatus.OK, body, "application/json; charset=utf-8")
+        elif path == "/api/chat" and self.server.cfg.panel_chat:
+            home = self.headers.get("Sec-Fetch-Site", "same-origin") == "same-origin"
+            if home and allowed(self.headers, self.server.owner):
+                self._follow()
+            else:
+                self._send(HTTPStatus.FORBIDDEN, "這個小窗只給主人看。".encode())
         elif path in FILES:
             self._send(HTTPStatus.OK, _file(path), FILES[path][1], "no-cache")
         else:
             self._send(HTTPStatus.NOT_FOUND, "沒有這一頁。".encode())
+
+    def do_POST(self) -> None:  # noqa: N802 - name set by http.server
+        self.close_connection = True  # a body that was refused is not read
+        act = {"/api/chat/send": chat.send, "/api/chat/stop": chat.stop}.get(self.path)
+        if act is None or not self.server.cfg.panel_chat:
+            self._say(HTTPStatus.METHOD_NOT_ALLOWED, "bad")
+        elif not (allowed(self.headers, self.server.owner) and ours(self.headers)):
+            self._say(HTTPStatus.FORBIDDEN, "owner")
+        else:
+            try:
+                size = int(self.headers.get("Content-Length", ""))
+                if not 0 < size <= MAX_BODY:
+                    raise ValueError
+                body = json.loads(self.rfile.read(size))
+            except (ValueError, RecursionError):
+                self._say(HTTPStatus.BAD_REQUEST, "bad")
+                return
+            try:
+                act(self.server.cfg, body)
+            except chat.ChatError as exc:
+                self._say(HTTPStatus.CONFLICT, exc.why)
+            except (GatewayError, TimeoutError) as exc:
+                # Not known whether it arrived; the page asks again with the same id.
+                print(f"panel: chat: {exc or type(exc).__name__}", file=sys.stderr, flush=True)
+                self._say(HTTPStatus.SERVICE_UNAVAILABLE, "away")
+            else:
+                self._say(HTTPStatus.OK, "")
+
+    def _say(self, status: HTTPStatus, why: str) -> None:
+        self._send(status, json.dumps({"why": why}).encode(), "application/json; charset=utf-8")
+
+    def _follow(self) -> None:
+        """Server-sent events until the phone leaves or the Gateway does."""
+        wanted = parse_qs(urlsplit(self.path).query).get("shown", [""])[0]
+        shown = int(wanted) if wanted.isascii() and wanted.isdigit() and len(wanted) < 5 else 0
+        self.close_connection = True
+        self.server.hold(self.connection)
+        try:
+            self._head(HTTPStatus.OK, "text/event-stream; charset=utf-8", "no-store")
+            try:
+                for item in chat.follow(self.server.cfg, shown or chat.SHOWN):
+                    if item is None:
+                        self.wfile.write(b": \n\n")
+                    else:
+                        self._event(*item)
+            except (GatewayError, TimeoutError) as exc:
+                print(f"panel: chat: {exc or type(exc).__name__}", file=sys.stderr, flush=True)
+                self._event("away", {})
+        except OSError:
+            pass  # the phone left
+        finally:
+            self.server.let_go(self.connection)
+
+    def _event(self, name: str, data: dict) -> None:
+        body = json.dumps(data, ensure_ascii=False).encode(errors="replace")
+        self.wfile.write(b"event: %s\ndata: %s\n\n" % (name.encode(), body))
 
     def _send(
         self,
@@ -122,10 +202,14 @@ class _Handler(BaseHTTPRequestHandler):
         kind: str = "text/plain; charset=utf-8",
         cache: str = "no-store",
     ) -> None:
+        self._head(status, kind, cache, ("Content-Length", str(len(body))))
+        self.wfile.write(body)
+
+    def _head(self, status: HTTPStatus, kind: str, cache: str, *more: tuple[str, str]) -> None:
         self.send_response(status)
         for name, value in (
             ("Content-Type", kind),
-            ("Content-Length", str(len(body))),
+            *more,
             ("Cache-Control", cache),
             ("Content-Security-Policy", CSP),
             ("X-Content-Type-Options", "nosniff"),
@@ -134,7 +218,6 @@ class _Handler(BaseHTTPRequestHandler):
         ):
             self.send_header(name, value)
         self.end_headers()
-        self.wfile.write(body)
 
     def log_message(self, *_: object) -> None:
         """No access log: it would only record when the owner looks."""
@@ -151,10 +234,25 @@ class _Server(ThreadingHTTPServer):
         self.cfg, self.clock, self.owner = cfg, clock, cfg.panel_owner_login
         self._lock = threading.Lock()
         self._kept = (float("-inf"), b"")
+        self._open: list[socket.socket] = []  # chats being followed, oldest first
 
     def handle_error(self, request: object, client_address: object) -> None:
         """One line, no traceback: usually a phone that went to sleep mid-answer."""
         print(f"panel: {type(sys.exc_info()[1]).__name__}", file=sys.stderr, flush=True)
+
+    def hold(self, conn: socket.socket) -> None:
+        with self._lock:
+            self._open.append(conn)
+            old = self._open[:-MAX_OPEN]
+            del self._open[: len(old)]
+        for c in old:
+            with suppress(OSError):
+                c.shutdown(socket.SHUT_RDWR)  # its thread stops at the next write
+
+    def let_go(self, conn: socket.socket) -> None:
+        with self._lock:
+            if conn in self._open:
+                self._open.remove(conn)
 
     def state(self) -> bytes:
         with self._lock:

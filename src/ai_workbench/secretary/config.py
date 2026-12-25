@@ -26,6 +26,7 @@ class SecretaryConfig:
     # Both set: rewrite the per-turn route hints after every usage refresh (#88)
     router_config: str = ""
     route_hints: str = ""
+    openclaw_config: str = ""  # openclaw.json; the panel's chat reads port and token there
     # Daily copy of the work record; empty: off
     backup_dir: str = ""
     data_repo: str = ""  # only used by backup_push
@@ -122,9 +123,11 @@ class SecretaryConfig:
     names: dict[str, str] = field(default_factory=dict)  # role id -> own name
     persona_section_ok: bool = True  # False: [persona] was not a table (falls back)
 
-    # [panel]  the phone panel (docs/panel.md); it only shows, it changes nothing
+    # [panel]  the phone panel (docs/panel.md)
     panel_port: int = 8765  # on this machine only; Tailscale Serve brings it to the phone
     panel_owner_login: str = ""  # Tailscale login that may open it (empty: this machine only)
+    panel_chat: bool = False  # chat inside the panel; needs [paths] openclaw_config
+    panel_chat_session: str = "agent:main:main"  # the one conversation it shows
 
     folder: str = ""  # the settings file's folder, set by load_config; not a setting
 
@@ -150,6 +153,7 @@ _SECTIONS = {
         "spend_ledger",
         "router_config",
         "route_hints",
+        "openclaw_config",
         "backup_dir",
         "data_repo",
     },
@@ -191,7 +195,7 @@ _SECTIONS = {
     "prep": {"prep_enabled", "prep_hours", "brief_times", "prep_routines", "prep_agent"},
     "backup": {"backup_keep_days", "backup_push"},
     "persona": {"theme", "owner_title", "names"},
-    "panel": {"panel_port", "panel_owner_login"},
+    "panel": {"panel_port", "panel_owner_login", "panel_chat", "panel_chat_session"},
 }
 
 
