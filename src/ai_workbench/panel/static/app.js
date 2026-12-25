@@ -59,7 +59,9 @@ let shownUndone = null;
 let real = null; // the laptop's data; ``state`` is this with ``pending`` on top
 let pending = []; // changes to the list on their way
 let chain = Promise.resolve(""); // the last request about the list
-let adds = []; // new things that the laptop may not have yet, kept on the phone
+let unsaved = []; // new things that the phone could not store
+const gone = new Set(); // keys of new things that need not be sent any more
+let askAgain = 0; // when new things may be sent again after a refusal
 let adding = false;
 let looking = null; // the request for data on its way
 
@@ -100,9 +102,9 @@ function part(id, body, note) {
 function taskRow(t, now) {
   const due = dueWords(t.due, now);
   if (t.waits) {
-    const drop = () => (keepAdds(storedAdds().filter((a) => `+${a.key}` !== t.id)), settle(), render());
+    const drop = () => (dropAdd(t.id.slice(1)), settle(), render());
     return h("li", { class: "task waits" }, h("span", { class: "ring", "aria-hidden": "true" }),
-      h("div", { class: "what" }, h("span", null, t.text), h("span", { class: "small" }, ["連上筆電就加進去", due.text].filter(Boolean).join(" · "))),
+      h("div", { class: "what" }, h("span", null, t.text), h("span", { class: t.why ? "small warn" : "small" }, [t.why ? UNCHANGED[t.why] ?? UNCHANGED.bad : "連上筆電就加進去", due.text].filter(Boolean).join(" · "))),
       h("button", { class: "act plain", onclick: drop }, "不加了"));
   }
   return h("li", { class: "task" },
@@ -229,7 +231,7 @@ function render() {
 
 /** What is on the screen: the laptop's list, with the changes that are on their way. */
 function settle() {
-  state = real && withAdds(pending.reduce(withTask, real), adds);
+  state = real && withAdds(pending.reduce(withTask, real), storedAdds());
 }
 
 /** One request after another: an undo must not overtake what it undoes. A lost answer is
@@ -290,10 +292,11 @@ async function handTask(change) {
 
 /** Buttons for a time, and a field for any other. */
 function whenButtons(pick) {
-  const own = h("input", { type: "datetime-local", id: "task-when", "aria-label": "自己選時間" });
+  const far = Date.now() + 3 * 365 * 86400_000; // as in tasks.py
+  const own = h("input", { type: "datetime-local", id: "task-when", "aria-label": "自己選時間", max: `${new Date(far).getFullYear()}-01-01T00:00` });
   own.addEventListener("change", () => {
     const at = new Date(own.value);
-    if (!Number.isNaN(at.getTime())) $("task-own").hidden = false;
+    $("task-own").hidden = Number.isNaN(at.getTime()) || at.getTime() > far;
   });
   return [h("div", { class: "acts" }, laterTimes(Date.now()).map(([word, at]) => h("button", { class: "act", onclick: () => pick(at) }, word))),
     h("div", { class: "acts" }, own, h("button", { class: "act main", id: "task-own", hidden: true, onclick: () => pick(new Date(own.value).toISOString()) }, "就這個時間"))];
@@ -319,23 +322,43 @@ function addSheet() {
     const key = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
     sheet.close();
     if (sampleNode) real = withTask(real, { op: "add", id: `C0-${key}`, text, due });
-    else keepAdds([...storedAdds(), { key, text, due }]);
+    else keepAdd({ key, text, due });
     settle();
     render();
     sendAdds();
   };
-  words.addEventListener("keydown", (e) => e.key === "Enter" && !e.isComposing && e.keyCode !== 229 && add(""));
+  words.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || e.isComposing || e.keyCode === 229) return;
+    e.preventDefault(); // else it also presses what gets the focus next
+    add("");
+  });
   openSheet("task", "加一件事", words,
     h("div", { class: "acts" }, h("button", { class: "act main", onclick: () => add("") }, "加進去")),
     h("h3", null, "有期限的話，直接選"), whenButtons(add));
   words.focus();
 }
 
-const storedAdds = () => cleanAdds(stored(ADDS_KEY) ?? adds); // another open copy may have added
+/** New things that wait on this phone. Read anew each time: another open copy may have added
+ *  or dropped some. What the phone would not store is only in ``unsaved``. */
+function storedAdds() {
+  const saved = cleanAdds(stored(ADDS_KEY));
+  return [...saved, ...unsaved.filter((a) => !saved.some((x) => x.key === a.key))].filter((a) => !gone.has(a.key));
+}
 
-function keepAdds(all) {
-  adds = all;
-  if (!store(ADDS_KEY, all.length ? all : null) && all.length) sayDone({ text: "手機存不下，加進去之前先別關掉小窗。" });
+function keepAdd(a) {
+  const rest = storedAdds().filter((x) => x.key !== a.key);
+  unsaved = unsaved.filter((x) => x.key !== a.key);
+  if (store(ADDS_KEY, [...rest, a])) return;
+  unsaved.push(a);
+  sayDone({ text: "手機存不下，加進去之前先別關掉小窗。" });
+}
+
+/** The laptop has it, or the owner does not want it any more. */
+function dropAdd(key) {
+  gone.add(key); // also when this cannot be stored
+  unsaved = unsaved.filter((a) => a.key !== key);
+  const rest = storedAdds();
+  store(ADDS_KEY, rest.length ? rest : null);
 }
 
 /** Hands new things to the laptop, now or when it is there again. Each has the key of its
@@ -344,19 +367,29 @@ async function sendAdds() {
   if (adding || sampleNode) return;
   adding = true;
   let some = false;
-  adds = storedAdds();
-  for (const a of adds) {
-    const { why, id } = await inLine({ op: "add", ...a });
-    if (["away", "broken", "owner"].includes(why)) {
+  for (const { key } of storedAdds()) {
+    const a = storedAdds().find((x) => x.key === key); // it may have been dropped meanwhile
+    if (!a || a.why) continue;
+    const { why, id } = await inLine({ op: "add", key, text: a.text, due: a.due });
+    changes++;
+    if (why === "away") break;
+    if (why === "broken" || why === "owner") {
+      askAgain = Date.now() + EVERY_MS / 2; // not at once: it would go round in circles
       if (why === "broken") sayDone({ text: UNCHANGED.broken });
-      some ||= why === "owner"; // the next look says so and forgets
+      else some = true; // the next look says so
       break;
     }
+    if (why) {
+      keepAdd({ ...a, why }); // its words stay until the owner drops it
+      continue;
+    }
     some = true;
-    if (why) sayDone({ text: `${UNCHANGED[why] ?? UNCHANGED.bad}（${a.text}）` });
-    else if (real) real = withTask(withTask(real, { op: "done", id }), { op: "add", id, ...a });
-    keepAdds(storedAdds().filter((x) => x.key !== a.key));
-    changes++;
+    if (real) {
+      real = withTask(withTask(real, { op: "done", id }), { op: "add", id, key, text: a.text, due: a.due });
+      store(COPY_KEY, real);
+    }
+    dropAdd(key);
+    if (!undone) sayDone({ text: `加進去了：${a.text}` });
   }
   adding = false;
   settle();
@@ -523,7 +556,6 @@ async function fetchState() {
         real = null; // not the owner's sign-in any more: forget the copy too
         chat.forget();
         store(COPY_KEY, null);
-        keepAdds([]);
         away = "這個小窗只給主人看。請確認手機的 Tailscale 登入。";
       } else if (!res.ok) {
         away = "小窗的程式沒有回應。";
@@ -546,7 +578,7 @@ async function fetchState() {
   loading = false;
   $("refresh").classList.remove("busy");
   render();
-  if (!away && storedAdds().length) sendAdds();
+  if (!away && Date.now() >= askAgain && storedAdds().some((a) => !a.why)) sendAdds();
 }
 
 function start() {
@@ -557,9 +589,13 @@ function start() {
   if (!sampleNode) {
     const copy = stored(COPY_KEY);
     if (copy?.version === VERSION) real = copy;
-    adds = storedAdds();
   }
   $("refresh").addEventListener("click", load);
+  addEventListener("storage", (e) => {
+    if (e.key !== ADDS_KEY) return;
+    settle();
+    render();
+  });
   $("switch").addEventListener("click", () => goTo(view === "chat" ? "home" : "chat"));
   $("peek").addEventListener("click", () => goTo("chat"));
   $("send").addEventListener("click", () => {
@@ -594,7 +630,7 @@ async function keepPage() {
   const swapped = () => {
     if (!had) return;
     if (chat.speaking()) return void setTimeout(swapped, 1000); // a recording, or the rest of an answer, would be lost
-    if (pending.length || undone) return void setTimeout(swapped, 1000);
+    if (pending.length || undone || unsaved.length) return void setTimeout(swapped, 1000);
     const busy = sheet.open ? [sheet, "close"] : document.activeElement === $("say") ? [$("say"), "blur"] : null;
     if (busy) busy[0].addEventListener(busy[1], swapped, { once: true });
     else location.reload();

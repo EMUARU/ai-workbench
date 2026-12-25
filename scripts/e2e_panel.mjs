@@ -154,6 +154,46 @@ const cases = {
     await until(async () => !(await texts()).includes("買蛋"));
     assert.match(await p.innerText("#undo-line"), /做完了：買蛋/);
   },
+  "new things: Enter, a full phone, dropped while another is sent, refused by the laptop": async (p) => {
+    const put = async (words, how = () => p.keyboard.press("Enter")) => {
+      await p.click("#add-task");
+      await p.fill("#task-text", words);
+      await how();
+    };
+    const row = (words) => p.locator(".task", { hasText: words });
+    await put("用 Enter 加");
+    await row("用 Enter 加").locator(".ring[id]").waitFor();
+    assert.ok(!(await p.isVisible("#sheet")));
+    await p.route("**/api/task", (r) => r.abort());
+    await put("甲一");
+    await p.evaluate(() => { const set = Storage.prototype.setItem; window.free = () => (Storage.prototype.setItem = set); Storage.prototype.setItem = () => { throw new Error("full"); }; });
+    await put("甲二");
+    await wait(300);
+    assert.equal(await row("甲二").count(), 1);
+    await p.evaluate(() => window.free());
+    await p.unroute("**/api/task");
+    await p.click("#refresh");
+    for (const words of ["甲一", "甲二"]) await row(words).locator(".ring[id]").waitFor();
+    let sent = [];
+    await p.route("**/api/task", async (r) => { sent.push(r.request().postDataJSON().text); await wait(500); await r.continue(); });
+    await put("乙一");
+    await put("乙二");
+    await row("乙二").getByText("不加了").click();
+    await row("乙一").locator(".ring[id]").waitFor();
+    await wait(700);
+    assert.deepEqual(sent, ["乙一"]);
+    await p.unroute("**/api/task");
+    await p.route("**/api/task", (r) => r.fulfill({ status: 409, body: '{"why":"bad"}' }), { times: 1 });
+    await put("看不懂的");
+    await row("看不懂的").getByText("筆電看不懂").waitFor();
+    sent = 0;
+    await p.route("**/api/task", (r) => { sent++; return r.fulfill({ status: 403, body: '{"why":"owner"}' }); });
+    await put("被拒的");
+    await wait(800);
+    assert.ok(sent <= 2, `${sent} requests`);
+    assert.equal(await row("被拒的").count(), 1);
+    await p.evaluate(() => localStorage.removeItem("panel-adds"));
+  },
   "the preview works without a laptop": async (p) => {
     const file = join(dir, "preview.html");
     assert.equal(spawnSync(python, ["-m", "ai_workbench.panel", "--preview", file], { env }).status, 0);

@@ -199,12 +199,12 @@ export function withTask(state, { op, id, text, due, was }) {
 /** The list with what was added on this phone and is not on the laptop's list yet. */
 export function withAdds(state, adds) {
   const known = new Set(state.promises.items.map((t) => t.key));
-  const mine = adds.filter((a) => !known.has(a.key)).map((a) => ({ id: `+${a.key}`, text: a.text, due: a.due, platform: false, waits: true }));
+  const mine = adds.filter((a) => !known.has(a.key)).map((a) => ({ id: `+${a.key}`, text: a.text, due: a.due, platform: false, waits: true, why: a.why ?? "" }));
   return mine.length ? { ...state, promises: { ...state.promises, items: [...state.promises.items, ...mine] } } : state;
 }
 
 /** Saved adds, checked one by one. */
-export const cleanAdds = (raw) => (Array.isArray(raw) ? raw : []).filter((a) => typeof a?.text === "string" && typeof a.due === "string" && /^[0-9a-f]{32}$/.test(a.key));
+export const cleanAdds = (raw) => (Array.isArray(raw) ? raw : []).filter((a) => typeof a?.text === "string" && typeof a.due === "string" && /^[0-9a-f]{32}$/.test(a.key) && ["undefined", "string"].includes(typeof a.why));
 
 export const UNCHANGED = {
   away: "連不到筆電，可能沒有改到，以清單為準。",
