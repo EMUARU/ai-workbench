@@ -1,20 +1,27 @@
 // The conversation inside the panel: listening, the outbox, and what is on the screen.
 // Rules without a page are in model.js; what holds and why is in docs/panel.md.
-import { MAX_SEND, UNDO_MS, UNSEEN_MS, WHY, afterTry, again, ago, askOld, blocks, cleanOutbox, clock, delivered, gist, inline, missing, nextToSend, openAnswers, paused, sayLine } from "./model.js";
+import { base64, makePhotos, shrink } from "./photos.js";
+import { MAX_PHOTOS, MAX_SEND, UNDO_MS, UNSEEN_MS, WHY, afterTry, again, ago, askOld, blocks, cleanOutbox, clock, delivered, gist, inline, missing, nextToSend, openAnswers, paused, sayLine } from "./model.js";
 
-const KEYS = { outbox: "panel-outbox", draft: "panel-draft", talk: "panel-talk", answers: "panel-answers", seen: "panel-seen" };
+const KEYS = { outbox: "panel-outbox", draft: "panel-draft", shots: "panel-shots", talk: "panel-talk", answers: "panel-answers", seen: "panel-seen" };
 const KEEP = 40; // messages in the copy for offline
+const HEAVY = 4; // tries with photos that do not get through before the page asks
 const QUIET_MS = 40_000; // the laptop is heard every 15 s; longer means the line is dead
 const SHOWN = 60;
 const SHOWN_MAX = 500; // as in chat.py
 
 /**
  * ``h``, ``stored``, ``store``: see app.js. ``changed`` is called when something the home
- * view shows may be different. ``sample`` is a made-up conversation for the preview.
+ * view shows may be different, ``look`` opens a photo. ``sample`` is a made-up conversation for the preview.
  */
-export function makeChat({ h, stored, store, changed, sample }) {
+export function makeChat({ h, stored, store, changed, look, sample }) {
   const $ = (id) => document.getElementById(id);
   const box = $("say");
+  const photos = makePhotos();
+  let shots = []; // photos chosen for the message being written
+  let shotsId = ""; // the id they are kept under, and that their message will have
+  let adding = 0; // being made smaller
+  let era = 0; // goes up when all is forgotten: work begun before must not write any more
   let on = false; // the laptop offers chat
   let inView = false;
   let undoable = true;
@@ -34,6 +41,7 @@ export function makeChat({ h, stored, store, changed, sample }) {
   let leaving = null; // the page is hidden: the ids it still hands over, and no others
   let sentAt = 0;
   let tries = 0;
+  let heavy = { id: "", n: 0 }; // tries in a row in which this message's photos did not get through
   let pumpTimer = 0;
   let stopping = "";
   let tick = 0;
@@ -70,11 +78,15 @@ export function makeChat({ h, stored, store, changed, sample }) {
   /** Not the owner any more: nothing said here stays on this phone. */
   function forget() {
     hush();
+    era++;
     on = false;
     talk = null;
     outbox = [];
     answers = {};
     box.value = "";
+    shots = [];
+    photos.forget();
+    showShots();
     for (const key of Object.values(KEYS)) store(key, null);
     rows.clear();
     $("talk").replaceChildren();
@@ -144,9 +156,9 @@ export function makeChat({ h, stored, store, changed, sample }) {
 
   const newId = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
 
-  function put(text, hold = 0) {
+  function put(text, hold = 0, id = newId(), count = 0) {
     const now = Date.now();
-    const m = { id: newId(), text, at: now, state: "wait", hold: hold && now + hold, why: "", session: null, tried: 0, taken: 0, later: 0, twice: false };
+    const m = { id, text, photos: count, at: now, state: "wait", hold: hold && now + hold, why: "", session: null, tried: 0, taken: 0, later: 0, twice: false };
     sync();
     outbox = [...outbox, m];
     keep();
@@ -181,20 +193,30 @@ export function makeChat({ h, stored, store, changed, sample }) {
     if (!talk.session && taken.length) return; // a new conversation keeps only one of several
     const m = nextToSend(live ? outbox : outbox.filter((x) => leaving.has(x.id)), now);
     if (!m) return;
+    if (photosWait(m)) return; // the next picture of the conversation comes back here
     sending = m.id;
     const ready = { ...m, session: m.session ?? talk.session, tried: m.tried || now };
     change(m.id, () => [ready]);
-    const why = await hand("send", { id: m.id, text: m.text, session: ready.session }, Boolean(leaving) && m.text.length < 15_000);
+    const body = { id: m.id, text: m.text, session: ready.session };
+    // The photos are gone when the browser cleaned up: better to ask than to send half.
+    if (m.photos) body.photos = await photos.get(m.id).then((all) => Promise.all(all.map(base64))).catch(() => null);
+    let why = body.photos === null ? "away" /* not readable now, try again */ : m.photos && body.photos.length !== m.photos ? "lostphoto" : await hand("send", body, Boolean(leaving) && !m.photos && m.text.length < 15_000);
     sending = "";
     if (why === "owner") return changed("owner");
+    // Each try begins connected, and still it does not get through: do not spend mobile data for hours.
+    heavy = { id: m.id, n: m.photos && why === "away" ? (heavy.id === m.id ? heavy.n : 0) + 1 : 0 };
+    if (heavy.n >= HEAVY) [why, heavy.n] = ["slow", 0];
     change(m.id, (x) => [afterTry(x, why, Date.now())]);
-    const waits = why === "away" || why === "later";
+    const waits = ["away", "later", "busy"].includes(why);
     tries = waits ? tries + 1 : 0;
     if (waits && leaving) leaving = null;
     else if (waits) pumpTimer = setTimeout(pump, Math.min(30_000, 500 * 2 ** tries));
     else pump();
     draw();
   }
+
+  /** Photos that arrive during an answer would reach the model as file names only. */
+  const photosWait = (m) => m.photos > 0 && (talk.busy || talk.waiting.length > 0 || outbox.some((x) => x.state === "sent"));
 
   /** Something may be overdue, although the laptop said nothing new. */
   function check() {
@@ -209,7 +231,7 @@ export function makeChat({ h, stored, store, changed, sample }) {
     try {
       const res = await fetch(`api/chat/${what}`, {
         method: "POST", headers: { "Content-Type": "application/json", "X-Panel": "1" },
-        body: JSON.stringify(body), keepalive: last, signal: AbortSignal.timeout(20_000),
+        body: JSON.stringify(body), keepalive: last, signal: AbortSignal.timeout(body.photos ? 120_000 : 20_000),
       });
       if (res.status === 403) return "owner";
       const { why } = await res.json();
@@ -281,6 +303,7 @@ export function makeChat({ h, stored, store, changed, sample }) {
 
   function drop(id) {
     change(id, () => []);
+    photos.drop(id);
     answers = Object.fromEntries(Object.entries(answers).filter(([, a]) => a.message !== id));
     keep();
     draw();
@@ -304,28 +327,49 @@ export function makeChat({ h, stored, store, changed, sample }) {
   };
   const rich = (text) => blocks(text).map((b) => DRAW[b.t](b));
 
+  /** Photos of a message. Those sent from this phone are shown, others only counted. */
+  function pictures(id, count) {
+    if (!count) return null;
+    const list = h("div", { class: "shots" });
+    photos.addresses(id).then((all) => {
+      if (all.length) list.replaceChildren(...all.map((src, i) => h("button", { onclick: () => look(src), "aria-label": `看第 ${i + 1} 張照片` }, h("img", { src, alt: "" }))));
+      else list.replaceWith(h("p", { class: "small" }, `${count} 張照片，從別的地方送的，在這裡看不到`));
+    });
+    return list;
+  }
+
   function rowOf(m) {
     if (m.who === "line") return h("li", { class: "break" }, "新的對話");
     if (m.who === "note") return h("li", { class: "note" }, h("details", null, h("summary", null, gist(m.text, 40) || "自動訊息"), h("p", null, m.text)));
     const extra = [m.files > 0 && `附了 ${m.files} 個檔案，在這裡還看不到`, m.cut && "後面太長，沒有顯示", m.failed && "這次回覆中途出錯了"].filter(Boolean);
-    return h("li", { class: m.who }, h("div", { class: "bubble" }, m.who === "me" ? h("p", null, m.text) : rich(m.text), extra.map((x) => h("p", { class: "small" }, x))));
+    return h("li", { class: m.who }, h("div", { class: "bubble" }, pictures(m.sent, m.photos), m.who === "me" ? m.text && h("p", null, m.text) : rich(m.text), extra.map((x) => h("p", { class: "small" }, x))));
   }
 
   function outRow(m) {
-    const say = m.state === "ask" ? WHY[m.why] ?? WHY.refused : m.state === "sent" ? "已送出" : m.hold > Date.now() ? "馬上送出…" : live ? "正在送…" : "連上筆電就送出";
+    const say = m.state === "ask" ? WHY[m.why] ?? WHY.refused : m.state === "sent" ? "已送出" : m.hold > Date.now() ? "馬上送出…" : live && talk && photosWait(m) ? "總管回完這句，照片就送出" : live ? "正在送…" : "連上筆電就送出";
     const go = (act) => () => {
       act();
       changed();
     };
-    const edit = go(() => {
+    const edit = go(async () => {
+      if (adding && m.photos) return tell("正在準備照片，等一下再改。");
+      const then = era;
+      const back = m.photos ? await photos.get(m.id) : [];
+      if (era !== then) return;
+      if (back.length + shots.length > MAX_PHOTOS) return tell(`一次最多 ${MAX_PHOTOS} 張，先送出或拿掉現在選的照片。`);
       if (m.state !== "ask" && !undo(m.id)) return;
       box.value = [m.text, box.value].filter(Boolean).join("\n");
       drop(m.id);
+      if (back.length) setShots([...back, ...shots]);
       typed();
       box.focus();
     });
-    const resend = go(() => {
+    const resend = go(async () => {
       const id = newId();
+      const then = era;
+      const mine = m.photos ? await photos.get(m.id) : [];
+      if (era !== then) return;
+      if (mine.length) await photos.put(id, mine); // in case it gets the new id
       change(m.id, (x) => {
         const next = again(x, Date.now(), id);
         for (const a of Object.values(answers)) if (a.message === m.id) a.message = next.id;
@@ -336,10 +380,10 @@ export function makeChat({ h, stored, store, changed, sample }) {
       pump();
       draw();
     });
-    return h("li", { class: "me" }, h("div", { class: m.state === "ask" ? "bubble held" : "bubble" }, h("p", null, m.text)),
+    return h("li", { class: "me" }, h("div", { class: m.state === "ask" ? "bubble held" : "bubble" }, pictures(m.id, m.photos), m.text && h("p", null, m.text)),
       h("p", { class: m.state === "ask" ? "small warn" : "small" }, say),
       m.state === "ask" && h("div", { class: "acts" },
-        !["long", "bad"].includes(m.why) && h("button", { class: "act main", onclick: resend }, "再送一次"),
+        !["long", "bad", "lostphoto"].includes(m.why) && h("button", { class: "act main", onclick: resend }, "再送一次"),
         h("button", { class: "act", onclick: edit }, "改一改"),
         h("button", { class: "act", onclick: () => drop(m.id) }, "不送了")),
       m.state === "wait" && !m.tried && h("button", { class: "act plain", onclick: edit }, "收回來改"));
@@ -382,8 +426,8 @@ export function makeChat({ h, stored, store, changed, sample }) {
     if (talk?.saying) {
       row("saying", talk.saying, () => h("li", { class: "them", "aria-live": "off" }, h("div", { class: "bubble" }, rich(talk.saying))));
     } else if (talk?.busy) row("saying", "", () => h("li", { class: "them" }, h("div", { class: "bubble dots", role: "status", "aria-label": `${chief}正在想` }, h("i"), h("i"), h("i"))));
-    for (const m of talk?.waiting ?? []) if (!outbox.some((o) => o.id === m.sent)) row(`w${m.sent}`, m.text, () => h("li", { class: "me" }, h("div", { class: "bubble" }, h("p", null, m.text)), h("p", { class: "small" }, "排隊中，等這次回完")));
-    for (const m of outbox) row(`o${m.id}`, `${m.state}${m.why}${live}${m.tried > 0}${m.hold > now}`, () => outRow(m));
+    for (const m of talk?.waiting ?? []) if (!outbox.some((o) => o.id === m.sent)) row(`w${m.sent}`, m.text, () => h("li", { class: "me" }, h("div", { class: "bubble" }, pictures(m.sent, m.photos), m.text && h("p", null, m.text)), h("p", { class: "small" }, "排隊中，等這次回完")));
+    for (const m of outbox) row(`o${m.id}`, `${m.state}${m.why}${live}${m.tried > 0}${m.hold > now}${live && talk && photosWait(m)}`, () => outRow(m));
     if (!out.length) row("empty", String(live), () => h("li", { class: "break" }, talk ? "說點什麼吧，跟在電腦上是同一段對話。" : "正在打開對話…"));
     const now_ = new Set(out);
     for (const [id, r] of rows) if (!now_.has(r.el)) rows.delete(id);
@@ -434,14 +478,15 @@ export function makeChat({ h, stored, store, changed, sample }) {
   /** The row at the bottom: always there, on both views. */
   function dock() {
     $("dock").hidden = !on;
-    const stops = inView && Boolean(talk?.busy) && !box.value.trim();
+    const empty = !box.value.trim() && !shots.length;
+    const stops = inView && Boolean(talk?.busy) && empty && !adding;
     const send = $("send");
     send.dataset.act = stops ? "stop" : "send";
     send.setAttribute("aria-label", stops ? "停止回覆" : "送出");
     // Without the answer's name, stopping would also throw away what waits behind it.
-    send.disabled = stops ? Boolean(stopping) || (!live && !sample) || (!talk.run && talk.waiting.length > 0) : !box.value.trim();
+    send.disabled = stops ? Boolean(stopping) || (!live && !sample) || (!talk.run && talk.waiting.length > 0) : empty || adding > 0;
     const long = box.value.length > MAX_SEND * 0.9 && `${box.value.length} / ${MAX_SEND} 字`;
-    const line = said || long || (inView && !live && !sample ? (wasLive || fails ? "連不到筆電。話可以先打，連上就送。" : "正在連筆電…") : "");
+    const line = said || (adding && "正在準備照片…") || long || (inView && !live && !sample ? (wasLive || fails ? "連不到筆電。話可以先打，連上就送。" : "正在連筆電…") : "");
     $("line").hidden = !line;
     if ($("line").textContent !== line) $("line").textContent = line;
     $("down").hidden = !inView || atEnd();
@@ -455,14 +500,87 @@ export function makeChat({ h, stored, store, changed, sample }) {
     dock();
   }
 
+  // --- photos ---------------------------------------------------------------------------
+
+  function showShots() {
+    const list = $("shots");
+    list.hidden = !shots.length;
+    for (const img of list.querySelectorAll("img")) URL.revokeObjectURL(img.src);
+    list.replaceChildren(...shots.map((b, i) => h("li", null, h("img", { src: URL.createObjectURL(b), alt: `第 ${i + 1} 張` }),
+      h("button", { class: "round", "aria-label": `拿掉第 ${i + 1} 張`, onclick: () => setShots(shots.filter((x) => x !== b)) }, h("span", null, "×")))));
+    dock();
+  }
+
+  async function setShots(all) {
+    // Every choice gets a new id, so what is kept under one never changes: another open
+    // copy that shows this id shows, and sends, exactly these photos.
+    const old = shotsId === stored(KEYS.shots) ? shotsId : ""; // else sent or changed there
+    const id = (shotsId = newId());
+    shots = all;
+    showShots();
+    if (sample) return void photos.put(id, all);
+    store(KEYS.shots, all.length ? id : null);
+    const safe = !all.length || (await photos.put(id, all));
+    if (old) await photos.drop(old);
+    if (!safe && shots === all) tell("手機存不下照片，送出前先別關掉小窗。");
+  }
+
+  /** From the picker, the clipboard or another app. Gives what to say about those left out. */
+  async function add(files) {
+    const mine = era;
+    const some = [...files].slice(0, Math.max(0, MAX_PHOTOS - shots.length));
+    adding++;
+    dock();
+    const small = [];
+    let bad = 0;
+    for (const f of some) await shrink(f).then((b) => small.push(b), () => bad++); // one by one: large photos need memory
+    adding--;
+    if (era !== mine) return "";
+    const fit = small.slice(0, Math.max(0, MAX_PHOTOS - shots.length)); // others may have come meanwhile
+    const over = files.length - bad - fit.length;
+    dock();
+    if (fit.length) await setShots([...shots, ...fit]);
+    return [bad && `${bad} 張打不開，沒有加進來。`, over && `一次最多 ${MAX_PHOTOS} 張照片，${over} 張沒有加進來。`].filter(Boolean).join("");
+  }
+
+  const chosen = (files) => add(files).then((note) => note && tell(note));
+
+  /** What another app shared goes into the box, never out by itself. */
+  async function takeShared() {
+    const mine = era;
+    if (!on || sample) return;
+    const notes = [];
+    await photos.shared(async (one) => {
+      if (era !== mine) return;
+      if (!one) return void notes.push("有一份分享讀不出來，請再分享一次。");
+      const { text, files } = one;
+      if (text && !box.value.includes(text)) box.value = [box.value, text].filter(Boolean).join("\n");
+      typed();
+      notes.push(await add(files), "分享的內容放好了，加句話再送出。");
+    });
+    if (notes.length && era === mine) tell([...new Set(notes)].join(""));
+  }
+
   function submit() {
     const text = box.value.trim();
-    if (!text) return;
+    if ((!text && !shots.length) || adding) return;
     if (text.length > MAX_SEND) return tell(WHY.long);
-    box.value = "";
     sentAt = Date.now();
+    // The photos are kept under the id that the message gets now, so nothing has to be
+    // copied: in one step it is no draft any more, and waits to be sent.
+    const count = shots.length;
+    const id = count && shotsId === stored(KEYS.shots) ? shotsId : newId();
+    if (count && id !== shotsId) photos.put(id, shots);
+    put(text, 0, id, count);
+    if (count) {
+      if (id === shotsId) store(KEYS.shots, null);
+      shots = [];
+      shotsId = "";
+      showShots();
+      if (!sample) photos.tidy(() => new Set([...outbox.map((m) => m.id), stored(KEYS.shots)]));
+    }
+    box.value = "";
     typed();
-    put(text);
     return true;
   }
 
@@ -476,7 +594,7 @@ export function makeChat({ h, stored, store, changed, sample }) {
     if (!m || talk.busy) return;
     const at = () => new Date().toISOString();
     outbox = outbox.filter((x) => x !== m);
-    talk = { ...talk, busy: true, saying: "", messages: [...talk.messages, { id: m.id, sent: m.id, who: "me", text: m.text, files: 0, at: at() }] };
+    talk = { ...talk, busy: true, saying: "", messages: [...talk.messages, { id: m.id, sent: m.id, who: "me", text: m.text, photos: m.photos, files: 0, at: at() }] };
     const whole = "這是示範，所以我只會說這句。\n\n裝在筆電上以後，這裡就是**你和總管的同一段對話**，在電腦上說到一半，手機接著說就好。";
     let n = 0;
     const step = () => {
@@ -498,6 +616,14 @@ export function makeChat({ h, stored, store, changed, sample }) {
   // --- wiring -------------------------------------------------------------------------------
 
   recall();
+  const before = sample ? null : stored(KEYS.shots);
+  if (typeof before === "string" && !outbox.some((m) => m.id === before)) {
+    photos.get(before).then((all) => {
+      if (!all.length || shots.length || stored(KEYS.shots) !== before) return;
+      [shots, shotsId] = [all, before];
+      showShots();
+    });
+  }
   const phone = matchMedia("(hover: none), (pointer: coarse)");
   box.addEventListener("input", typed);
   box.addEventListener("keydown", (e) => {
@@ -507,6 +633,18 @@ export function makeChat({ h, stored, store, changed, sample }) {
     $("send").dataset.act === "send" && $("send").click();
   });
   $("send").addEventListener("pointerdown", (e) => e.preventDefault()); // the keyboard stays
+  $("add").addEventListener("click", () => $("pick").click());
+  $("pick").addEventListener("change", () => {
+    const files = [...$("pick").files];
+    $("pick").value = ""; // the same photo can be chosen again
+    chosen(files);
+  });
+  box.addEventListener("paste", (e) => {
+    const files = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith("image/"));
+    if (!files.length) return;
+    e.preventDefault();
+    chosen(files);
+  });
   $("down").addEventListener("click", toEnd);
   addEventListener("scroll", () => inView && ($("down").hidden = atEnd()), { passive: true });
   const view = window.visualViewport;
@@ -519,7 +657,7 @@ export function makeChat({ h, stored, store, changed, sample }) {
   };
   view?.addEventListener("resize", lift);
   view?.addEventListener("scroll", lift);
-  document.addEventListener("visibilitychange", () => (document.visibilityState === "visible" ? listen() : leave()));
+  document.addEventListener("visibilitychange", () => (document.visibilityState === "visible" ? (listen(), takeShared()) : leave()));
   addEventListener("pagehide", leave);
   addEventListener("online", listen);
   addEventListener("pageshow", (e) => e.persisted && listen());
@@ -543,8 +681,10 @@ export function makeChat({ h, stored, store, changed, sample }) {
       if (!sample) answers = openAnswers(answers, outbox, Date.now()); // old ones stop counting
       if (offered === on) return;
       on = offered;
-      if (on) listen();
-      else hush();
+      if (on) {
+        listen();
+        takeShared();
+      } else hush();
       typed();
     },
     show(yes) {

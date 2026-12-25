@@ -116,7 +116,7 @@ test("sky follows the clock for all 24 hours", () => {
 // --- chat ---
 
 const ID = "0123456789abcdef0123456789abcdef";
-const msg = (o) => ({ id: ID, text: "嗨", at: NOW, state: "wait", hold: 0, why: "", session: "s", tried: NOW, taken: NOW, later: 0, twice: false, ...o });
+const msg = (o) => ({ id: ID, text: "嗨", at: NOW, photos: 0, state: "wait", hold: 0, why: "", session: "s", tried: NOW, taken: NOW, later: 0, twice: false, ...o });
 
 test("settings for the chat fall back alone", () => {
   assert.equal(m.cleanLook({ start: "chat", undo: false }).start, "chat");
@@ -128,6 +128,8 @@ test("settings for the chat fall back alone", () => {
 test("a damaged outbox keeps what can be read", () => {
   assert.deepEqual(m.cleanOutbox("x"), []);
   assert.deepEqual(m.cleanOutbox([null, {}, msg({ id: "x" }), msg({ text: " " }), msg({ state: "?" }), msg()]), [msg()]);
+  const bare = msg({ text: "", photos: 2 }); // photos need no words
+  assert.deepEqual(m.cleanOutbox([bare, msg({ text: "", photos: "2" }), msg({ photos: -1 })]), [bare, msg()]);
 });
 
 test("whatever the laptop says, the id changes only where the old one cannot have arrived", () => {
@@ -138,6 +140,7 @@ test("whatever the laptop says, the id changes only where the old one cannot hav
     if (after.state === "ask") changes[after.why] = m.again(after, NOW, "f".repeat(32)).id !== ID;
   }
   assert.deepEqual(changes, { moved: true, refused: true, cancelled: true, long: false, bad: false });
+  assert.deepEqual(m.afterTry(msg(), "busy", NOW + 100 * m.STUCK_MS), msg()); // photos wait for any answer
   for (const why of ["away", "later"]) assert.equal(m.afterTry(msg(), why, NOW).state, "wait");
   const stuck = m.afterTry(m.afterTry(msg({ tried: 1 }), "later", NOW), "later", NOW + m.STUCK_MS + 1);
   assert.equal(stuck.why, "stuck");

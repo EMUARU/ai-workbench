@@ -10,6 +10,7 @@ Exit code 0: every check passed.
 from __future__ import annotations
 
 import argparse
+import base64
 import http.client
 import json
 import shutil
@@ -29,17 +30,27 @@ from ai_workbench.secretary.config import SecretaryConfig
 
 WORDS = ["先說", "一句，", "再說", "第二句，", "最後", "說完。"]
 FULL = "".join(WORDS)
+# A small grey square.
+JPEG = base64.b64decode(
+    "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABALDA4MChAODQ4SERATGCgaGBYWGDEjJR0oOjM9PDkzODdASFxOQERXRT"
+    "c4UG1RV19iZ2hnPk1xeXBkeFxlZ2P/wAALCAAIAAgBAREA/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL"
+    "/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJi"
+    "coKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ip"
+    "qrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/9oACAEBAAA/ACv/2Q=="
+)
 LOOK = ["等我", "看一下", "紀錄。"]
 
 
 class Slow(BaseHTTPRequestHandler):
     calls = 0
     words, gap_s = WORDS, 0.3
+    photos = 0  # in the last question, with what came before it
     look = False  # say something, use a tool, then answer
 
     def do_POST(self):  # noqa: N802
         type(self).calls += 1
         asked = json.loads(self.rfile.read(int(self.headers.get("content-length", 0))))
+        type(self).photos = json.dumps(asked).count("data:image/jpeg")
         look = self.look and asked["messages"][-1].get("role") != "tool"
         self.send_response(200)
         self.send_header("content-type", "text/event-stream")
@@ -201,6 +212,27 @@ def checks(port: int, cfg: SecretaryConfig, reset):
     yield "words before and after a tool: each stands there once", ok, str(q.twice + r.twice)
     r.leave()
     Slow.look = False
+
+    photo = base64.b64encode(JPEG).decode()
+    seen = message("看照片", q.talk["session"]) | {"photos": [photo, photo]}
+    bare = message("", q.talk["session"]) | {"photos": [photo]}
+    before = Slow.calls
+    replies = [q.post("send", seen)]
+    q.until(lambda: q.talk["busy"])
+    replies.append(q.post("send", bare))  # it answers: photos have to wait
+    q.until(lambda: not q.talk["busy"])
+    replies += [q.post("send", m) for m in (seen, bare)]
+
+    def rows() -> dict:
+        return {m["sent"]: m["photos"] for m in q.talk["messages"] if m["photos"]}
+
+    want = {seen["id"]: 2, bare["id"]: 1}
+    ok = q.until(lambda: rows() == want and Slow.calls == before + 2 and not q.talk["busy"])
+    time.sleep(2)  # a second copy would come now
+    ok = ok and [r[1] for r in replies] == ["", "busy", "", ""]
+    ok = ok and rows() == want and Slow.calls == before + 2 and Slow.photos == 3
+    found = f"{replies}, {list(rows().values())}, the model saw {Slow.photos}"
+    yield "photos arrive once, not during an answer, and the model sees them", ok, found
 
     said = len(q.said)
     with _gateway(cfg) as gw:

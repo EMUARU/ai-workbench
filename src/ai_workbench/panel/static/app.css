@@ -214,6 +214,17 @@ legend { padding: 0; margin-bottom: 8px; font-weight: 600; }
 }
 #switch.news::after { content: ""; min-width: 10px; width: 10px; height: 10px; padding: 0; top: 6px; right: 6px; }
 #down { position: absolute; right: 16px; bottom: 100%; margin-bottom: 4px; background: var(--card); box-shadow: 0 0 0 1.5px var(--track), 0 4px 14px rgb(40 25 15 / .12); }
+#add { margin-inline-end: -4px; }
+.shots { display: flex; flex-wrap: wrap; gap: 8px; }
+#shots { padding: 0 6px 8px; }
+#shots li { position: relative; }
+.shots img { display: block; width: 72px; height: 72px; object-fit: cover; border-radius: 14px; background: var(--track); }
+#shots .round { position: absolute; top: -14px; right: -14px; }
+#shots .round span { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; background: var(--ink); color: var(--bg); font-size: .875rem; line-height: 1; }
+.bubble .shots { min-height: 112px; }
+.bubble .shots button { padding: 0; border-radius: 14px; }
+.bubble .shots img { width: 112px; height: 112px; }
+.photo { display: block; max-width: 100%; margin: 8px auto; border-radius: 14px; }
 .spaced { margin-bottom: 20px; }
 
 @media (max-width: 350px) { .hero { grid-template-columns: minmax(0, 1fr) 110px; } }

@@ -2,7 +2,7 @@
 // sleeps. The server puts a digest of all files in the name below: any change makes a new
 // complete set, and the page (app.js, keepPage) switches to it in one step.
 const CACHE = "panel-shell-__VERSION__";
-const SHELL = ["./", "app.css", "app.js", "chat.js", "model.js", "manifest.webmanifest", "icon.svg", "icon-192.png"];
+const SHELL = ["./", "app.css", "app.js", "chat.js", "photos.js", "model.js", "manifest.webmanifest", "icon.svg", "icon-192.png"];
 
 self.addEventListener("install", (e) => {
   const fresh = SHELL.map((name) => new Request(name, { cache: "reload" }));
@@ -14,11 +14,24 @@ self.addEventListener("message", (e) => {
 });
 
 self.addEventListener("activate", (e) => {
-  e.waitUntil(caches.keys().then((all) => Promise.all(all.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil(caches.keys().then((all) => Promise.all(all.filter((k) => k.startsWith("panel-shell-") && k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
 });
 
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
+  if (e.request.method === "POST" && url.origin === location.origin && url.href === new URL("share", self.registration.scope).href) return e.respondWith(take(e.request));
   if (e.request.method !== "GET" || url.origin !== location.origin || url.pathname.includes("/api/")) return;
   e.respondWith(caches.open(CACHE).then((c) => c.match(e.request, { ignoreSearch: true })).then((kept) => kept ?? fetch(e.request)));
 });
+
+/** Something shared from another app waits here until the page puts it in the text box.
+ *  Nothing is sent by itself: any web page could post to this address too. */
+async function take(request) {
+  try {
+    const kept = await caches.open("panel-shared");
+    await kept.put(`shared/${Date.now()}-${Math.random()}`, new Response(await request.blob(), { headers: { "Content-Type": request.headers.get("Content-Type") } }));
+  } catch {
+    /* open the chat anyway */
+  }
+  return Response.redirect("./#chat", 303);
+}

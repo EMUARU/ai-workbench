@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import http.client
 import json
 import socket
@@ -464,6 +465,78 @@ def test_a_bad_body_is_refused(gw, site, body):
     except ConnectionError:
         assert len(body) > server.MAX_BODY  # closed without reading it all
     assert gw.calls == []
+
+
+JPEG = b"\xff\xd8\xff" + b"x" * 60
+AS_TEXT = base64.b64encode(JPEG).decode()
+
+
+def test_photos_go_along_also_without_words(gw, site):
+    for text, photos in (("看", [AS_TEXT]), ("", [AS_TEXT] * chat.MAX_PHOTOS)):
+        assert site("/api/chat/send", msg(text=text, photos=photos)).status == 200
+        params = gw.calls[-1][1]
+        assert params["message"] == text
+        assert [a["content"] for a in params["attachments"]] == photos
+        assert {a["mimeType"] for a in params["attachments"]} == {"image/jpeg"}
+    site("/api/chat/send", msg())
+    assert "attachments" not in gw.calls[-1][1]
+
+
+@pytest.mark.parametrize(
+    "history",
+    [
+        {"sessionInfo": {"hasActiveRun": True}},
+        {"inFlightRun": {"runId": "r", "text": ""}},
+        {"pendingInputs": {"items": [{"state": "queued", "runId": "r", "message": user("等")}]}},
+    ],
+)
+def test_photos_wait_for_the_end_of_an_answer(gw, site, history):
+    """Behind an answer, OpenClaw gives the model only the names of the files."""
+    gw.answers["chat.history"] = history
+    res = site("/api/chat/send", msg(photos=[AS_TEXT]))
+    assert res.status == 409 and json.loads(res.read()) == {"why": "busy"}
+    assert "chat.send" not in [m for m, _ in gw.calls]
+    assert site("/api/chat/send", msg()).status == 200  # words may wait there
+
+
+def test_the_largest_photos_fit(gw, site):
+    most = base64.b64encode(JPEG[:3] + bytes(chat.MAX_PHOTO - 3)).decode()
+    assert site("/api/chat/send", msg(photos=[most] * chat.MAX_PHOTOS)).status == 200
+
+
+@pytest.mark.parametrize(
+    "photos",
+    [
+        "x",
+        [1],
+        ["%%"],
+        [AS_TEXT + "\n"],
+        [base64.b64encode(b"<svg onload=1>").decode()],
+        [AS_TEXT] * (chat.MAX_PHOTOS + 1),
+        [base64.b64encode(JPEG[:3] + bytes(chat.MAX_PHOTO)).decode()],
+    ],
+)
+def test_other_things_are_not_photos(gw, site, photos):
+    res = site("/api/chat/send", msg(photos=photos))
+    assert res.status == 409 and json.loads(res.read()) == {"why": "bad"}
+    assert gw.calls == []
+
+
+def test_only_the_owner_may_send_much(site):
+    """A stranger's large body is refused unread, as before photos."""
+    head = (
+        f"POST /api/chat/send HTTP/1.1\r\nHost: evil.example\r\nContent-Length: {9_000_000}\r\n\r\n"
+    )
+    with socket.create_connection(site.server.server_address[:2], timeout=10) as visitor:
+        visitor.sendall(head.encode())
+        assert visitor.recv(65536).split()[1] == b"403"
+
+
+def test_photos_in_the_conversation_are_counted():
+    media = [{"kind": "image"}, {"kind": "image"}, {"kind": "audio"}]
+    m = {"role": "user", "content": "", "__openclaw": {"id": "1", "media": media}}
+    (row,) = chat.talk({"messages": [m]})["messages"]
+    assert (row["photos"], row["files"], row["text"]) == (2, 1, "")
 
 
 def test_gateway_down_says_try_again_and_tells_nothing(gw, site):

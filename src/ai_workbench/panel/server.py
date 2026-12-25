@@ -42,6 +42,7 @@ FILES = {
     "/app.css": ("app.css", "text/css; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/chat.js": ("chat.js", "text/javascript; charset=utf-8"),
+    "/photos.js": ("photos.js", "text/javascript; charset=utf-8"),
     "/model.js": ("model.js", "text/javascript; charset=utf-8"),
     "/sw.js": ("sw.js", "text/javascript; charset=utf-8"),
     "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
@@ -51,13 +52,14 @@ FILES = {
     "/icon-512.png": ("icon-512.png", "image/png"),
 }
 CSP = (
-    "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
+    "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; "
     "connect-src 'self'; manifest-src 'self'; worker-src 'self'; "
     "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 )
 LOGIN = "tailscale-user-login"
 KEEP_S = 15.0  # several looks in a row read the records once
 MAX_BODY = 100_000  # bytes: chat.MAX_SEND characters fit
+MAX_PHOTO_BODY = MAX_BODY + chat.MAX_PHOTOS * (chat.MAX_PHOTO * 4 // 3 + 100)  # as base64
 PIECE = 16_384  # bytes written at a time, so a slow phone only has to keep moving
 MAX_OPEN = 4  # chats held open at once; a new one closes the oldest
 
@@ -146,19 +148,23 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802 - name set by http.server
         self.close_connection = True
+        act = {"/api/chat/send": chat.send, "/api/chat/stop": chat.stop}.get(self.path)
         # Read before anything is refused: closing with unread bytes resets the connection,
         # and the answer can be lost with it. A body that is too long stays unread.
         size = self.headers.get("Content-Length", "")
-        fits = size.isascii() and size.isdigit() and len(size) < 7 and int(size) <= MAX_BODY
+        mine = allowed(self.headers, self.server.owner) and ours(self.headers)
+        most = MAX_PHOTO_BODY if mine and act is chat.send else MAX_BODY
+        fits = size.isascii() and size.isdigit() and len(size) < 9 and int(size) <= most
         raw = self.rfile.read(int(size)) if fits else b""
-        act = {"/api/chat/send": chat.send, "/api/chat/stop": chat.stop}.get(self.path)
         if act is None or not self.server.cfg.panel_chat:
             self._say(HTTPStatus.METHOD_NOT_ALLOWED, "bad")
-        elif not (allowed(self.headers, self.server.owner) and ours(self.headers)):
+        elif not mine:
             self._say(HTTPStatus.FORBIDDEN, "owner")
         else:
             try:
                 body = json.loads(raw)
+                if len(raw) > MAX_BODY and not (isinstance(body, dict) and body.get("photos")):
+                    raise ValueError
             except (ValueError, RecursionError):
                 self._say(HTTPStatus.BAD_REQUEST, "bad")
                 return

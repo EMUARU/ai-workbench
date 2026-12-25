@@ -14,6 +14,7 @@ at most one copy (docs/panel.md, invariant 4).
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -29,6 +30,9 @@ TOKEN_ENV = "OPENCLAW_GATEWAY_TOKEN"  # noqa: S105 - the variable's name
 SHOWN = 60  # messages when the chat opens
 SHOWN_MAX = 500
 MAX_SEND = 20_000  # characters
+MAX_PHOTOS = 4  # in one message
+MAX_PHOTO = 2_000_000  # bytes of one photo; the page makes them smaller before sending
+PHOTO_WAIT_S = 60.0  # the Gateway saves photos before it answers
 MAX_SHOWN = 40_000  # characters of one message; longer ones say so
 BEAT_S = 15.0  # an empty line this often: finds out that a phone is gone
 REREAD_S = 0.4  # changes in a row are read once
@@ -64,7 +68,9 @@ def check(cfg: SecretaryConfig) -> None:
         raise ValueError("開聊天要在 [paths] 寫 openclaw_config（openclaw.json 的位置）")
 
 
-def _gateway(cfg: SecretaryConfig, scopes: tuple[str, ...] = SCOPES) -> Gateway:
+def _gateway(
+    cfg: SecretaryConfig, scopes: tuple[str, ...] = SCOPES, wait_s: float = 10.0
+) -> Gateway:
     """Settings are read for every connection, so a changed token needs no restart."""
     try:
         data = json.loads(Path(cfg.openclaw_config).read_text(encoding="utf-8-sig"))
@@ -75,7 +81,7 @@ def _gateway(cfg: SecretaryConfig, scopes: tuple[str, ...] = SCOPES) -> Gateway:
         raise GatewayError(f"openclaw_config: {type(exc).__name__}") from None
     if type(port) is not int or not isinstance(token, str) or not token or "${" in token:
         raise GatewayError("openclaw_config: no plain port and token")
-    return Gateway(port, token, scopes)
+    return Gateway(port, token, scopes, wait_s)
 
 
 # --- what the phone sees ------------------------------------------------------------------
@@ -91,12 +97,16 @@ def _text(message: dict) -> str:
     return "\n\n".join(t for t in texts if isinstance(t, str) and t.strip())
 
 
-def _files(message: dict) -> int:
+def _files(message: dict, meta: dict) -> tuple[int, int]:
+    """(photos, other files). What came with a message is in ``media``, or in the content."""
+    kinds = [m.get("kind") for m in meta.get("media") or [] if isinstance(m, dict)]
     content = message.get("content")
-    if not isinstance(content, list):
-        return 0
-    seen = ("text", "thinking", "toolCall", "toolUse", "tool_use", "toolResult", "tool_result")
-    return sum(1 for c in content if isinstance(c, dict) and c.get("type") not in seen)
+    if not kinds and isinstance(content, list):
+        seen = ("text", "thinking", "toolCall", "toolUse", "tool_use", "toolResult", "tool_result")
+        kinds = [c.get("type") for c in content if isinstance(c, dict)]
+        kinds = [k for k in kinds if k not in seen]
+    photos = kinds.count("image")
+    return photos, len(kinds) - photos
 
 
 def _row(m: object) -> dict | None:
@@ -107,9 +117,9 @@ def _row(m: object) -> dict | None:
     line = m.get("role") == "system" and meta.get("kind") == "reset"  # a new chat begins
     if not line and m.get("role") not in ("user", "assistant"):
         return None
-    text, files = _text(m), _files(m)
+    text, (photos, files) = _text(m), _files(m, meta)
     failed = m.get("stopReason") == "error"
-    if not (line or text.strip() or files or failed):
+    if not (line or text.strip() or photos or files or failed):
         return None
     who = "line" if line else "them"
     if m["role"] == "user":
@@ -124,6 +134,7 @@ def _row(m: object) -> dict | None:
         "who": who,
         "text": "" if line else text[:MAX_SHOWN],
         "cut": len(text) > MAX_SHOWN or meta.get("truncated") is True,
+        "photos": photos,
         "files": files,
         "failed": failed,
         "at": datetime.fromtimestamp(at / 1000, UTC).isoformat()
@@ -243,6 +254,24 @@ def follow(cfg: SecretaryConfig, shown: int = SHOWN) -> Iterator[tuple[str, dict
 # --- what the phone sends -----------------------------------------------------------------
 
 
+def _photos(raw: object) -> list[dict]:
+    """The photos as the Gateway takes them. Only JPEG: the page turns every picture into
+    one, which also leaves out where and when it was taken."""
+    if not isinstance(raw, list) or len(raw) > MAX_PHOTOS:
+        raise ChatError("bad")
+    out = []
+    for n, data in enumerate(raw, 1):
+        try:
+            photo = base64.b64decode(data, validate=True) if isinstance(data, str) else b""
+        except ValueError:
+            raise ChatError("bad") from None
+        if not photo.startswith(b"\xff\xd8\xff") or len(photo) > MAX_PHOTO:
+            raise ChatError("bad")
+        about = {"type": "image", "mimeType": "image/jpeg", "fileName": f"photo-{n}.jpg"}
+        out.append(about | {"content": data})
+    return out
+
+
 def send(cfg: SecretaryConfig, body: object) -> dict:
     """Hand one message to the conversation. Raises ChatError with the reason.
 
@@ -255,7 +284,8 @@ def send(cfg: SecretaryConfig, body: object) -> dict:
     mid, text, session = body.get("id"), body.get("text"), body.get("session", "")
     if not isinstance(mid, str) or not _ID.fullmatch(mid):
         raise ChatError("bad")
-    if not isinstance(text, str) or not text.strip():
+    photos = _photos(body.get("photos", []))
+    if not isinstance(text, str) or not (text.strip() or photos):
         raise ChatError("bad")
     if any("\ud800" <= c <= "\udfff" for c in text):
         raise ChatError("bad")  # half a character: cannot be sent as text
@@ -266,8 +296,18 @@ def send(cfg: SecretaryConfig, body: object) -> dict:
     params = {"sessionKey": cfg.panel_chat_session, "message": text, "idempotencyKey": mid}
     if session:
         params["expectedSessionId"] = session
-    with _gateway(cfg) as gw:
+    if photos:
+        params["attachments"] = photos
+    with _gateway(cfg, wait_s=PHOTO_WAIT_S if photos else 10.0) as gw:
         try:
+            if photos:
+                # OpenClaw shows the model only the file names of photos that wait behind an
+                # answer (seen with 2026.12.10). The page tries again when it has ended.
+                now = talk(
+                    gw.call("chat.history", {"sessionKey": params["sessionKey"], "limit": 1})
+                )
+                if now["busy"] or now["waiting"]:
+                    raise ChatError("busy")
             gw.call("chat.send", params)
         except Refused as exc:
             if exc.reason == "session-incarnation-changed":

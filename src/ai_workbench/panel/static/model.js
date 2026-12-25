@@ -211,6 +211,7 @@ export function shiftTimes(value, delta) {
 
 export const UNDO_MS = 4000; // a tapped answer waits this long before it goes out
 export const TOO_OLD_MS = 12 * 60 * MINUTE; // a night's sleep; older words ask first
+export const MAX_PHOTOS = 4; // in one message, as in chat.py
 export const MAX_SEND = 20_000; // characters, as in chat.py
 export const UNSEEN_MS = 15_000; // taken, nothing going on, and still not in the conversation
 export const STUCK_MS = 2 * MINUTE; // "later" for this long: ask
@@ -224,7 +225,7 @@ const ANSWER_MS = 10 * MINUTE; // then a card that is still there can be answere
  */
 export function cleanOutbox(raw) {
   const text = (v) => typeof v === "string";
-  return (Array.isArray(raw) ? raw : []).filter((m) => m && /^[0-9a-f]{32}$/.test(m.id) && text(m.text) && m.text.trim() && Number.isFinite(m.at) && ["wait", "sent", "ask"].includes(m.state)).map((m) => ({
+  return (Array.isArray(raw) ? raw : []).filter((m) => m && /^[0-9a-f]{32}$/.test(m.id) && text(m.text) && (m.text.trim() || (Number.isInteger(m.photos) && m.photos > 0)) && Number.isFinite(m.at) && ["wait", "sent", "ask"].includes(m.state)).map((m) => ({
     id: m.id, text: m.text.slice(0, MAX_SEND), at: m.at, state: m.state,
     hold: Number.isFinite(m.hold) ? m.hold : 0,
     why: text(m.why) ? m.why : "",
@@ -232,6 +233,7 @@ export function cleanOutbox(raw) {
     tried: Number.isFinite(m.tried) ? m.tried : 0, // when it was first handed over
     taken: Number.isFinite(m.taken) ? m.taken : 0, // when the laptop said it has it
     later: Number.isFinite(m.later) ? m.later : 0, // since when the laptop says "later"
+    photos: Number.isInteger(m.photos) && m.photos > 0 ? m.photos : 0, // how many; photos.js has them
     twice: m.twice === true, // sent again after it was not seen
   }));
 }
@@ -250,7 +252,7 @@ export function askOld(outbox, now) {
 /** What became of one try: the laptop's answer (or "away" for none) -> the message after. */
 export function afterTry(m, why, now) {
   if (why === "") return { ...m, state: "sent", taken: now, later: 0 };
-  if (why === "away" || why === "owner") return m;
+  if (["away", "owner", "busy"].includes(why)) return m; // "busy": photos wait for the end of the answer
   if (why === "later") return m.later && now - m.later > STUCK_MS ? { ...m, state: "ask", why: "stuck" } : { ...m, later: m.later || now };
   return { ...m, state: "ask", why };
 }
@@ -282,6 +284,8 @@ export const WHY = {
   stuck: "筆電一直忙不過來，還沒收下。",
   unseen: "送出了，但對話裡還沒看到。",
   gone: "送了兩次，對話裡還是沒有。再送有可能變成兩份。",
+  lostphoto: "照片已經不在這支手機上，要重新選。",
+  slow: "照片一直送不過去，網路可能太慢。",
   long: "太長了，分成幾句再送。",
   bad: "這句有筆電讀不了的字。",
 };

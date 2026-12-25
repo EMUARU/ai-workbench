@@ -43,8 +43,8 @@ class Laptop {
     Object.assign(this.talk, change);
     this.say("talk", this.talk);
   }
-  add(who, text, sent = "") {
-    this.talk.messages.push({ id: `m${this.talk.messages.length}`, sent, who, text, files: 0, at: new Date().toISOString() });
+  add(who, text, sent = "", photos = 0) {
+    this.talk.messages.push({ id: `m${this.talk.messages.length}`, sent, who, text, photos, files: 0, at: new Date().toISOString() });
     this.picture();
   }
   cut() {
@@ -57,6 +57,7 @@ class Laptop {
       const name = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
       try {
         const body = readFileSync(`${root}src/ai_workbench/panel/static/${name}`);
+        if (name === "sw.js") r.setHeader("Cache-Control", "no-cache");
         return r.writeHead(200, { "Content-Type": TYPES[name.split(".").at(-1)], "Content-Security-Policy": CSP }).end(body);
       } catch {
         return r.writeHead(404).end();
@@ -92,7 +93,7 @@ class Laptop {
     }
     if (mode === "hang") await new Promise((r) => (this.free = r));
     if (mode === "silent") return why(""); // taken, never shown
-    if (!this.talk.messages.some((m) => m.sent === body.id)) this.add("me", body.text, body.id);
+    if (!this.talk.messages.some((m) => m.sent === body.id)) this.add("me", body.text, body.id, body.photos?.length ?? 0);
     if (mode === "no answer") {
       this.mode = "ok";
       return q.socket.destroy(); // arrived, but the phone never hears so
@@ -264,6 +265,8 @@ const cases = {
   "refused sign-in: nothing said stays on the phone": async (p, l) => {
     await chat(p);
     await p.fill("#say", "草稿祕密");
+    await pick(p, [40, 30]);
+    await p.waitForSelector("#shots img");
     await p.click("#switch");
     l.add("them", "回話祕密");
     await until(() => p.isVisible("#peek"), "news");
@@ -271,6 +274,8 @@ const cases = {
     await p.evaluate(() => document.querySelector("#refresh").click());
     await until(async () => /只給主人看/.test(await p.innerText("body")), "says so");
     const left = await p.evaluate(() => JSON.stringify(localStorage) + document.body.textContent + document.querySelector("#say").value);
+    assert.equal(await p.locator("#shots img").count(), 0);
+    await until(() => p.evaluate(async () => !(await caches.has("panel-photos"))), "photos gone");
     assert.doesNotMatch(left, /草稿祕密|回話祕密|週報|D1-1/);
     assert.equal(l.streams.size, 0);
     assert.ok(!(await p.isVisible("#dock")));
@@ -431,6 +436,381 @@ Object.assign(cases, {
     await until(() => mine(l, "存不下") === 1, "still sent from memory");
   },
 });
+/** Puts pictures into the page's own picker, drawn there: a noisy one is a large file. */
+const pick = (p, ...sizes) => p.evaluate(async (all) => {
+  const drop = new DataTransfer();
+  for (const [w, h_] of all) {
+    const c = new OffscreenCanvas(w, h_);
+    const pen = c.getContext("2d");
+    const px = pen.createImageData(w, h_);
+    for (let i = 0; i < px.data.length; i++) px.data[i] = i % 4 === 3 ? 255 : (Math.random() * 256) | 0;
+    pen.putImageData(px, 0, 0);
+    drop.items.add(new File([await c.convertToBlob({ type: "image/png" })], "a.png", { type: "image/png" }));
+  }
+  document.querySelector("#pick").files = drop.files;
+  document.querySelector("#pick").dispatchEvent(new Event("change"));
+}, sizes);
+const size = (p, b64) => p.evaluate(async (b) => {
+  const blob = new Blob([Uint8Array.from(atob(b), (c) => c.charCodeAt(0))]);
+  const i = await createImageBitmap(blob);
+  return [i.width, i.height, blob.size];
+}, b64);
+
+Object.assign(cases, {
+  "photos: smaller, with words, shown once, and to look at": async (p, l) => {
+    await pick(p, [2600, 1300], [300, 200]);
+    await until(async () => (await p.locator("#shots img").count()) === 2, "chosen");
+    await write(p, "看這兩張");
+    await until(() => l.sends.length === 1, "sent");
+    const [big, small] = await Promise.all(l.sends[0].photos.map((b) => size(p, b)));
+    assert.ok(Math.max(big[0], big[1]) <= 2000 && big[2] <= 1_500_000 && Math.abs(big[0] / big[1] - 2) < 0.02, String(big));
+    assert.deepEqual(small.slice(0, 2), [300, 200]);
+    for (const b of l.sends[0].photos) assert.ok(b.startsWith("/9j/"));
+    await until(async () => (await p.locator("#talk .bubble img").count()) === 2, "in the talk");
+    assert.ok(!(await p.isVisible("#shots")));
+    await p.click("#talk .shots button");
+    await p.waitForSelector("#sheet img.photo");
+    assert.ok(await p.evaluate(() => document.querySelector("#sheet img").naturalWidth > 0));
+  },
+  "a photo without words waits for the laptop, also when the page was closed": async (p, l) => {
+    await chat(p);
+    l.mode = "gone";
+    l.cut();
+    await pick(p, [400, 300]);
+    await p.waitForSelector("#shots img");
+    await p.click("#send");
+    await p.waitForSelector("#talk .bubble img");
+    l.mode = "ok";
+    await p.reload();
+    await until(() => l.sends.length === 1, "sent");
+    assert.equal(l.sends[0].photos.length, 1);
+    assert.deepEqual((await size(p, l.sends[0].photos[0])).slice(0, 2), [400, 300]);
+    await until(async () => (await p.locator("#talk .bubble img").count()) === 1, "once");
+  },
+  "a photo that was chosen and not sent is still there; a dropped one comes back to edit": async (p, l) => {
+    await chat(p);
+    await pick(p, [40, 30]);
+    await p.waitForSelector("#shots img");
+    await wait(200);
+    await p.reload();
+    await p.waitForSelector("#shots img");
+    l.mode = "refused";
+    await p.click("#send");
+    await p.click("text=改一改");
+    await p.waitForSelector("#shots img");
+    assert.equal(await p.locator("#talk .bubble img").count(), 0);
+    l.mode = "ok";
+    await p.click("#shots button");
+    assert.ok(!(await p.isVisible("#shots")));
+    assert.ok(await p.isDisabled("#send"));
+  },
+  "a photo waits for the end of the answer, and what is written after it too": async (p, l) => {
+    await chat(p);
+    l.picture({ busy: true, run: "r1", saying: "還在說" });
+    await pick(p, [40, 30]);
+    await p.waitForSelector("#shots img");
+    await write(p, "看照片");
+    await write(p, "後面這句");
+    await p.waitForSelector("text=總管回完這句，照片就送出");
+    await wait(700);
+    assert.equal(l.sends.length, 0);
+    l.picture({ busy: false, run: "", saying: "" });
+    await until(() => l.sends.length === 2, "both");
+    assert.deepEqual(l.sends.map((s) => s.text), ["看照片", "後面這句"]);
+  },
+  "sent again under a new id, the photo goes along": async (p, l) => {
+    l.mode = "moved";
+    await pick(p, [40, 30]);
+    await p.waitForSelector("#shots img");
+    await p.click("#send");
+    await p.waitForSelector("text=再送一次");
+    l.mode = "ok";
+    await p.click("text=再送一次");
+    await until(() => l.sends.length === 2, "again");
+    assert.notEqual(l.sends[0].id, l.sends[1].id);
+    assert.equal(l.sends[1].photos[0], l.sends[0].photos[0]);
+  },
+  "too many, or not a picture: said, and the rest stays": async (p) => {
+    await pick(p, ...Array(6).fill([20, 20]));
+    await until(async () => (await p.locator("#shots img").count()) === 4, "four");
+    assert.match(await p.innerText("#line"), /最多 4 張/);
+    await p.click("#shots button");
+    await p.evaluate(() => {
+      const drop = new DataTransfer();
+      drop.items.add(new File(["<script>1</script>"], "x.png", { type: "image/png" }));
+      document.querySelector("#say").dispatchEvent(new ClipboardEvent("paste", { clipboardData: drop, bubbles: true, cancelable: true }));
+    });
+    await until(async () => /1 張打不開/.test(await p.innerText("#line")), "said");
+    assert.equal(await p.locator("#shots img").count(), 3);
+  },
+  "photos that the browser threw away are asked for, never sent as half a message": async (p, l) => {
+    await chat(p);
+    l.mode = "gone";
+    l.cut();
+    await pick(p, [40, 30]);
+    await p.waitForSelector("#shots img");
+    await write(p, "少一張");
+    await p.waitForSelector("#talk .bubble img");
+    await p.evaluate(() => caches.delete("panel-photos"));
+    l.mode = "ok";
+    await p.reload();
+    await p.waitForSelector("text=照片已經不在這支手機上");
+    assert.equal(l.sends.length, 0);
+  },
+});
+/** Leaves in the phone's storage what sw.js leaves there. */
+const share = (p, text, sizes, broken = 0) => p.evaluate(async ([text, sizes, broken]) => {
+  const form = new FormData();
+  form.append("text", text);
+  for (const [w, h_] of sizes) {
+    const c = new OffscreenCanvas(w, h_);
+    c.getContext("2d").fillRect(0, 0, 9, 9);
+    form.append("photos", new File([await c.convertToBlob()], "a.png", { type: "image/png" }));
+  }
+  for (let i = 0; i < broken; i++) form.append("photos", new File(["x"], "b.png", { type: "image/png" }));
+  await (await caches.open("panel-shared")).put(`shared/${Math.random()}`, new Response(form));
+}, [text, sizes, broken]);
+const kept = (p) => p.evaluate(async () => ((await caches.has("panel-photos")) ? (await (await caches.open("panel-photos")).keys()).length : 0));
+const shots = (p, n) => until(async () => (await p.locator("#shots img").count()) === n, `${n} chosen`);
+
+Object.assign(cases, {
+  "closed right after the tap on send: words and photos are both still there, once": async (p, l) => {
+    await chat(p);
+    await pick(p, [600, 400], [30, 20]);
+    await shots(p, 2);
+    await wait(300);
+    await p.fill("#say", "重要的話");
+    await p.evaluate(() => { document.querySelector("#send").click(); location.reload(); }).catch(() => {});
+    await until(() => l.sends.length > 0, "sent");
+    await wait(500);
+    assert.equal(new Set(l.sends.map((s) => s.id)).size, 1);
+    const [first] = l.sends;
+    assert.equal(first.text, "重要的話");
+    assert.deepEqual(await Promise.all(first.photos.map(async (b) => (await size(p, b))[0])), [600, 30]);
+    assert.equal(await p.locator("#shots img").count(), 0);
+    assert.equal(await p.inputValue("#say"), "");
+  },
+  "refused sign-in while photos are prepared or stored: nothing is written afterwards": async (p, l) => {
+    await chat(p);
+    await p.evaluate(() => {
+      const put = Cache.prototype.put;
+      Cache.prototype.put = async function (...a) { await new Promise((r) => setTimeout(r, 600)); return put.apply(this, a); };
+    });
+    await pick(p, [40, 30]);
+    await shots(p, 1);
+    await write(p, "祕密的話");
+    pick(p, [3000, 3000], [3000, 3000]).catch(() => {});
+    await p.waitForFunction(() => /準備照片/.test(document.querySelector("#line").textContent), null, { polling: 5 });
+    l.mode = "owner";
+    await p.evaluate(() => document.querySelector("#refresh").click());
+    await until(async () => /只給主人看/.test(await p.innerText("body")), "says so");
+    await wait(4000);
+    assert.equal(await kept(p), 0);
+    assert.doesNotMatch(await p.evaluate(() => JSON.stringify(localStorage)), /祕密的話|panel-shots/);
+  },
+  "a photo that cannot be read for a moment does not hold up what follows": async (p, l) => {
+    await chat(p);
+    await pick(p, [40, 30]);
+    await shots(p, 1);
+    await p.evaluate(() => {
+      const read = Blob.prototype.arrayBuffer;
+      let n = 0;
+      Blob.prototype.arrayBuffer = function () { return n++ ? read.call(this) : Promise.reject(new Error("x")); };
+    });
+    await write(p, "照片");
+    await write(p, "後面的字");
+    await until(() => l.sends.length === 2, "both");
+    assert.deepEqual(l.sends.map((s) => [s.text, s.photos?.length]), [["照片", 1], ["後面的字", undefined]]);
+  },
+  "sharing says what was left out": async (p) => {
+    await share(p, "看", [[40, 30]], 2);
+    await p.reload();
+    await until(async () => /2 張打不開.*放好了/.test(await p.innerText("#line")), "said");
+    await share(p, "看", Array(5).fill([40, 30]));
+    await p.reload();
+    await until(async () => /一次最多 4 張照片，2 張沒有加進來/.test(await p.innerText("#line")), "said");
+    await shots(p, 4);
+  },
+  "closed while shared photos are prepared: they are still there": async (p) => {
+    await share(p, "看", [[4000, 4000], [4000, 4000]]);
+    await p.reload();
+    await p.waitForFunction(() => /準備照片/.test(document.querySelector("#line").textContent), null, { polling: 5 });
+    await p.reload();
+    await shots(p, 2);
+    assert.equal(await p.inputValue("#say"), "看"); // not twice
+  },
+  "'edit' never throws photos away to make room": async (p, l) => {
+    await chat(p);
+    l.mode = "refused";
+    await pick(p, [40, 30], [41, 30], [42, 30]);
+    await shots(p, 3);
+    await write(p, "一");
+    await p.waitForSelector("text=改一改");
+    await pick(p, [50, 30], [51, 30]);
+    await shots(p, 2);
+    await p.click("text=改一改");
+    await until(async () => /先送出或拿掉/.test(await p.innerText("#line")), "said");
+    assert.equal(await p.locator("#talk .bubble img").count(), 3);
+    await p.click("#shots button");
+    await p.click("text=改一改");
+    await shots(p, 4);
+  },
+  "photos that never get through stop after a few tries and ask; the next words go": async (p, l) => {
+    await chat(p);
+    await p.evaluate(() => {
+      const real = window.fetch;
+      window.fetch = (u, o) => (String(o?.body).includes('"photos"') ? Promise.reject(new Error("slow")) : real(u, o));
+    });
+    await pick(p, [40, 30]);
+    await shots(p, 1);
+    await write(p, "照片");
+    await write(p, "後面的字");
+    await p.waitForSelector("text=照片一直送不過去");
+    await until(() => l.sends.length === 1, "the words");
+    assert.equal(l.sends[0].text, "後面的字");
+  },
+  "two open copies: photos sent in one do not change when the other goes on": async (p, l) => {
+    await chat(p);
+    await pick(p, [40, 30]);
+    await shots(p, 1);
+    await wait(300);
+    const q = await p.context().newPage();
+    await q.goto(p.url());
+    await shots(q, 1);
+    l.mode = "gone";
+    l.cut();
+    await p.click("#send");
+    await pick(q, [50, 30]);
+    await shots(q, 2);
+    await wait(300);
+    l.mode = "ok";
+    await q.close();
+    await p.reload();
+    await until(() => l.sends.length === 1, "sent");
+    assert.deepEqual(await Promise.all(l.sends[0].photos.map(async (b) => (await size(p, b))[0])), [40]);
+    await shots(p, 2);
+  },
+});
+Object.assign(cases, {
+  "two open copies: each sends the photos it shows": async (p, l) => {
+    await chat(p);
+    await pick(p, [40, 30], [41, 30]);
+    await shots(p, 2);
+    await wait(300);
+    const q = await p.context().newPage();
+    await q.goto(p.url());
+    await shots(q, 2);
+    await p.click("#shots button");
+    await shots(p, 1);
+    await pick(p, [99, 30]);
+    await shots(p, 2);
+    await wait(300);
+    const wide = (s) => Promise.all(s.photos.map(async (b) => (await size(p, b))[0]));
+    await q.evaluate(() => document.querySelector("#send").click());
+    await until(() => l.sends.length === 1, "the first");
+    assert.deepEqual(await wide(l.sends[0]), [40, 41]);
+    await p.evaluate(() => document.querySelector("#send").click());
+    // Either copy may hand a message over, also both: the id makes it one.
+    const second = () => l.sends.find((s) => s.id !== l.sends[0].id);
+    await until(second, "the second");
+    assert.deepEqual(await wide(second()), [41, 99]);
+    await wait(300);
+    assert.equal(l.talk.messages.filter((m) => m.photos).length, 2);
+    await q.close();
+  },
+  "an upload that takes the whole connection down is not repeated for ever": async (p, l) => {
+    await chat(p);
+    let tries = 0;
+    const serve = l.serve.bind(l);
+    l.serve = (q, r) => {
+      if (!q.url.endsWith("/send")) return serve(q, r);
+      tries++;
+      l.cut();
+      q.socket.destroy();
+    };
+    await pick(p, [40, 30]);
+    await shots(p, 1);
+    await p.click("#send");
+    await p.waitForSelector("text=照片一直送不過去");
+    await wait(1500);
+    assert.ok(tries <= 8, String(tries)); // the browser itself may repeat a broken request
+  },
+  "refused sign-in while a message comes back to edit: nothing is written": async (p, l) => {
+    await chat(p);
+    l.mode = "refused";
+    await pick(p, [40, 30]);
+    await shots(p, 1);
+    await write(p, "祕密的話");
+    await p.waitForSelector("text=改一改");
+    await p.reload();
+    await p.waitForSelector("text=改一改");
+    await p.evaluate(() => {
+      const keys = Cache.prototype.keys;
+      Cache.prototype.keys = async function (...a) { await new Promise((r) => setTimeout(r, 800)); return keys.apply(this, a); };
+    });
+    await p.click("text=改一改");
+    l.mode = "owner";
+    await p.evaluate(() => document.querySelector("#refresh").click());
+    await until(async () => /只給主人看/.test(await p.innerText("body")), "says so");
+    await wait(2500);
+    assert.equal(await kept(p), 0);
+    assert.doesNotMatch(await p.evaluate(() => JSON.stringify(localStorage)), /祕密的話|panel-shots/);
+  },
+  "two shares at once: what was left out of the first is still said; an unreadable one too": async (p) => {
+    await share(p, "一", Array(5).fill([40, 30]));
+    await share(p, "二", []);
+    await p.evaluate(async () => (await caches.open("panel-shared")).put("shared/x", new Response("x", { headers: { "Content-Type": "multipart/form-data; boundary=y" } })));
+    await p.reload();
+    await until(async () => /1 張沒有加進來.*放好了/.test(await p.innerText("#line")) && /讀不出來/.test(await p.innerText("#line")), "all said");
+    assert.equal(await p.evaluate(async () => (await (await caches.open("panel-shared")).keys()).length), 0);
+  },
+  "a second share during the first, and photos added while others are prepared": async (p) => {
+    await share(p, "第一", [[3000, 3000]]);
+    await p.reload();
+    await p.waitForFunction(() => /準備照片/.test(document.querySelector("#line").textContent), null, { polling: 5 });
+    await share(p, "第二", [[40, 30]]);
+    await shots(p, 2);
+    assert.equal(await p.inputValue("#say"), "第一\n第二");
+    await Promise.all([pick(p, [2500, 2500], [41, 30]), pick(p, [2500, 2500], [42, 30])]);
+    await until(async () => /2 張沒有加進來/.test(await p.innerText("#line")), "said");
+    await shots(p, 4);
+  },
+});
+const sharing = {
+  "shared from another app: waits in the box, once, and sends nothing": async (p, l) => {
+    await p.evaluate(() => navigator.serviceWorker.ready.then((r) => r.active.state === "activated" || new Promise((ok) => r.active.addEventListener("statechange", ok, { once: true }))));
+    await p.reload();
+    await p.waitForFunction(() => navigator.serviceWorker.controller);
+    await p.evaluate(async () => {
+      const form = document.createElement("form");
+      Object.assign(form, { method: "post", action: "share", enctype: "multipart/form-data" });
+      const field = (name, value) => { const i = document.createElement("input"); i.name = name; i.value = value; form.append(i); };
+      field("title", "一篇文章");
+      field("text", "一篇文章 https://a.example/x");
+      field("url", "https://a.example/x");
+      const c = new OffscreenCanvas(50, 40);
+      c.getContext("2d").fillRect(0, 0, 9, 9);
+      const drop = new DataTransfer();
+      drop.items.add(new File([await c.convertToBlob({ type: "image/png" })], "a.png", { type: "image/png" }));
+      const f = document.createElement("input");
+      Object.assign(f, { type: "file", name: "photos", files: drop.files });
+      form.append(f);
+      document.body.append(form);
+      form.submit();
+    }).catch(() => {});
+    await p.waitForSelector("#shots img");
+    assert.ok(await p.isVisible("#talk"));
+    assert.equal(await p.inputValue("#say"), "一篇文章 https://a.example/x");
+    assert.equal(l.sends.length, 0);
+    await wait(300);
+    await p.reload();
+    await p.waitForSelector("#shots img");
+    assert.equal(await p.inputValue("#say"), "一篇文章 https://a.example/x");
+    await p.click("#send");
+    await until(() => l.sends.length === 1, "sent by the tap");
+    assert.equal(l.sends[0].photos.length, 1);
+  },
+};
 const desktop = {
   "a computer: Enter sends, but not the Enter that picks a Chinese word": async (p, l) => {
     await p.fill("#say", "你好");
@@ -464,7 +844,7 @@ async function play([name, run], options) {
   l.server.closeAllConnections();
   l.server.close();
 }
-const queue = [...Object.entries(cases).map((c) => [c]), ...Object.entries(desktop).map((c) => [c, { hasTouch: false, isMobile: false }])];
+const queue = [...Object.entries(cases).map((c) => [c]), ...Object.entries(desktop).map((c) => [c, { hasTouch: false, isMobile: false }]), ...Object.entries(sharing).map((c) => [c, { serviceWorkers: "allow", bypassCSP: true /* the form that plays the other app */ }])];
 await Promise.all([1, 2, 3].map(async () => {
   for (let next = queue.shift(); next; next = queue.shift()) await play(...next);
 }));

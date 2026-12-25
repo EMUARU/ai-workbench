@@ -370,7 +370,7 @@ async function load() {
 function start() {
   applyLook();
   const talk = $("sample-talk");
-  chat = makeChat({ h, stored, store, sample: talk && JSON.parse(talk.textContent), changed: (why) => (why === "owner" ? load() : render()) });
+  chat = makeChat({ h, stored, store, look: (src) => openSheet("photo", "照片", h("img", { class: "photo", src, alt: "你送的照片" })), sample: talk && JSON.parse(talk.textContent), changed: (why) => (why === "owner" ? load() : render()) });
   show("home");
   if (!sampleNode) {
     const copy = stored(COPY_KEY);
