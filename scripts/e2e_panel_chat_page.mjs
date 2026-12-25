@@ -971,6 +971,20 @@ Object.assign(cases, {
   },
 });
 const sharing = {
+  "a new version that waits for the text box does not cut off a recording": async (p) => {
+    await p.evaluate(() => navigator.serviceWorker.ready.then((r) => r.active.state === "activated" || new Promise((ok) => r.active.addEventListener("statechange", ok, { once: true }))));
+    await p.reload();
+    await p.waitForFunction(() => navigator.serviceWorker.controller);
+    await act(p, "talk");
+    await p.focus("#say");
+    await p.evaluate(() => { window.same = true; navigator.serviceWorker.dispatchEvent(new Event("controllerchange")); });
+    await p.evaluate(() => document.querySelector("#send").click());
+    await act(p, "heard");
+    await wait(1500);
+    assert.equal(await p.evaluate(() => window.same), true);
+    await p.click("#send");
+    await until(async () => (await p.inputValue("#say")) === "改成長條圖" && !(await p.evaluate(() => window.same)), "then the new version, with the words");
+  },
   "a new version waits until the recording has become words": async (p) => {
     await p.evaluate(() => navigator.serviceWorker.ready.then((r) => r.active.state === "activated" || new Promise((ok) => r.active.addEventListener("statechange", ok, { once: true }))));
     await p.reload();

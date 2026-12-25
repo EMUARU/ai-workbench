@@ -618,7 +618,7 @@ def test_no_words_no_recognizer_and_too_many_are_told_apart(ear, site):
     assert why() == "deaf"
 
 
-@pytest.mark.parametrize("source", ["streaming-auto", "streaming", "voice-model", None])
+@pytest.mark.parametrize("source", ["streaming-auto", "streaming", "voice-model", "talk", None])
 def test_sound_goes_to_no_service_that_was_not_chosen(ear, site, source):
     """OpenClaw would otherwise take any it has a key for, which may cost money."""
     ear.answers["talk.catalog"] = {"transcription": {"source": source}}

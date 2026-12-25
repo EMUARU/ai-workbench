@@ -34,7 +34,9 @@ MAX_PHOTOS = 4  # in one message
 MAX_PHOTO = 2_000_000  # bytes of one photo; the page makes them smaller before sending
 MAX_SOUND = 180 * 8000  # bytes: three minutes, one byte a sample
 SOUND_PIECE = 32_000
-CHOSEN = ("media-understanding", "talk")  # recognizers that the owner's settings name
+# The recognizers under ``tools.media``: they hear the whole recording, then answer. One that
+# listens along may close early with half of the words and call that complete.
+FILES_EAR = "media-understanding"
 WARMING = ("TALK_SESSION_CAPACITY", "talk-catalog-warming")
 DRAIN_S = 15.0  # OpenClaw waits up to 5 s for last words
 HEAR_WAIT_S = 120.0  # a recognizer on this machine may take as long as the recording
@@ -350,7 +352,7 @@ def hear(cfg: SecretaryConfig, body: object) -> dict:
             # for. That may cost money and sends the sound elsewhere: never by itself.
             key = {"sessionKey": cfg.panel_chat_session}
             ears = gw.call("talk.catalog", key).get("transcription")
-            if not isinstance(ears, dict) or ears.get("source") not in CHOSEN:
+            if not isinstance(ears, dict) or ears.get("source") != FILES_EAR:
                 raise ChatError("deaf")
             made = gw.call("talk.session.create", asked | key)
             sid, kind = made.get("sessionId"), made.get("audio")

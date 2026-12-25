@@ -412,7 +412,7 @@ async function keepPage() {
     if (!had) return;
     if (chat.speaking()) return void setTimeout(swapped, 1000); // a recording would be lost
     const busy = sheet.open ? [sheet, "close"] : document.activeElement === $("say") ? [$("say"), "blur"] : null;
-    if (busy) busy[0].addEventListener(busy[1], () => location.reload(), { once: true });
+    if (busy) busy[0].addEventListener(busy[1], swapped, { once: true });
     else location.reload();
   };
   navigator.serviceWorker.addEventListener("controllerchange", swapped);
