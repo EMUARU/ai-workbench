@@ -12,6 +12,7 @@ This repository is public. It holds **code, templates and docs only**. Everythin
 | Incident log, secretary commitments · 故障紀錄、祕書承諾清單 | Private repo `incidents/`, `secretary/` | Personal schedule and errands · 個人行程與待辦 |
 | Eval tasks (from the owner's own projects) · 評測題目 | Private repo `eval/` | Based on private code · 取自私人專案 |
 | Sign-ins, tokens, OpenClaw state database and backups · 登入、token、OpenClaw 狀態庫與備份 | Laptop only, never in any repo · 只在筆電，任何 repo 都不放 | Full account access · 等同帳號本身 |
+| Cloud trial host (January 2027): its own chats, commitments, sign-ins and backups · 雲端試用主機自己的對話、承諾、登入與備份 | That host, the provider's weekly image, and the laptop. Never in any repo. Non-private topics only (ADR 0023) · 那台主機、主機商的每週備份、筆電；任何 repo 都不放，只談非私密的事 | It contains account sign-ins · 內含登入資料 |
 | Runtime state (`secretary-state/`, `doctor-state/`) · 執行狀態 | Laptop only · 只在筆電 | Machine-specific, changes every minute · 每分鐘在變 |
 
 ## How it is enforced · 怎麼守住

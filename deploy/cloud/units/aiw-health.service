@@ -1,0 +1,7 @@
+[Unit]
+Description=AI Workbench cloud health check
+
+[Service]
+Type=oneshot
+ExecStart=/opt/ai-workbench/deploy/cloud/health.sh
+TimeoutStartSec=120

@@ -1,0 +1,9 @@
+{
+  "agents": { "defaults": { "model": { "primary": "openai/gpt-6.2-astra" } } },
+  "tools": {
+    "elevated": { "enabled": false },
+    "fs": { "workspaceOnly": true },
+    "sessions": { "visibility": "agent" },
+    "agentToAgent": { "enabled": false }
+  }
+}

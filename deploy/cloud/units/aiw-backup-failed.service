@@ -1,0 +1,6 @@
+[Unit]
+Description=Tell the owner that the cloud backup failed
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/bash -c '. /opt/ai-workbench/deploy/cloud/lib.sh; push "雲端主機備份失敗" "跟 Claude 說「看雲端主機的備份」"'
