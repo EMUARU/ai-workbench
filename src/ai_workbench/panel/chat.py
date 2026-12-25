@@ -33,7 +33,7 @@ MAX_SHOWN = 40_000  # characters of one message; longer ones say so
 BEAT_S = 15.0  # an empty line this often: finds out that a phone is gone
 REREAD_S = 0.4  # changes in a row are read once
 # As the Gateway writes keys itself; it folds other spellings, and events would not match.
-_KEY = re.compile(r"agent:([a-z0-9](?:[a-z0-9_-]*[a-z0-9])?):[a-z0-9][a-z0-9:._-]*")
+_KEY = re.compile(r"agent:([a-z0-9](?:[a-z0-9_-]*[a-z0-9])?):[a-z0-9][a-z0-9:._+@!#/-]*")
 _ID = re.compile(r"[0-9a-f]{32}")
 _SESSION = re.compile(r"[A-Za-z0-9_-]{1,80}")
 
@@ -55,7 +55,9 @@ def check(cfg: SecretaryConfig) -> None:
     key = cfg.panel_chat_session
     found = _KEY.fullmatch(key) if isinstance(key, str) else None
     if not found:
-        raise ValueError("panel_chat_session 要像 agent:main:main，全部小寫")
+        raise ValueError(
+            "panel_chat_session 要像 agent:main:main：小寫英文、數字和 : . _ - + @ ! # /"
+        )
     if found[1] == "private":
         raise ValueError("panel_chat_session 不能是私密代理的對話")
     if not isinstance(cfg.openclaw_config, str) or not cfg.openclaw_config:
@@ -163,19 +165,34 @@ def talk(history: dict) -> dict:
     }
 
 
+def _said(payload: dict, before: str | None) -> str | None:
+    """All a run has said, after this event. The first event on a connection carries the
+    whole; later ones only what is new, or a replacement."""
+    message, words = payload.get("message"), payload.get("deltaText")
+    words = words if isinstance(words, str) else ""
+    if isinstance(message, dict):
+        return _text(message) or (before or "") + words
+    if payload.get("replace") is True:
+        return words
+    return None if before is None else before + words
+
+
 def follow(cfg: SecretaryConfig, shown: int = SHOWN) -> Iterator[tuple[str, dict] | None]:
     """("talk", whole picture), ("say", new words) as they come, None as a heartbeat.
 
     ("lost", id): the run of that message ended in an error. The next picture shows
     whether the message itself was kept; the Gateway can take a message and then drop it.
+    A dropped id never works again: sending it once more needs a new one.
     """
     key = cfg.panel_chat_session
     shown = max(1, min(shown, SHOWN_MAX))
     with _gateway(cfg) as gw:
         gw.call("sessions.messages.subscribe", {"key": key})
-        # The number of the last frame on this connection whose words are in the picture. It
-        # is the frame's own number: the one in the payload starts again with every run.
-        through = -1
+        # What each run has said so far, as its events tell it, and what the page shows. They
+        # differ after a picture: it can hold words whose events are still on their way.
+        live: dict[str, str] = {}
+        shown_run = shown_text = ""
+        through = -1  # events up to this number on this connection are older than the picture
         stale, beat = True, time.monotonic()
         due = 0.0
         while True:
@@ -186,7 +203,9 @@ def follow(cfg: SecretaryConfig, shown: int = SHOWN) -> Iterator[tuple[str, dict
                 if isinstance(run, dict) and type(run.get("textThroughEventSeq")) is int:
                     through = run["textThroughEventSeq"]
                 stale, due = False, time.monotonic() + REREAD_S
-                yield "talk", talk(history)
+                picture = talk(history)
+                shown_run, shown_text = picture["run"], picture["saying"]
+                yield "talk", picture
                 continue
             if now - beat >= BEAT_S:
                 beat = now
@@ -196,19 +215,27 @@ def follow(cfg: SecretaryConfig, shown: int = SHOWN) -> Iterator[tuple[str, dict
             if not isinstance(payload, dict) or payload.get("sessionKey") != key:
                 continue  # another conversation, or about none
             if event["event"] == "chat":
-                state = payload.get("state")
+                state, run = payload.get("state"), str(payload.get("runId"))
                 if state == "error":
-                    yield "lost", {"id": str(payload.get("runId"))}
+                    yield "lost", {"id": run}
                 if state != "delta":
+                    live.pop(run, None)
                     stale |= state in ("final", "aborted", "error")
                     continue
-                seq = event.get("seq")
+                if (whole := _said(payload, live.get(run))) is None:
+                    stale = True  # came in halfway, and nothing says what was before
+                    continue
+                live[run] = whole
+                whole, seq = whole[:MAX_SHOWN], event.get("seq")
                 if type(seq) is int and seq <= through:
                     continue
-                run = str(payload.get("runId"))
-                words = payload.get("deltaText")
-                if isinstance(words, str):
-                    yield "say", {"run": run, "add": words, "anew": payload.get("replace") is True}
+                same = run == shown_run
+                if same and shown_text.startswith(whole):
+                    continue  # the page already has these words, maybe more
+                grows = same and whole.startswith(shown_text)
+                add = whole[len(shown_text) :] if grows else whole
+                shown_run, shown_text = run, whole
+                yield "say", {"run": run, "add": add, "anew": not grows}
             elif event["event"] != "agent":  # a message saved, a new chat, ...
                 stale = True
 

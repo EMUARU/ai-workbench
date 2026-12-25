@@ -33,6 +33,7 @@ FULL = "".join(WORDS)
 
 class Slow(BaseHTTPRequestHandler):
     calls = 0
+    words, gap_s = WORDS, 0.3
 
     def do_POST(self):  # noqa: N802
         type(self).calls += 1
@@ -41,14 +42,14 @@ class Slow(BaseHTTPRequestHandler):
         self.send_header("content-type", "text/event-stream")
         self.end_headers()
         try:
-            for word in [*WORDS, None]:
+            for word in [*self.words, None]:
                 delta = {"role": "assistant", "content": word} if word else {}
                 choice = {"index": 0, "delta": delta, "finish_reason": None if word else "stop"}
                 base = {"id": "x", "object": "chat.completion.chunk", "created": 1, "model": "g1"}
                 chunk = json.dumps(base | {"choices": [choice]})
                 self.wfile.write(f"data: {chunk}\n\n".encode())
                 self.wfile.flush()
-                time.sleep(0.3)
+                time.sleep(self.gap_s)
             self.wfile.write(b"data: [DONE]\n\n")
         except OSError:
             pass  # the answer was stopped
@@ -153,6 +154,23 @@ def checks(port: int, cfg: SecretaryConfig, reset):
     ok = q.until(lambda: not q.talk["busy"] and "排隊的一句" in q.texts("me"), 15)
     ok = ok and stopped == (200, "") and q.texts("them")[-2] != FULL and q.texts("them")[-1] == FULL
     yield "stop ends the answer, the next message is still answered", ok, str(q.texts("them")[-2:])
+
+    # Faster than the Gateway sends: a picture then often holds words still on their way.
+    Slow.words, Slow.gap_s = [f"字{n:03}，" for n in range(100)], 0.03
+    fast, many = "".join(Slow.words), [q]
+    q.said.clear()
+    q.post("send", message("說快一點", q.talk["session"]))
+    q.until(lambda: q.saying)
+    for _ in range(3):
+        time.sleep(0.4)
+        many.append(Phone(port))
+    q.until(lambda: q.texts("them")[-1:] == [fast] and not q.talk["busy"])
+    wrong = [s[-24:] for one in many for s in one.said if not fast.startswith(s)]
+    ok = not wrong and q.texts("them")[-1] == fast and all(len(one.said) > 3 for one in many)
+    yield "a fast answer, phones that join halfway: nothing twice", ok, str(wrong[:2])
+    for one in many[1:]:
+        one.leave()
+    Slow.words, Slow.gap_s = WORDS, 0.3
 
     said = len(q.said)
     with _gateway(cfg) as gw:

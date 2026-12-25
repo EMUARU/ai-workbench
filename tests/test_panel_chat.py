@@ -181,25 +181,96 @@ def follow(cfg, n):
         it.close()
 
 
+def say(gw, words, **more):
+    gw.event("chat", sessionKey=KEY, runId="r", state="delta", deltaText=words, **more)
+
+
 def test_words_come_once_and_other_conversations_never(gw, cfg):
     """docs/panel.md, invariant 5: an event of another conversation is dropped here."""
 
     def history(_):
-        # The first two are in the picture. The numbers inside are per run and mean nothing.
-        for seq, word in ((7, "一"), (8, "二"), (1, "三")):
-            gw.event("chat", sessionKey=KEY, runId="r", seq=seq, state="delta", deltaText=word)
+        say(gw, "先說", message=answer("先說"))
         gw.event("chat", sessionKey="agent:private:main", state="delta", deltaText=MARK, seq=9)
         gw.event("chat", state="delta", deltaText=MARK, seq=9)
-        gw.event("chat", sessionKey=KEY, runId="r", seq=4, state="delta", deltaText="四")
-        run = {"runId": "r", "text": "一二", "textThroughEventSeq": 2}
-        return {"sessionId": "s1", "messages": [], "inFlightRun": run}
+        say(gw, "一句，")
+        say(gw, "再說")
+        return {"sessionId": "s1", "messages": [], "inFlightRun": {"runId": "r", "text": "先說"}}
 
     gw.answers["chat.history"] = history
     first, *rest = follow(cfg, 3)
-    assert first[0] == "talk" and first[1]["saying"] == "一二"
-    assert [(k, d["add"]) for k, d in rest] == [("say", "三"), ("say", "四")]
+    assert first[0] == "talk" and first[1]["saying"] == "先說"
+    assert [d["add"] for _, d in rest] == ["一句，", "再說"]
     asked = {p.get("sessionKey", p.get("key")) for m, p in gw.calls if m != "connect"}
     assert asked == {KEY}
+
+
+@given(
+    words=st.lists(st.text("一二 a", min_size=1, max_size=3), min_size=2, max_size=8),
+    data=st.data(),
+)
+def test_a_picture_in_the_middle_never_doubles_or_loses_words(words, data):
+    """The picture may be behind the events on their way, or ahead of them (#63)."""
+    full = "".join(words)
+    has = full[: data.draw(st.integers(0, len(full)))]
+    through = data.draw(st.none() | st.integers(0, len(words)))
+    if through and len("".join(words[:through])) > len(has):
+        through = None  # the Gateway only says so of words that are in the picture
+    whole = "".join(words)
+    events = [
+        {
+            "event": "chat",
+            "seq": n + 1,
+            "payload": {"sessionKey": KEY, "runId": "r", "state": "delta", "deltaText": w}
+            | ({"message": answer(w)} if n == 0 else {}),
+        }
+        for n, w in enumerate(words)
+    ]
+    end = {"event": "chat", "payload": {"sessionKey": KEY, "runId": "r", "state": "error"}}
+
+    class Scripted:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            pass
+
+        def call(self, method, _):
+            run = {"runId": "r", "text": has} | (
+                {} if through is None else {"textThroughEventSeq": through}
+            )
+            return {"inFlightRun": run} if method == "chat.history" else {}
+
+        def event(self, _):
+            return events.pop(0) if events else end
+
+    page = None
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(chat, "_gateway", lambda _: Scripted())
+        for kind, d in chat.follow(SecretaryConfig(panel_chat_session=KEY)):
+            if kind == "lost":
+                break
+            page = d["saying"] if kind == "talk" else ("" if d["anew"] else page) + d["add"]
+            assert whole.startswith(page) and len(page) >= len(has)
+    assert page == whole
+
+
+def test_words_without_a_beginning_are_read_again_and_a_replacement_replaces(gw, cfg):
+    pages = iter(["", "一二"])
+
+    def history(_):
+        text = next(pages)
+        if text:
+            say(gw, "三", replace=True)
+            say(gw, "四")
+        else:
+            say(gw, "二")
+        return {"messages": [], "inFlightRun": {"runId": "r", "text": text}}
+
+    gw.answers["chat.history"] = history
+    got = follow(cfg, 4)
+    assert [k for k, _ in got] == ["talk", "talk", "say", "say"]
+    assert got[2][1] == {"run": "r", "add": "三", "anew": True}
+    assert got[3][1] == {"run": "r", "add": "四", "anew": False}
 
 
 def test_the_end_of_an_answer_reads_the_conversation_again(gw, cfg):
@@ -378,14 +449,24 @@ def test_a_silent_gateway_is_given_up_on(gw):
 
 
 def test_a_phone_that_stops_reading_never_gets_a_broken_picture(gw, site, monkeypatch):
-    monkeypatch.setattr(server._Handler, "timeout", 0.3)
+    monkeypatch.setattr(server._Handler, "timeout", 0.5)
+    gave_up, write = threading.Event(), server._Handler._event
+
+    def event(*args):
+        try:
+            write(*args)
+        except OSError:
+            gave_up.set()
+            raise
+
+    monkeypatch.setattr(server._Handler, "_event", event)
     gw.answers["chat.history"] = {"messages": [answer("字" * 39_000) for _ in range(100)]}
     with socket.socket() as phone:
         phone.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 65536)  # or it all fits here
         phone.settimeout(10)
         phone.connect(site.server.server_address[:2])
         phone.sendall(b"GET /api/chat HTTP/1.1\r\nHost: localhost\r\n\r\n")
-        time.sleep(1)
+        assert gave_up.wait(10)  # the phone is back just then: one more event would arrive
         text = b""
         while piece := phone.recv(65536):
             text += piece
@@ -413,7 +494,7 @@ def test_listening_streams_and_only_four_stay_open(gw, site):
         assert json.loads(text.split("data: ")[1])["messages"][0]["text"] == "<b>一</b>\n二"
     assert ("chat.history", {"sessionKey": KEY, "limit": 120}) in gw.calls
     assert many[0].fp.readline() == b""  # the oldest was closed
-    gw.event("chat", sessionKey=KEY, runId="r", seq=1, state="delta", deltaText="三")
+    say(gw, "三", message=answer("三"))
     assert '"add": "三"' in read_until(many[-1], b"\n\n")
     for res in many:
         res.conn.close()
