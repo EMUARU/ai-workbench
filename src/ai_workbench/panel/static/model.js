@@ -50,6 +50,7 @@ export const DEFAULT_LOOK = {
   scene: true,
   start: "home",
   undo: true,
+  handsfree: false, // what was said goes out without a look at the words
   order: ["needs", "quota", "work", "promises"],
   hidden: [],
 };
@@ -68,6 +69,7 @@ export function cleanLook(raw) {
     scene: typeof r.scene === "boolean" ? r.scene : DEFAULT_LOOK.scene,
     start: pick(STARTS, "start"),
     undo: typeof r.undo === "boolean" ? r.undo : DEFAULT_LOOK.undo,
+    handsfree: typeof r.handsfree === "boolean" ? r.handsfree : DEFAULT_LOOK.handsfree,
     order: [...order, ...DEFAULT_LOOK.order.filter((s) => !order.includes(s))],
     hidden: known(r.hidden).filter((s) => s !== "needs"),
   };
@@ -289,6 +291,30 @@ export const WHY = {
   long: "太長了，分成幾句再送。",
   bad: "這句有筆電讀不了的字。",
 };
+
+export const HEAR_RATE = 8000; // samples a second, as in chat.py
+export const HEAR_MAX_S = 180;
+export const UNHEARD = {
+  nomic: "小窗不能用麥克風，要到瀏覽器的網站設定打開。",
+  mic: "麥克風打不開，或錄音讀不出來。",
+  quiet: "沒聽到聲音，再說一次。",
+  unheard: "沒聽出內容。可以再試一次，或重新說。",
+  deaf: "筆電還不能聽寫。可以先用鍵盤上的麥克風。",
+  later: "筆電正在聽另一段，等一下再試。",
+  away: "沒送到筆電，錄音還在，連上再試一次。",
+};
+
+/** Sound from -1 to 1 -> one byte a sample (G.711 mu-law), what OpenClaw listens to. */
+export function ulaw(samples) {
+  const out = new Uint8Array(samples.length);
+  for (let i = 0; i < samples.length; i++) {
+    const x = Math.round(Math.max(-1, Math.min(1, samples[i])) * 32767);
+    const size = Math.min(32635, Math.abs(x)) + 132;
+    const step = 24 - Math.clz32(size); // which of the eight ranges, each twice the last
+    out[i] = ~((x < 0 ? 128 : 0) | (step << 4) | ((size >> (step + 3)) & 15));
+  }
+  return out;
+}
 
 /** Drops from the outbox what the conversation shows. */
 export function delivered(outbox, talk) {

@@ -13,6 +13,7 @@ import argparse
 import base64
 import http.client
 import json
+import math
 import shutil
 import sys
 import tempfile
@@ -24,7 +25,7 @@ from pathlib import Path
 
 from e2e_per_turn import Lab, seconds
 
-from ai_workbench.panel import server
+from ai_workbench.panel import chat, server
 from ai_workbench.panel.chat import _gateway
 from ai_workbench.secretary.config import SecretaryConfig
 
@@ -234,6 +235,12 @@ def checks(port: int, cfg: SecretaryConfig, reset):
     found = f"{replies}, {list(rows().values())}, the model saw {Slow.photos}"
     yield "photos arrive once, not during an answer, and the model sees them", ok, found
 
+    before = Slow.calls
+    tone = bytes(int(127 + 60 * math.sin(i / 3)) for i in range(8000 * 40))
+    got = chat.hear(cfg, {"sound": base64.b64encode(tone).decode()})
+    ok = got == {"text": f"聽到 {len(tone)}"} and Slow.calls == before
+    yield "40 seconds of sound arrive whole and come back as words, no model asked", ok, str(got)
+
     said = len(q.said)
     with _gateway(cfg) as gw:
         rid = uuid.uuid4().hex
@@ -258,6 +265,23 @@ def checks(port: int, cfg: SecretaryConfig, reset):
     q.leave()
 
 
+def give_ears(config: Path, folder: Path) -> None:
+    """A recognizer that only says how many samples it was given."""
+    script = folder / "listen.py"
+    script.write_text(
+        "import sys, wave\nsys.stdout.reconfigure(encoding='utf-8')\n"
+        "print('聽到', wave.open(sys.argv[1]).getnframes())\n",
+        encoding="utf-8",
+    )
+    data = json.loads(config.read_text(encoding="utf-8"))
+    model = {
+        "type": "cli", "command": sys.executable, "capabilities": ["audio"],
+        "args": [str(script), "{{AttachmentPath}}"], "timeoutSeconds": 45,
+    }  # fmt: skip
+    data.setdefault("tools", {})["media"] = {"models": [model], "audio": {"enabled": True}}
+    config.write_text(json.dumps(data), encoding="utf-8")
+
+
 def main() -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
@@ -273,8 +297,11 @@ def main() -> int:
         lab = Lab(args.node, args.openclaw, Path(tmp))
         try:
             lab.write_config(model.server_address[1])
+            give_ears(lab.config, Path(tmp))
             lab.start(args.start_wait)
-            cfg = SecretaryConfig(panel_chat=True, openclaw_config=str(lab.config))
+            cfg = SecretaryConfig(
+                panel_chat=True, panel_voice=True, openclaw_config=str(lab.config)
+            )
             site = server.make(cfg, 0)
             threading.Thread(target=site.serve_forever, daemon=True).start()
 

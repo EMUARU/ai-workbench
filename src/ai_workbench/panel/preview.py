@@ -109,6 +109,7 @@ def sample(now: datetime) -> dict:
         "chief": "總管",
         "owner": "老闆",
         "chat": True,
+        "voice": False,
         "chat_url": "",
         "needs": {**part, "items": needs},
         "quota": {**part, "items": quota},
@@ -162,7 +163,7 @@ def page(now: datetime) -> str:
     in place of the server, moving its times so that they stay near the viewer's now."""
     icon = base64.b64encode((STATIC / "icon.svg").read_bytes()).decode()
     model = re.sub(r"^export ", "", _read("model.js"), flags=re.M)
-    code = _read("photos.js") + _read("chat.js") + _read("app.js")
+    code = _read("photos.js") + _read("voice.js") + _read("chat.js") + _read("app.js")
     code = re.sub(r"^export ", "", re.sub(r"^import [^;]*;\n", "", code, flags=re.M), flags=re.M)
     talk = json.dumps(sample_talk(now), ensure_ascii=False).replace("<", "\\u003c")
     data = json.dumps(sample(now), ensure_ascii=False).replace("<", "\\u003c")

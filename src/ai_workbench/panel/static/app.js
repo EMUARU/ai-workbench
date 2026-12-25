@@ -165,7 +165,7 @@ function render() {
   const why = away || (loading && state && now - new Date(state.at).getTime() > OLD_MS ? "正在連筆電。" : "");
   $("notice").hidden = !why;
   $("notice").textContent = why && state ? `${why}下面是 ${clock(state.at, now)} 的樣子。` : why;
-  chat.state(state?.chat === true, look.undo, state?.chief ?? "總管");
+  chat.state({ chat: state?.chat === true, voice: state?.voice === true, undo: look.undo, handsfree: look.handsfree, chief: state?.chief ?? "總管" });
   if (view === "chat" && !state?.chat) show("home");
   $("parts").setAttribute("aria-busy", String(loading && !state));
   clearTimeout(expiry);
@@ -289,7 +289,8 @@ function lookSheet(focus) {
     choices("size", "字的大小", SIZES),
     choices("quota", "額度顯示", QUOTAS),
     state?.chat && choices("start", "打開時先看", STARTS),
-    state?.chat && h("div", { class: "card spaced" }, h("div", { class: "line" }, h("span", null, "按下答案後留 4 秒可以取消"), toggle("按下答案後留 4 秒可以取消", look.undo, (on) => setLook({ undo: on })))),
+    state?.chat && h("div", { class: "card spaced" }, h("div", { class: "line" }, h("span", null, "按下答案後留 4 秒可以取消"), toggle("按下答案後留 4 秒可以取消", look.undo, (on) => setLook({ undo: on }))),
+      state.voice && h("div", { class: "line" }, h("span", null, "說完直接送出，不先看文字"), toggle("說完直接送出，不先看文字", look.handsfree, (on) => setLook({ handsfree: on })))),
     h("fieldset", null, h("legend", null, "首頁放什麼"),
       h("div", { class: "card" },
         h("div", { class: "line" }, h("span", null, "窗景"), toggle("顯示窗景", look.scene, (on) => setLook({ scene: on }))),
@@ -380,7 +381,9 @@ function start() {
   $("switch").addEventListener("click", () => goTo(view === "chat" ? "home" : "chat"));
   $("peek").addEventListener("click", () => goTo("chat"));
   $("send").addEventListener("click", () => {
-    if ($("send").dataset.act === "stop") chat.stop();
+    const { act } = $("send").dataset;
+    if (act === "stop") chat.stop();
+    else if (act !== "send") chat.speak(act);
     else if (chat.submit()) goTo("chat");
   });
   addEventListener("popstate", () => { show(location.hash === "#chat" && state?.chat ? "chat" : "home"); render(); });

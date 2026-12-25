@@ -214,3 +214,14 @@ test("strange text does not take long", () => {
   }
   assert.ok(Date.now() - start < 1500, `${Date.now() - start} ms`);
 });
+
+test("sound is written as G.711 mu-law", () => {
+  // Expected values: Python's audioop.lin2ulaw for the same samples.
+  assert.deepEqual([...m.ulaw([0, 1, -1, 0.5, -0.5, 0.01, 0.0001, 9, -9])], [255, 128, 0, 143, 15, 227, 255, 128, 0]);
+});
+
+test("words go out unseen only when that was chosen", () => {
+  assert.equal(m.cleanLook({}).handsfree, false);
+  assert.equal(m.cleanLook({ handsfree: "yes" }).handsfree, false);
+  assert.equal(m.cleanLook({ handsfree: true }).handsfree, true);
+});

@@ -9,6 +9,7 @@ import socket
 import threading
 import time
 import uuid
+from dataclasses import replace
 
 import pytest
 from fake_gateway import FakeGateway, frame
@@ -537,6 +538,98 @@ def test_photos_in_the_conversation_are_counted():
     m = {"role": "user", "content": "", "__openclaw": {"id": "1", "media": media}}
     (row,) = chat.talk({"messages": [m]})["messages"]
     assert (row["photos"], row["files"], row["text"]) == (2, 1, "")
+
+
+# --- a recording becomes words ------------------------------------------------------------
+
+
+@pytest.fixture
+def ear(gw, cfg, monkeypatch):
+    """A Gateway that writes down what it hears: ``ear.texts``."""
+    monkeypatch.setattr(cfg, "panel_voice", True)
+    gw.texts, gw.heard = ["把圖表改成", "長條圖"], b""
+    kind = {"inputEncoding": "g711_ulaw", "inputSampleRateHz": 8000}
+    gw.answers["talk.session.create"] = {
+        "sessionId": "v1", "transcriptionSessionId": "t1", "audio": kind,
+    }  # fmt: skip
+
+    def append(params):
+        gw.heard += base64.b64decode(params["audioBase64"])
+        return {"ok": True}
+
+    def close(params):
+        assert params == {"sessionId": "v1"}
+        say = lambda sid, **p: gw.event("talk.event", transcriptionSessionId=sid, **p)  # noqa: E731
+        say("other", type="transcript", text="別人的話", final=True)
+        for t in gw.texts:
+            say("t1", type="transcript", text=t[:1], final=False)
+            say("t1", type="transcript", text=t, final=True)
+        say("t1", type="close")
+        return {"ok": True}
+
+    gw.answers["talk.session.appendAudio"], gw.answers["talk.session.close"] = append, close
+    return gw
+
+
+def sound(raw=b"\xff" * 70_000):
+    return {"sound": base64.b64encode(raw).decode()}
+
+
+def test_a_recording_becomes_words_and_nothing_is_sent(ear, site):
+    raw = bytes(range(256)) * 300
+    res = site("/api/chat/hear", sound(raw))
+    assert res.status == 200
+    assert json.loads(res.read()) == {"why": "", "text": "把圖表改成\n長條圖"}
+    assert ear.heard == raw
+    asked = dict(ear.calls)["talk.session.create"]
+    assert asked["mode"] == "transcription" and asked["brain"] == "none"  # no answer, no voice
+    assert asked["sessionKey"] == "agent:main:main"
+    assert "chat.send" not in [m for m, _ in ear.calls]
+
+
+def test_the_longest_recording_fits_and_a_longer_one_does_not(ear, site):
+    assert site("/api/chat/hear", sound(bytes(chat.MAX_SOUND))).status == 200
+    assert site("/api/chat/hear", sound(bytes(chat.MAX_SOUND + 1))).status in (400, 409)
+    assert len(ear.heard) == chat.MAX_SOUND
+
+
+@pytest.mark.parametrize(
+    "body", [{}, [], {"sound": ""}, {"sound": 1}, {"sound": "%"}, {"sound": "é"}]
+)
+def test_other_things_are_not_sound(ear, site, body):
+    res = site("/api/chat/hear", body)
+    assert res.status == 409 and json.loads(res.read()) == {"why": "bad"}
+    assert ear.calls == []
+
+
+def test_no_words_no_recognizer_and_too_many_are_told_apart(ear, site):
+    def why():
+        return json.loads(site("/api/chat/hear", sound()).read())["why"]
+
+    ear.texts = ["", " "]
+    assert why() == "unheard"
+    ear.answers["talk.session.create"] = {"error": {"code": "UNAVAILABLE"}}
+    assert why() == "deaf"
+    busy = {"code": "UNAVAILABLE", "details": {"code": "TALK_SESSION_CAPACITY"}}
+    ear.answers["talk.session.create"] = {"error": busy}
+    assert why() == "later"
+    ear.answers["talk.session.create"] = {"sessionId": "v1", "audio": {"inputEncoding": "pcm16"}}
+    assert why() == "deaf"
+
+
+def test_only_the_owner_is_heard_and_only_when_switched_on(ear, site, cfg, monkeypatch):
+    assert site("/api/chat/hear", sound(), **{"X-Panel": "0"}).status == 403
+    monkeypatch.setattr(cfg, "panel_voice", False)
+    assert site("/api/chat/hear", sound()).status == 409
+    assert ear.calls == []
+
+
+@pytest.mark.parametrize(
+    "change", [{"panel_voice": "yes"}, {"panel_voice": True, "panel_chat": False}]
+)
+def test_voice_settings_that_cannot_work_are_said(cfg, change):
+    with pytest.raises(ValueError, match="panel_voice"):
+        chat.check(replace(cfg, **change))
 
 
 def test_gateway_down_says_try_again_and_tells_nothing(gw, site):

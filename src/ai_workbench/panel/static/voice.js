@@ -1,0 +1,128 @@
+// Saying instead of typing: the phone records, the laptop turns it into words (chat.hear).
+// The recording lives in this page's memory only, and only until its words are there.
+
+import { HEAR_MAX_S, HEAR_RATE, ulaw } from "./model.js";
+
+const QUIET = 0.01; // the loudest moment of a recording in which nobody spoke
+
+/** ``hear(sound)`` gives { why, text }. ``done(text)`` gets the words, ``failed(why)`` the
+ *  reason when there are none, ``changed`` is called when something to show is different. */
+export function makeVoice({ hear, done, failed, changed }) {
+  let state = ""; // "" | "opening" | "on" | "hearing" | "kept": not heard yet, can be tried again
+  let turn = 0; // goes up with every start and end: an older step must not go on
+  let recorder = null;
+  let context = null;
+  let stream = null;
+  let begun = 0;
+  let level = 0;
+  let ticker = 0;
+  let sound = null;
+
+  function to(next) {
+    state = next;
+    changed();
+  }
+
+  /** The microphone is really off: its light on the phone goes out. */
+  function release() {
+    clearInterval(ticker);
+    for (const t of stream?.getTracks() ?? []) t.stop();
+    context?.close().catch(() => {});
+    recorder = stream = context = null;
+    level = 0;
+  }
+
+  async function start() {
+    if (state) return;
+    const mine = ++turn;
+    to("opening");
+    try {
+      context = new AudioContext(); // in the tap itself, or iPhones keep it silent
+      const got = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      if (mine !== turn) return got.getTracks().forEach((t) => t.stop());
+      stream = got;
+      const parts = [];
+      const rec = (recorder = new MediaRecorder(stream));
+      rec.addEventListener("dataavailable", (e) => e.data.size && parts.push(e.data));
+      rec.addEventListener("stop", () => mine === turn && ended(new Blob(parts, { type: rec.mimeType })));
+      stream.getAudioTracks()[0].addEventListener("ended", finish); // a call came in
+      const meter = context.createAnalyser();
+      context.createMediaStreamSource(stream).connect(meter);
+      const wave = new Float32Array(meter.fftSize);
+      rec.start(1000);
+      begun = Date.now();
+      ticker = setInterval(() => {
+        meter.getFloatTimeDomainData(wave);
+        level = Math.sqrt(wave.reduce((sum, x) => sum + x * x, 0) / wave.length);
+        if (Date.now() - begun >= HEAR_MAX_S * 1000) finish();
+        else changed();
+      }, 100);
+      to("on");
+    } catch (e) {
+      if (mine !== turn) return;
+      cancel();
+      failed(e?.name === "NotAllowedError" ? "nomic" : "mic");
+    }
+  }
+
+  function finish() {
+    if (state === "on" && recorder?.state === "recording") recorder.stop();
+  }
+
+  async function ended(blob) {
+    const mine = turn;
+    to("hearing");
+    try {
+      const whole = await context.decodeAudioData(await blob.arrayBuffer());
+      const small = new OfflineAudioContext(1, Math.min(HEAR_MAX_S, whole.duration) * HEAR_RATE + 1, HEAR_RATE);
+      const from = small.createBufferSource();
+      from.buffer = whole;
+      from.connect(small.destination);
+      from.start();
+      const samples = (await small.startRendering()).getChannelData(0).subarray(0, HEAR_MAX_S * HEAR_RATE);
+      if (mine !== turn) return;
+      release();
+      if (!samples.some((x) => Math.abs(x) > QUIET)) {
+        to("");
+        return failed("quiet");
+      }
+      sound = ulaw(samples);
+    } catch {
+      if (mine !== turn) return;
+      cancel();
+      return failed("mic");
+    }
+    ask();
+  }
+
+  async function ask() {
+    if (!sound) return;
+    const mine = turn;
+    to("hearing");
+    const { why, text } = await hear(sound);
+    if (mine !== turn) return;
+    const words = String(text ?? "").trim();
+    if (!why && words) {
+      sound = null;
+      to("");
+      done(words);
+    } else {
+      to("kept"); // what was said is not lost: the same recording can be tried again
+      failed(why || "unheard");
+    }
+  }
+
+  function cancel() {
+    turn++;
+    release();
+    sound = null;
+    to("");
+  }
+
+  return {
+    start, finish, cancel, again: ask,
+    state: () => state,
+    level: () => level,
+    seconds: () => Math.floor((Date.now() - begun) / 1000),
+  };
+}

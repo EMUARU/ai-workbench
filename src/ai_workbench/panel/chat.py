@@ -32,6 +32,9 @@ SHOWN_MAX = 500
 MAX_SEND = 20_000  # characters
 MAX_PHOTOS = 4  # in one message
 MAX_PHOTO = 2_000_000  # bytes of one photo; the page makes them smaller before sending
+MAX_SOUND = 180 * 8000  # bytes: three minutes, one byte a sample
+SOUND_PIECE = 32_000
+HEAR_WAIT_S = 120.0  # a recognizer on this machine may take as long as the recording
 PHOTO_WAIT_S = 60.0  # the Gateway saves photos before it answers
 MAX_SHOWN = 40_000  # characters of one message; longer ones say so
 BEAT_S = 15.0  # an empty line this often: finds out that a phone is gone
@@ -54,7 +57,11 @@ def check(cfg: SecretaryConfig) -> None:
     """Raise ValueError, in words, when a chat setting cannot work."""
     if not isinstance(cfg.panel_chat, bool):
         raise ValueError("panel_chat 要是 true 或 false")
+    if not isinstance(cfg.panel_voice, bool):
+        raise ValueError("panel_voice 要是 true 或 false")
     if not cfg.panel_chat:
+        if cfg.panel_voice:
+            raise ValueError("panel_voice 要先打開 panel_chat")
         return
     key = cfg.panel_chat_session
     found = _KEY.fullmatch(key) if isinstance(key, str) else None
@@ -318,6 +325,49 @@ def send(cfg: SecretaryConfig, body: object) -> dict:
                 raise ChatError("later") from None
             raise ChatError("refused") from None
     return {"ok": True}
+
+
+def hear(cfg: SecretaryConfig, body: object) -> dict:
+    """What was said in a recording, as ``text``. Nothing is sent to the conversation and
+    nothing is kept here. OpenClaw's own dictation does the work, with the recognizer that
+    is set there; ``sound`` is base64 of G.711 mu-law, 8000 samples a second."""
+    sound = body.get("sound") if isinstance(body, dict) else None
+    if not cfg.panel_voice or not isinstance(sound, str) or not sound.isascii():
+        raise ChatError("bad")
+    try:
+        raw = base64.b64decode(sound, validate=True)
+    except ValueError:
+        raise ChatError("bad") from None
+    if not 0 < len(raw) <= MAX_SOUND:
+        raise ChatError("bad")
+    asked = {"mode": "transcription", "transport": "gateway-relay", "brain": "none"}
+    with _gateway(cfg, wait_s=HEAR_WAIT_S) as gw:
+        try:
+            made = gw.call("talk.session.create", asked | {"sessionKey": cfg.panel_chat_session})
+            sid, kind = made.get("sessionId"), made.get("audio")
+            if kind != {"inputEncoding": "g711_ulaw", "inputSampleRateHz": 8000}:
+                raise ChatError("deaf")  # another kind of recognizer; closing ends the session
+            for at in range(0, len(raw), SOUND_PIECE):
+                piece = base64.b64encode(raw[at : at + SOUND_PIECE]).decode()
+                gw.call("talk.session.appendAudio", {"sessionId": sid, "audioBase64": piece})
+            gw.call("talk.session.close", {"sessionId": sid})  # answers when all is heard
+        except Refused as exc:
+            raise ChatError("later" if exc.reason == "TALK_SESSION_CAPACITY" else "deaf") from None
+        texts = []
+        while (event := gw.event(2.0)) is not None:
+            said = event.get("payload")
+            if event.get("event") != "talk.event" or not isinstance(said, dict):
+                continue
+            if said.get("transcriptionSessionId") != made.get("transcriptionSessionId", sid):
+                continue
+            if said.get("type") == "transcript" and said.get("final") is True:
+                texts.append(str(said.get("text") or "").strip())
+            elif said.get("type") == "close":
+                break
+    text = "\n".join(t for t in texts if t)
+    if not text:
+        raise ChatError("unheard")
+    return {"text": text[:MAX_SEND]}
 
 
 def stop(cfg: SecretaryConfig, body: object = None) -> dict:

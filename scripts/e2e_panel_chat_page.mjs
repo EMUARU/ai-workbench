@@ -32,6 +32,9 @@ class Laptop {
     this.streams = new Set();
     this.sends = []; // every try
     this.stops = [];
+    this.heard = [];
+    this.words = "改成長條圖";
+    this.state.voice = true;
     this.shown = [];
     this.mode = "ok";
     this.server = http.createServer((q, r) => this.serve(q, r));
@@ -83,6 +86,11 @@ class Laptop {
       this.picture({ busy: false, run: "", saying: "" });
       return why("");
     }
+    if (url.pathname === "/api/chat/hear") {
+      this.heard.push(Buffer.from(body.sound, "base64"));
+      await wait(100);
+      return this.words ? r.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ why: "", text: this.words })) : why("unheard");
+    }
     this.sends.push(body);
     const { mode } = this;
     if (["moved", "refused", "later"].includes(mode)) return why(mode);
@@ -102,7 +110,7 @@ class Laptop {
   }
 }
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] }); // a microphone that beeps
 async function phone(laptop, options = {}) {
   await new Promise((r) => laptop.server.listen(0, "localhost", r));
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, serviceWorkers: "block", ...options });
@@ -502,7 +510,7 @@ Object.assign(cases, {
     l.mode = "ok";
     await p.click("#shots button");
     assert.ok(!(await p.isVisible("#shots")));
-    assert.ok(await p.isDisabled("#send"));
+    assert.equal(await p.getAttribute("#send", "data-act"), "talk"); // nothing to send: the button is the microphone
   },
   "a photo waits for the end of the answer, and what is written after it too": async (p, l) => {
     await chat(p);
@@ -533,7 +541,7 @@ Object.assign(cases, {
   "too many, or not a picture: said, and the rest stays": async (p) => {
     await pick(p, ...Array(6).fill([20, 20]));
     await until(async () => (await p.locator("#shots img").count()) === 4, "four");
-    assert.match(await p.innerText("#line"), /最多 4 張/);
+    await until(async () => /最多 4 張/.test(await p.innerText("#line")), "said");
     await p.click("#shots button");
     await p.evaluate(() => {
       const drop = new DataTransfer();
@@ -774,6 +782,129 @@ Object.assign(cases, {
     await Promise.all([pick(p, [2500, 2500], [41, 30]), pick(p, [2500, 2500], [42, 30])]);
     await until(async () => /2 張沒有加進來/.test(await p.innerText("#line")), "said");
     await shots(p, 4);
+  },
+});
+const act = (p, what) => p.waitForSelector(`#send[data-act="${what}"]:not([disabled])`);
+Object.assign(cases, {
+  "spoken: the words come into the box, to look at before they go": async (p, l) => {
+    await chat(p);
+    await act(p, "talk");
+    await p.click("#send");
+    await act(p, "heard");
+    assert.ok(!(await p.isVisible("#say")));
+    await until(async () => (await p.innerText("#ear-line")) === "0:01", "the time runs");
+    await wait(1000);
+    await p.click("#send");
+    await until(async () => (await p.inputValue("#say")) === "改成長條圖", "the words");
+    const [s] = l.heard;
+    assert.ok(s.length > 1.5 * 8000 && s.length < 4 * 8000, String(s.length));
+    assert.ok(new Set(s).size > 10); // sound, not silence
+    assert.equal(l.sends.length, 0);
+    assert.ok(await p.isVisible("#say"));
+    await p.click("#send");
+    await until(() => l.sends[0]?.text === "改成長條圖", "sent by the tap");
+  },
+  "spoken and sent without a look, only when that is chosen": async (p, l) => {
+    await p.click("#open-look");
+    await p.click('[role="switch"][aria-label="說完直接送出，不先看文字"]');
+    await p.keyboard.press("Escape");
+    await p.click("#send");
+    await act(p, "heard");
+    await wait(600);
+    await p.click("#send");
+    await until(() => l.sends[0]?.text === "改成長條圖", "sent");
+  },
+  "a recording that was not understood can be tried again or thrown away": async (p, l) => {
+    l.words = "";
+    await p.click("#send");
+    await act(p, "heard");
+    await wait(600);
+    await p.click("#send");
+    await act(p, "again");
+    assert.match(await p.innerText("#line"), /沒聽出內容/);
+    l.words = "第二次";
+    await p.click("#send");
+    await until(async () => (await p.inputValue("#say")) === "第二次", "the words");
+    assert.deepEqual(l.heard[0], l.heard[1]);
+    await p.fill("#say", "");
+    await p.click("#send");
+    await act(p, "heard");
+    await p.click("#ear-off");
+    await act(p, "talk");
+    await wait(400);
+    assert.equal(l.heard.length, 2);
+  },
+  "the microphone is off after every way to end": async (p) => {
+    await p.evaluate(() => {
+      const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+      window.tracks = [];
+      navigator.mediaDevices.getUserMedia = async (c) => { const s = await real(c); window.tracks.push(...s.getTracks()); return s; };
+    });
+    const open = () => p.evaluate(() => window.tracks.filter((t) => t.readyState === "live").length);
+    for (const end of [() => p.click("#send"), () => p.click("#ear-off"), () => hidden(p, true)]) {
+      await p.click("#send");
+      await act(p, "heard");
+      assert.equal(await open(), 1);
+      await wait(500);
+      await end();
+      await until(async () => (await open()) === 0, "off");
+      await until(() => p.isHidden("#ear"), "done");
+      await hidden(p, false);
+      await p.fill("#say", "");
+      await act(p, "talk");
+    }
+    await p.evaluate(() => { // closed while the phone still asks whether it may
+      const real = navigator.mediaDevices.getUserMedia;
+      navigator.mediaDevices.getUserMedia = async (c) => { await new Promise((r) => setTimeout(r, 500)); return real(c); };
+    });
+    await p.click("#send");
+    await p.click("#ear-off");
+    await wait(1200);
+    assert.equal(await open(), 0);
+    assert.ok(await p.isHidden("#ear"));
+  },
+  "no permission, silence, and a refused sign-in while listening": async (p, l) => {
+    await p.evaluate(() => {
+      window.real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+      navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException("no", "NotAllowedError"));
+    });
+    await p.click("#send");
+    await until(async () => /不能用麥克風/.test(await p.innerText("#line")), "said");
+    await p.evaluate(() => { navigator.mediaDevices.getUserMedia = async (c) => { const s = await window.real(c); s.getTracks().forEach((t) => (t.enabled = false)); return s; }; });
+    await act(p, "talk");
+    await p.click("#send");
+    await act(p, "heard");
+    await wait(600);
+    await p.click("#send");
+    await until(async () => /沒聽到聲音/.test(await p.innerText("#line")), "said");
+    assert.equal(l.heard.length, 0);
+    await p.evaluate(() => { navigator.mediaDevices.getUserMedia = window.real; });
+    await p.click("#send");
+    await act(p, "heard");
+    await wait(600);
+    l.mode = "owner";
+    await p.click("#send");
+    await until(async () => /只給主人看/.test(await p.innerText("body")), "says so");
+    assert.ok(await p.isHidden("#dock"));
+  },
+  "the laptop goes away while listening: the recording stays, and goes once it is back": async (p, l) => {
+    await p.click("#send");
+    await act(p, "heard");
+    await wait(600);
+    l.mode = "gone";
+    l.cut();
+    await p.click("#send");
+    await act(p, "again");
+    l.mode = "ok";
+    await p.click("#send");
+    await until(async () => (await p.inputValue("#say")) === "改成長條圖", "the words");
+  },
+  "no recognizer on the laptop: no microphone button": async (p, l) => {
+    l.state.voice = false;
+    await p.reload();
+    await p.waitForSelector("article");
+    await until(async () => (await p.getAttribute("#send", "data-act")) === "send", "no microphone"); // the kept copy may show first
+    assert.ok(await p.isDisabled("#send"));
   },
 });
 const sharing = {
