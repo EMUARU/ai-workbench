@@ -50,7 +50,7 @@ export function makeChat({ h, stored, store, changed, look, open, choose, sample
   let carded = false; // the laptop offers cards
   let things = []; // the owner's list, as far as the laptop sends it
   const known = new Map(); // card -> { text, space }: also those not on that list any more
-  let longer = false; // the list has more than the laptop sends
+  let longer = true; // the list has more than the laptop sends, or was not read yet
   let spaces = []; // the open projects
   let read_ = false; // they were read at least once
   let space = ""; // the one on the screen: a project's id, or "" for everyday
@@ -709,8 +709,8 @@ export function makeChat({ h, stored, store, changed, look, open, choose, sample
   }
   function read() {
     if (!inView || !mix || document.visibilityState !== "visible") return;
-    const there = new Set(mix.map((r) => r.id));
-    sawIn([space], (t, m) => there.has(`${t.card ?? ""}${m.id}`));
+    const there = new Set(mix.map(({ m }) => JSON.stringify([m.card, m.id, m.at])));
+    sawIn([space], (t, m) => there.has(JSON.stringify([t.card ?? "", m.id, m.at])));
   }
   /** The newest word in a space that the owner did not see, or null. */
   function unseen(id) {
@@ -1068,7 +1068,7 @@ export function makeChat({ h, stored, store, changed, look, open, choose, sample
       // null: could not be read now. What the owner is writing must not move for that, nor
       // because its card was finished: the laptop still takes words about it.
       [carded, things, spaces] = [cards_, list ?? things, cards_ ? projects ?? spaces : []];
-      longer = more;
+      if (list) longer = more;
       read_ ||= offered && (!cards_ || Boolean(projects));
       for (const { id, text, space: at } of things) known.set(id, { text, space: at });
       for (const { id, name: text } of spaces) known.set(id, { text, space: id });

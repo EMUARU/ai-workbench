@@ -1532,6 +1532,10 @@ const carded = {
     await wait(300);
     await p.fill("#say", "C1226-40 改成週五");
     assert.equal(await aimed(p), "歸到：C1226-40");
+    l.state.promises = { ok: false, items: [], more: 0 };
+    await p.click("#refresh");
+    await wait(300);
+    assert.equal(await aimed(p), "歸到：C1226-40");
   },
   "a long talk about one thing hides nothing else, and says what is missing": async (p, l) => {
     l.addTo("C1226-1", "them", "查到一半");
