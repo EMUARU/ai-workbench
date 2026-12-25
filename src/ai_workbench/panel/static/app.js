@@ -153,7 +153,7 @@ const BUILD = {
 
 function render() {
   const now = Date.now();
-  $("headline").textContent = state ? headline(state) : away ? "" : "正在打開…";
+  $("headline").textContent = state ? headline(state) : away ? "現在看不到筆電" : "正在打開…";
   $("summary").textContent = state ? summary(state, now) : "";
   $("chief").textContent = state?.chief ?? "總管";
   $("stamp").textContent = state ? `${clock(state.at, now)} 更新` : "";

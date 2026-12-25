@@ -167,7 +167,8 @@ export function summary(state, now) {
   const due = promises.items.map((c) => new Date(c.due).getTime()).filter((t) => !Number.isNaN(t)).sort((a, b) => a - b);
   const late = due.filter((t) => t < now).length;
   const next = due.find((t) => t >= now);
-  return [late && `${late} 件過期了`, running && `${running} 件正在做`, done && `${done} 件做完等驗收`, next && `最近期限 ${clock(next, now)}`].filter(Boolean).join("，");
+  const least = (part) => (part.more ? "至少 " : ""); // the laptop sends the first 30
+  return [late && `${least(promises)}${late} 件過期了`, running && `${least(work)}${running} 件正在做`, done && `${least(work)}${done} 件做完等驗收`, next && `最近期限 ${clock(next, now)}`].filter(Boolean).join("，");
 }
 
 /** The sentence that answers ``need`` in the chat, with the exact id. */
@@ -345,6 +346,7 @@ const BREATH = 120; // some phones stop in the middle of a long piece
 export function aloud(text) {
   const words = text.slice(0, 4000)
     .replace(/```[^]*?(```|$)/g, "\n程式碼在畫面上。\n")
+    .replace(/^.*\|.*\n[ \t]*:?-+:?[ \t]*(\|[ \t]*:?-+:?[ \t]*)+(\n.*\|.*)*$/gm, "表格在畫面上。")
     .replace(/(^[ \t]*\|.*(\n|$))+/gm, "表格在畫面上。\n")
     .replace(/\[([^\]\n]{1,300})\]\([^)\s]{1,2000}\)/g, "$1")
     .replace(/https?:\/\/[^\s<>"'）」』】，。、；！？]+/g, "連結")
@@ -397,14 +399,18 @@ export function paused(before, after) {
   return !Number.isNaN(b) && !(b - a < 30 * MINUTE);
 }
 
-const INLINE = /`([^`\n]+)`|\*\*([^*\n]+)\*\*|\[([^\]\n]{1,300})\]\((https?:\/\/[^\s)]{1,2000})\)|https?:\/\/[^\s<>"'`*）」』】，。、；！？]{1,2000}|\*([^\s*](?:[^*\n]{0,300}[^\s*])?)\*(?![\w*])/g;
+const INLINE = /`([^`\n]+)`|\*\*([^*\n]+)\*\*|\[([^\]\n]{1,300})\]\((https?:\/\/[^\s)]{1,2000})\)|https?:\/\/[^\s<>"'`*）」』】，。、；！？]{1,2000}|\*([^\s*.,;:)\]\/](?:[^*\n]{0,300}[^\s*])?)\*(?![\w*])/g;
 
 /** Words with code, bold, italics and links, as plain data: the page makes elements, never markup. */
 export function inline(text) {
   const out = [];
   let at = 0;
-  for (const m of text.matchAll(INLINE)) {
-    if (m[5] && /[\w*]/.test(text[m.index - 1] ?? "")) continue; // 2*3*4 is no italics
+  const next = new RegExp(INLINE); // its own place in the text: this calls itself
+  for (let m; (m = next.exec(text)); ) {
+    if (m[5] && /[\w*]/.test(text[m.index - 1] ?? "")) {
+      next.lastIndex = m.index + 1; // 2*3*4 is no italics; what stands in between still counts
+      continue;
+    }
     if (m.index > at) out.push({ t: "text", text: text.slice(at, m.index) });
     at = m.index + m[0].length;
     if (m[1]) out.push({ t: "code", text: m[1] });
@@ -450,7 +456,7 @@ export function blocks(text) {
   for (const [i, line] of lines.entries()) {
     const mark = /^\s{0,12}(`{3,}|~{3,})/.exec(line)?.[1] ?? "";
     if (fence) {
-      if (mark && mark[0] === fence[0] && mark.length >= fence.length) {
+      if (mark && mark[0] === fence[0] && mark.length >= fence.length && line.indexOf(mark) <= margin + 3) {
         fence = "";
         out.at(-1).done = true;
       } else out.at(-1).lines.push(line.slice(Math.min(margin, line.search(/\S|$/))));

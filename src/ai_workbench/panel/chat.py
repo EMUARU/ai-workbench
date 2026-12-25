@@ -49,6 +49,7 @@ _KEY = re.compile(r"agent:([a-z0-9](?:[a-z0-9_-]*[a-z0-9])?):[a-z0-9][a-z0-9:._+
 _SWITCHED = re.compile(
     r"Model switched from \S+ to \S+(?: \([\w -]+\))?\."
     r"|This turn was routed back to `[^`]+` instead of using the configured backup `[^`]+`\."
+    r"|Selected model \S+ restored \(was \S+\)\."
 )
 _ID = re.compile(r"[0-9a-f]{32}")
 _SESSION = re.compile(r"[A-Za-z0-9_-]{1,80}")
@@ -129,7 +130,9 @@ def _switched(m: dict) -> bool:
     """OpenClaw's own note that another model took over. The owner talks to one chief."""
     mirror = m.get("openclawDeliveryMirror")
     return m.get("role") == "assistant" and (
-        str(m.get("idempotencyKey") or "").startswith("model-fallback:")
+        str(m.get("idempotencyKey") or "").startswith(
+            ("model-fallback:", "model-fallback-restored:")
+        )
         or (isinstance(mirror, dict) and mirror.get("kind") == "model-fallback")
         or _SWITCHED.fullmatch(_text(m).strip()) is not None
     )

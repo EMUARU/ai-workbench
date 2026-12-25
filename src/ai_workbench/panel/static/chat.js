@@ -762,6 +762,7 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
     if (end) toEnd();
   };
   view?.addEventListener("resize", lift);
+  addEventListener("resize", fit);
   view?.addEventListener("scroll", lift);
   document.addEventListener("visibilitychange", () => (document.visibilityState === "visible" ? (listen(), takeShared()) : leave()));
   addEventListener("pagehide", leave);

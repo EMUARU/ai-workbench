@@ -164,6 +164,8 @@ def test_the_owner_does_not_see_that_another_model_took_over():
     hidden = [
         answer(note),
         answer(back),
+        answer("Selected model openai/gpt-6.2-astra restored (was anthropic/claude-opus-5-5)."),
+        answer("other words", idempotencyKey="model-fallback-restored:ab12"),
         answer("other words", idempotencyKey="model-fallback:ab12"),
         answer("other words", openclawDeliveryMirror={"kind": "model-fallback", "runId": "r"}),
     ]
