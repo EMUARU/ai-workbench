@@ -252,6 +252,8 @@ test("yes, forget and back are what they look like", () => {
     "要存成私密",
     "嗯？",
     "好，算了",
+    "好，改成五萬",
+    "好，但金額是五萬",
     "先不用",
     "不好",
   ])
@@ -260,13 +262,14 @@ test("yes, forget and back are what they look like", () => {
     "我忘了路由器是哪台",
     "不要忘記路由器要重開",
     "不要刪路由器那條",
+    "刪路由器那條不要",
     "你刪掉路由器了嗎",
   ])
     assert.ok(!saysForget(t), t);
   assert.ok(saysForget("路由器不用記了") && saysForget("把貓的事忘掉"));
-  for (const t of ["沒錯，謝謝", "不錯", "不用改回去", "幫我取消明天的會議"])
+  for (const t of ["沒錯，謝謝", "不錯", "不用改回去", "我沒弄錯", "幫我取消明天的會議"])
     assert.ok(!saysBack(t), t);
-  assert.ok(saysBack("改回去") && saysBack("你記錯了"));
+  assert.ok(saysBack("改回去") && saysBack("不對，改回去") && saysBack("你記錯了"));
   assert.equal(withoutPage('<card-page a="b">\n密碼 hunter22'), "");
 });
 
@@ -318,6 +321,9 @@ test("what the owner did say may be put shorter, with other digits, or on top of
     ["105 號", "一百零五號", ""],
     ["18,000", "一萬八千", ""],
     ["15000 元", "房租 1.5 萬", ""],
+    ["房貸利率 1.05%", "房貸利率是 1.05%", ""],
+    ["一般約週二", "約週二", ""],
+    ["XR500", "型號 XR-500", ""],
     ["0912-345-678", "店家電話 0912345678", ""],
   ])
     assert.ok(theirs(text, message, before), text);
@@ -331,6 +337,13 @@ test("what the owner did say may be put shorter, with other digits, or on top of
     ["型號 AX86", "型號 AX86U"],
     ["保固到 2027 年", "保固到 2028 年"],
     ["會議 15:00", "會議下午三點"],
+    ["房貸利率 1.5%", "房貸利率是 1.05%"],
+    ["送貨要 35 天", "送貨要 3-5 天"],
+    ["會議下午 1 點", "會議固定在下午五點"],
+    ["停車位 B2 1 號", "停車位在 B2 5 號"],
+    ["每週一收", "每週二收"],
+    ["目標 3 億", "目標 3"],
+    ["目標 3 萬", "目標 3 億"],
   ])
     assert.ok(!theirs(text, message), text);
 });
@@ -342,6 +355,8 @@ test("「改回去」 takes the last change back, also for the model", async () 
   await say_(facts, "wifi 好慢");
   const back = { action: "undo", name: "路由器" };
   assert.match(await facts.run(ctx(), { ...back, said: "wifi 好慢" }), /^Not done/);
+  await say_(facts, "不用改回去");
+  assert.match(await facts.run(ctx(), { ...back, said: "改回去" }), /^Not done/);
   await say_(facts, "改回去");
   assert.match(await facts.run(ctx(), { ...back, said: "改回去" }), /Now: ASUS AX86U/);
 });
@@ -578,9 +593,11 @@ test("where the project is not known, a new fact does not slip into general", as
   const said = "報價八十八萬";
   await say_(facts, said);
   const fact = { action: "save", name: "報價", text: "八十八萬", said };
-  assert.match(await facts.run(ctx(), fact), /which project/);
-  assert.match(await facts.run(ctx(), { ...fact, topic: "專案：雲雀" }), /another project/);
-  assert.equal(await facts.run(ctx(), { ...fact, topic: "其他" }), "Saved.");
+  assert.match(await facts.run(ctx(), { ...fact, topic: "工作" }), /每個專案的對話都能用嗎/);
+  await say_(facts, "可以", {}, [{ role: "assistant", content: "要記住「報價：八十八萬」…嗎？" }]);
+  const yes = { ...fact, said: "可以" };
+  assert.match(await facts.run(ctx(), { ...yes, topic: "專案：雲雀" }), /another project/);
+  assert.equal(await facts.run(ctx(), { ...yes, topic: "工作" }), "Saved.");
 });
 
 test("odd names and topics are checked as they would be written", async () => {
@@ -592,8 +609,16 @@ test("odd names and topics are checked as they would be written", async () => {
   const said = "上線日是 5 月";
   await say_(facts, said, x);
   const fact = { action: "save", name: "上線 = 日", text: "5 月", said };
-  assert.match(await facts.run(ctx(x), fact), /another project uses/);
-  for (const topic of [" 專案：乙", "<!--專案：乙", "# 專案：乙"])
+  for (const name of ["上線 = 日", "上線 日 =", "= 上線 日", "上線 日 <!--="])
+    assert.match(await facts.run(ctx(x), { ...fact, name }), /another project uses/, name);
+  for (const topic of [
+    " 專案：乙",
+    "<!--專案：乙",
+    "# 專案：乙",
+    "專案 ：乙",
+    "|專案：乙",
+    "\u200b專案：乙",
+  ])
     assert.match(await facts.run(ctx(x), { ...fact, name: "上線", topic }), /belongs to another/);
   assert.equal((await all()).length, 1);
 });

@@ -194,7 +194,7 @@ export function createFacts({ config, now = () => new Date(), log = () => {} }) 
       return `Not done: another project uses the name "${name}". Put this project's name in front of it.`;
     const before = own.find((f) => nameKey(f.name) === key);
     if (action === "undo") {
-      if (!quoted(state, said) || !saysBack(said)) return NOT_BACKED;
+      if (!quoted(state, said) || !saysBack(state.said)) return NOT_BACKED;
       const mine = (topic) => readable([{ topic }], space, config.links).length > 0;
       if (!(await undo(agent.file, name, mine)))
         return "Nothing to undo, or it was changed by hand since.";
@@ -221,24 +221,34 @@ export function createFacts({ config, now = () => new Date(), log = () => {} }) 
     const numbersSaid = (label) => sameNumbers(label, state.said, known);
     const secret = !agent.private && looksPrivate([name, text, said].join("\n"));
     const spoken = theirs(text, state.said, known) && numbersSaid(name);
-    if ((secret || !spoken) && !agreed(state, JSON.stringify([key, text]), name, text)) {
+    const unplaced = space === UNKNOWN && !before; // every conversation would read it
+    if (
+      (secret || unplaced || !spoken) &&
+      !agreed(state, JSON.stringify([key, text]), name, text)
+    ) {
       const ask = secret
         ? `「「${name}：${text}」看起來是私事，要存在一般記憶嗎？（一般對話都看得到；只想留在私密，請到私密對話說）」`
-        : `「要記住「${name}：${text}」嗎？」`;
+        : unplaced
+          ? `「要記住「${name}：${text}」，每個專案的對話都能用嗎？」`
+          : `「要記住「${name}：${text}」嗎？」`;
       const why = secret
         ? "this looks private"
-        : "it holds words, numbers or a date the owner did not say";
-      return `Not saved yet: ${why}. ${secret ? "Ask" : "Save it in the owner's own words, or ask"} the owner: ${ask} Only if they say yes, save it again with the same values.`;
+        : unplaced
+          ? "it is not known which project this conversation belongs to"
+          : "it holds words, numbers or a date the owner did not say";
+      return `Not saved yet: ${why}. ${secret || unplaced ? "Ask" : "Save it in the owner's own words, or ask"} the owner: ${ask} Only if they say yes, save it again with the same values.`;
     }
     // Labels nobody is asked about: one that is long, private or has a new number is left out.
     const fits = (label) =>
       label && label.length <= 30 && numbersSaid(label) && (agent.private || !looksPrivate(label));
     const also = (params.also ?? []).map(clean).filter(fits).slice(0, 12);
-    const topic = [clean(params.topic ?? "").replace(/^[#\s]+/, "")].find(fits);
+    const topic = [
+      clean(params.topic ?? "")
+        .replace(/^[^\p{L}\p{N}]+/u, "")
+        .replace(/^專案\s*[：:]\s*/, "專案："),
+    ].find(fits);
     if (topic && !readable([{ topic }], space, config.links).length)
       return "Not done: that topic belongs to another project.";
-    if (space === UNKNOWN && !before && !topic)
-      return "Not saved yet: it is not known which project this conversation belongs to. Ask the owner whether every conversation may use this; if so, save it with a topic such as 其他.";
     if (!before) {
       const near = own.filter(
         (f) =>

@@ -19,6 +19,7 @@ export const nameKey = (name) => fold(name).replace(/\s+/g, "");
 /** One line, and nothing that could end the comment or look like the separators. */
 export const clean = (text) =>
   String(text)
+    .replace(/[\u200b\u2060\ufeff]/g, "")
     .replace(/<!--|-->/g, " ")
     .replace(/\|/g, "／")
     .replace(/\s+/g, " ")
@@ -38,7 +39,11 @@ function split(line) {
   return { name: line.slice(2, at).trim(), text: text.trim(), note };
 }
 
-export const cleanName = (name) => clean(name).replaceAll(" = ", " ");
+export const cleanName = (name) =>
+  clean(name)
+    .split(" ")
+    .filter((word) => !/^=+$/.test(word))
+    .join(" ");
 
 export function parse(text) {
   const facts = [];
