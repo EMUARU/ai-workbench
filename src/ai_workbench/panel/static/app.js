@@ -1,5 +1,5 @@
 import { makeChat } from "./chat.js";
-import { DEFAULT_LOOK, PALETTES, QUOTAS, SCHEMES, SECTIONS, SIZES, STARTS, VERSION, WINDOWS, WORK_STATES, ago, cleanLook, clock, dueWords, greeting, headline, nextExpiry, quotaView, sayLine, shiftTimes, sky, vendorView, webLink } from "./model.js";
+import { DEFAULT_LOOK, PALETTES, QUOTAS, SCHEMES, SECTIONS, SIZES, READS, STARTS, VERSION, WINDOWS, WORK_STATES, ago, cleanLook, clock, dueWords, greeting, headline, nextExpiry, quotaView, sayLine, shiftTimes, sky, vendorView, webLink } from "./model.js";
 
 const LOOK_KEY = "panel-look";
 const COPY_KEY = "panel-last";
@@ -165,7 +165,7 @@ function render() {
   const why = away || (loading && state && now - new Date(state.at).getTime() > OLD_MS ? "正在連筆電。" : "");
   $("notice").hidden = !why;
   $("notice").textContent = why && state ? `${why}下面是 ${clock(state.at, now)} 的樣子。` : why;
-  chat.state({ chat: state?.chat === true, voice: state?.voice === true, undo: look.undo, handsfree: look.handsfree, chief: state?.chief ?? "總管" });
+  chat.state({ chat: state?.chat === true, voice: state?.voice === true, undo: look.undo, handsfree: look.handsfree, read: look.read, chief: state?.chief ?? "總管" });
   if (view === "chat" && !state?.chat) show("home");
   $("parts").setAttribute("aria-busy", String(loading && !state));
   clearTimeout(expiry);
@@ -289,6 +289,7 @@ function lookSheet(focus) {
     choices("size", "字的大小", SIZES),
     choices("quota", "額度顯示", QUOTAS),
     state?.chat && choices("start", "打開時先看", STARTS),
+    state?.chat && "speechSynthesis" in window && choices("read", "回覆唸出來", READS),
     state?.chat && h("div", { class: "card spaced" }, h("div", { class: "line" }, h("span", null, "按下答案後留 4 秒可以取消"), toggle("按下答案後留 4 秒可以取消", look.undo, (on) => setLook({ undo: on }))),
       state.voice && h("div", { class: "line" }, h("span", null, "說完直接送出，不先看文字"), toggle("說完直接送出，不先看文字", look.handsfree, (on) => setLook({ handsfree: on })))),
     h("fieldset", null, h("legend", null, "首頁放什麼"),
@@ -410,7 +411,7 @@ async function keepPage() {
   const had = Boolean(navigator.serviceWorker.controller);
   const swapped = () => {
     if (!had) return;
-    if (chat.speaking()) return void setTimeout(swapped, 1000); // a recording would be lost
+    if (chat.speaking()) return void setTimeout(swapped, 1000); // a recording, or the rest of an answer, would be lost
     const busy = sheet.open ? [sheet, "close"] : document.activeElement === $("say") ? [$("say"), "blur"] : null;
     if (busy) busy[0].addEventListener(busy[1], swapped, { once: true });
     else location.reload();

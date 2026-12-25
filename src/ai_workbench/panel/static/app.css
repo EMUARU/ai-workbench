@@ -197,6 +197,8 @@ legend { padding: 0; margin-bottom: 8px; font-weight: 600; }
   padding: 8px max(12px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
   background: linear-gradient(transparent, var(--bg) 14px);
 }
+#quiet { display: block; margin: 0 auto 8px; background: var(--card); box-shadow: 0 0 0 1.5px var(--track); }
+#quiet[hidden] { display: none; }
 #line { text-align: center; padding: 2px 8px 6px; }
 .write { display: flex; align-items: flex-end; gap: 6px; padding: 5px; border-radius: 28px; background: var(--card); box-shadow: 0 0 0 1.5px var(--track), 0 6px 20px rgb(40 25 15 / .1); }
 .write:has(#say:focus) { box-shadow: 0 0 0 2px var(--me), 0 6px 20px rgb(40 25 15 / .1); }

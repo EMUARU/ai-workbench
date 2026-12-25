@@ -131,8 +131,8 @@ const write = async (p, text) => {
   await p.click("#send");
 };
 const mine = (l, text) => l.talk.messages.filter((m) => m.who === "me" && m.text === text).length;
-const until = async (true_, what) => {
-  for (let i = 0; i < 100; i++) {
+const until = async (true_, what, ms = 5000) => {
+  for (let i = 0; i < ms / 50; i++) {
     if (await true_()) return;
     await wait(50);
   }
@@ -143,6 +143,57 @@ const hidden = (p, yes) => p.evaluate((v) => {
   Object.defineProperty(document, "visibilityState", { configurable: true, get: () => (v ? "hidden" : "visible") });
   document.dispatchEvent(new Event("visibilitychange"));
 }, yes);
+
+/** A made-up voice of the phone. Like an iPhone, it stays silent, without a word about it,
+ *  until something was spoken within a tap. */
+async function reader(p) {
+  await p.addInitScript(() => {
+    window.read = [];
+    let allowed = false;
+    let queue = [];
+    const next = () => {
+      const u = queue[0];
+      if (!u) return;
+      if (u.text.trim()) window.read.push(u.text);
+      setTimeout(() => {
+        if (queue[0] !== u) return;
+        queue.shift();
+        next();
+        u.onend?.();
+      }, u.text.trim() ? 700 : 0);
+    };
+    Object.defineProperty(window, "speechSynthesis", { value: {
+      getVoices: () => window.voices ?? [{ lang: "zh-TW", localService: true }],
+      speak(u) {
+        allowed ||= ["click", "change"].includes(window.event?.type);
+        if (!allowed || window.mute) return;
+        queue.push(u);
+        if (queue.length === 1) next();
+      },
+      cancel() {
+        const all = queue;
+        queue = [];
+        for (const u of all) u.onerror?.({ error: "canceled" });
+      },
+    } });
+    window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
+  });
+  await p.reload();
+  await p.waitForSelector("article");
+  await chat(p);
+  return {
+    /** Exactly this was read since the last look. */
+    async is(...words) {
+      await until(() => p.evaluate((n) => window.read.length >= n, words.length), `read: ${words}`);
+      assert.deepEqual(await p.evaluate(() => window.read.splice(0)), words);
+    },
+    async choose(what) {
+      await p.click("#open-look");
+      await p.click(`#sheet label:has-text("${what}")`); // the input lies over its words
+      await p.keyboard.press("Escape");
+    },
+  };
+}
 
 const cases = {
   "from the home view: one line typed is one message, and the chat opens": async (p, l) => {
@@ -961,6 +1012,102 @@ Object.assign(cases, {
     await until(async () => (await p.inputValue("#say")) === "別的草稿\n改成長條圖", "both in the box");
     await wait(300);
     assert.equal(l.sends.length, 0);
+  },
+  "answers are read aloud: only new ones, only when chosen, and they stop at once": async (p, l) => {
+    const r = await reader(p);
+    l.add("them", "沒開就不唸。");
+    await wait(300);
+    await r.choose("都唸");
+    l.add("them", "第一句。第二句。");
+    await r.is("第一句。", "第二句。");
+    await p.click("#quiet");
+    assert.ok(await p.isHidden("#quiet"));
+    l.picture(); // the same picture again
+    l.add("them", "收起來就停。");
+    await r.is("收起來就停。");
+    await hidden(p, true);
+    assert.ok(await p.isHidden("#quiet"));
+    l.add("them", "收起時說的不唸。");
+    await hidden(p, false);
+    await until(async () => /收起時說的/.test(await talk(p)), "shown");
+    await wait(300);
+    await r.is();
+    await r.choose("我用說的才唸");
+    await write(p, "打字");
+    l.add("them", "打字的不唸。");
+    await wait(300);
+    await r.is();
+    const say = async () => {
+      await act(p, "talk");
+      await p.click("#send");
+      await act(p, "heard");
+      await wait(1200);
+    };
+    await say();
+    await p.click("#send");
+    await until(async () => (await p.inputValue("#say")) === "改成長條圖", "the words");
+    await p.click("#send");
+    await until(() => mine(l, "改成長條圖") === 1, "sent");
+    l.add("them", "說的才唸。");
+    await r.is("說的才唸。");
+    await say(); // the phone must not hear itself
+    assert.ok(await p.isHidden("#quiet"));
+    l.add("them", "等麥克風關了再唸。");
+    await wait(300);
+    await r.is();
+    await p.click("#ear-off");
+    await r.is("等麥克風關了再唸。");
+    l.picture({ busy: true, run: "r1", saying: "說到一半" });
+    await act(p, "stop");
+    await wait(700);
+    await p.click("#send");
+    l.add("them", "說到一半");
+    await until(async () => /說到一半/.test(await talk(p)), "shown");
+    await wait(300);
+    await r.is(); // stopped: the rest is not read
+    await p.click("#switch"); // home
+    await p.click("article button.act >> nth=0"); // an answer on a card is not spoken
+    assert.ok(await p.isHidden("#quiet"));
+    l.add("them", "按的不唸。");
+    await wait(300);
+    await r.is();
+  },
+  "reading aloud does not get stuck on a phone that says nothing back": async (p, l) => {
+    const r = await reader(p);
+    await r.choose("都唸");
+    await p.reload(); // not tapped yet
+    await p.waitForSelector("#say");
+    await wait(500); // connected
+    l.add("them", "還沒碰過。");
+    await until(async () => /開始唸/.test(await p.innerText("#line")), "asked");
+    await r.is();
+    await p.click('#quiet:has-text("開始唸")');
+    await r.is("還沒碰過。");
+    await until(async () => (await p.textContent("#quiet")) === "停止唸", "a button to stop");
+    await until(() => p.isHidden("#quiet"), "done");
+    await wait(14_000); // the time limit of what was read must be gone with it
+    assert.ok(!/沒唸出來/.test(await p.innerText("#line")));
+    l.add("them", "不用再碰。");
+    await r.is("不用再碰。");
+    await until(() => p.isHidden("#quiet"), "done");
+    await p.evaluate(() => { window.mute = true; }); // neither speaks nor reports
+    l.add("them", "卡住。");
+    await until(() => p.isVisible("#quiet"), "reading");
+    await until(async () => /剛才沒唸出來/.test(await p.innerText("#line")), "noticed", 16_000);
+    assert.ok(await p.isHidden("#quiet"));
+    await p.evaluate(() => { window.mute = false; });
+    await p.mouse.click(5, 5);
+    l.add("them", "又好了。");
+    await r.is("又好了。");
+    await until(() => p.isHidden("#quiet"), "done");
+    await p.evaluate(() => { window.voices = []; setTimeout(() => { window.voices = undefined; }, 600); });
+    l.add("them", "聲音晚一點才有。");
+    await r.is("聲音晚一點才有。");
+    await until(() => p.isHidden("#quiet"), "done");
+    await p.evaluate(() => { window.voices = [{ lang: "zh-TW", localService: false }]; });
+    l.add("them", "這句會離開手機。");
+    await until(async () => /沒有自己的中文聲音/.test(await p.innerText("#line")), "said");
+    await r.is();
   },
   "no recognizer on the laptop: no microphone button": async (p, l) => {
     l.state.voice = false;
