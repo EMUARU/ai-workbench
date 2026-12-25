@@ -1,10 +1,12 @@
-// Photos on the phone: made smaller, kept until they have arrived, and a few after that to
-// look at. They live in the browser's cache storage, because the store for words is small.
+// Photos and other files on the phone: photos are made smaller, all are kept until they have
+// arrived, and a few photos after that to look at. A File is some other file, a plain Blob a
+// photo. They live in the browser's cache storage, because the store for words is small.
 
 const KEPT = "panel-photos";
 const SHARED = "panel-shared"; // sw.js puts here what another app shared
 const EDGE = 2000; // pixels: more than vision models look at
 const MOST = 1_500_000; // bytes, under MAX_PHOTO in chat.py
+const MAX_FILE = 10_000_000; // bytes, as in chat.py
 const RECENT = 24; // messages whose photos stay to look at
 
 export function makePhotos() {
@@ -15,6 +17,13 @@ export function makePhotos() {
   const at = (id, n) => `photo/${id}/${n}`;
   const idOf = (request) => new URL(request.url).pathname.split("/").at(-2);
 
+  const NAME = "X-Name";
+  const pack = (b) => new Response(b, b instanceof File ? { headers: { [NAME]: encodeURIComponent(b.name) } } : undefined);
+  const unpack = async (r) => {
+    const name = r.headers.get(NAME);
+    return name === null ? r.blob() : new File([await r.blob()], decodeURIComponent(name));
+  };
+
   /** Keeps ``blobs`` under ``id``. False: only this open page has them. */
   async function put(id, blobs) {
     memory.set(id, blobs);
@@ -22,7 +31,7 @@ export function makePhotos() {
       try {
         const c = await caches.open(KEPT);
         await clear(c, id);
-        await Promise.all(blobs.map((b, n) => c.put(at(id, n), new Response(b))));
+        await Promise.all(blobs.map((b, n) => c.put(at(id, n), pack(b))));
         return true;
       } catch {
         return false;
@@ -36,7 +45,7 @@ export function makePhotos() {
     try {
       const c = await caches.open(KEPT);
       const found = (await c.keys()).filter((r) => idOf(r) === id);
-      return await Promise.all(found.map(async (r) => (await c.match(r)).blob()));
+      return await Promise.all(found.map(async (r) => unpack(await c.match(r))));
     } catch {
       return [];
     }
@@ -55,11 +64,16 @@ export function makePhotos() {
     });
   }
 
-  /** Forgets photos that are not needed any more: neither waiting nor among the newest. */
+  /** Forgets what is not needed any more: files that have arrived, which may be large, and
+   *  photos that are not among the newest. */
   async function tidy(needed) {
     try {
-      const ids = [...new Set((await (await caches.open(KEPT)).keys()).map(idOf))]; // oldest first
+      const c = await caches.open(KEPT);
+      const all = await c.keys();
+      const ids = [...new Set(all.map(idOf))]; // oldest first
       const keep = needed();
+      for (const r of all) if (!keep.has(idOf(r)) && (await c.match(r))?.headers.has(NAME)) await c.delete(r);
+      for (const id of memory.keys()) if (!keep.has(id)) memory.delete(id); // still in the storage, or too much to hold
       const spare = ids.filter((id) => !keep.has(id));
       for (const id of spare.slice(0, Math.max(0, spare.length - RECENT))) await drop(id);
     } catch {
@@ -80,9 +94,10 @@ export function makePhotos() {
     });
   }
 
+  /** Addresses of the photos under ``id``, for <img>. */
   async function addresses(id) {
     if (!urls.has(id)) {
-      const made = (await get(id)).map((b) => URL.createObjectURL(b));
+      const made = (await get(id)).filter((b) => !(b instanceof File)).map((b) => URL.createObjectURL(b));
       if (urls.has(id)) made.forEach((u) => URL.revokeObjectURL(u)); // asked twice at once
       else if (made.length) urls.set(id, made);
     }
@@ -137,6 +152,12 @@ export async function shrink(file) {
   } finally {
     picture.close();
   }
+}
+
+/** Any other file, copied: what the picker gives may be gone from the phone a minute later. */
+export async function copyOf(file) {
+  if (!file.size || file.size > MAX_FILE) throw new Error("size");
+  return new File([await file.arrayBuffer()], file.name || "檔案");
 }
 
 export async function base64(blob) {

@@ -15,7 +15,7 @@
       "title": "title",
       "text": "text",
       "url": "url",
-      "files": [{ "name": "photos", "accept": ["image/*"] }]
+      "files": [{ "name": "photos", "accept": ["image/*", "text/*", "application/*", "audio/*", "video/*"] }]
     }
   },
   "icons": [

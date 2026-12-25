@@ -539,6 +539,65 @@ def test_other_things_are_not_photos(gw, site, photos):
     assert gw.calls == []
 
 
+def as_file(name="週報.pdf", data=b"%PDF-1.4"):
+    return {"name": name, "data": base64.b64encode(data).decode()}
+
+
+def test_other_files_go_along_with_their_names(gw, site):
+    files = [as_file(), as_file("a.csv", b"1,2")]
+    assert site("/api/chat/send", msg(text="", photos=[AS_TEXT], files=files)).status == 200
+    sent = gw.calls[-1][1]["attachments"]
+    assert [a["fileName"] for a in sent] == ["photo-1.jpg", "週報.pdf", "a.csv"]
+    assert [a["content"] for a in sent[1:]] == [f["data"] for f in files]
+
+
+@pytest.mark.parametrize(
+    ("name", "becomes"),
+    [
+        ("../../.ssh/key", "_.._.ssh_key"),
+        ("C:\\Users\\x\\a.txt", "C__Users_x_a.txt"),
+        ("a\x00b\n.txt", "a_b_.txt"),
+        ("\u202egpj.exe", "_gpj.exe"),
+        ("x" * 300 + ".pdf", "x" * 116 + ".pdf"),
+    ],
+)
+def test_a_name_is_only_a_name(gw, site, name, becomes):
+    assert site("/api/chat/send", msg(files=[as_file(name)])).status == 200
+    assert gw.calls[-1][1]["attachments"][0]["fileName"] == becomes
+
+
+@pytest.mark.parametrize(
+    "more",
+    [
+        {"files": "x"},
+        {"files": ["x"]},
+        {"files": [{"name": "a", "data": "%%"}]},
+        {"files": [{"name": 1, "data": AS_TEXT}]},
+        {"files": [as_file(" .. ")]},
+        {"files": [as_file("\ud800.txt")]},
+        {"files": [as_file(data=b"")]},
+        {"files": [as_file(data=bytes(chat.MAX_FILE + 1))]},
+        {"files": [as_file(data=bytes(chat.MAX_ALL // 2 + 30))] * 2},
+        {"files": [as_file()] * 2, "photos": [AS_TEXT] * (chat.MAX_PHOTOS - 1)},
+    ],
+)
+def test_files_that_cannot_go_along_are_refused(gw, site, more):
+    res = site("/api/chat/send", msg(**more))
+    assert res.status == 409 and json.loads(res.read()) == {"why": "bad"}
+    assert gw.calls == []
+
+
+def test_the_largest_files_fit_through_the_gateway(gw, site):
+    files = [as_file(data=bytes(chat.MAX_ALL // 2))] * 2
+    assert site("/api/chat/send", msg(text="x" * chat.MAX_SEND, files=files)).status == 200
+    assert len(json.dumps(gw.calls[-1][1])) < 25 * 1024 * 1024  # its limit for one message
+
+
+def test_files_wait_for_the_end_of_an_answer(gw, site):
+    gw.answers["chat.history"] = {"sessionInfo": {"hasActiveRun": True}}
+    assert json.loads(site("/api/chat/send", msg(files=[as_file()])).read()) == {"why": "busy"}
+
+
 def test_only_the_owner_may_send_much(site):
     """A stranger's large body is refused unread, as before photos."""
     head = (
@@ -554,6 +613,13 @@ def test_photos_in_the_conversation_are_counted():
     m = {"role": "user", "content": "", "__openclaw": {"id": "1", "media": media}}
     (row,) = chat.talk({"messages": [m]})["messages"]
     assert (row["photos"], row["files"], row["text"]) == (2, 1, "")
+    media = [
+        {"kind": "document", "fileName": "週報.pdf", "url": "media://inbound/x"},
+        {"kind": "image"},
+    ]
+    m["__openclaw"]["media"] = media
+    (row,) = chat.talk({"messages": [m]})["messages"]
+    assert (row["photos"], row["files"], row["names"]) == (1, 1, ["週報.pdf"])
 
 
 # --- a recording becomes words ------------------------------------------------------------

@@ -1,8 +1,8 @@
 // The conversation inside the panel: listening, the outbox, and what is on the screen.
 // Rules without a page are in model.js; what holds and why is in docs/panel.md.
-import { base64, makePhotos, shrink } from "./photos.js";
+import { base64, copyOf, makePhotos, shrink } from "./photos.js";
 import { makeReader, makeVoice } from "./voice.js";
-import { cells, saidSince, UNHEARD, HEAR_MAX_S, MAX_PHOTOS, MAX_SEND, UNDO_MS, UNSEEN_MS, WHY, afterTry, again, ago, askOld, blocks, cleanOutbox, clock, delivered, gist, inline, missing, nextToSend, openAnswers, paused, sayLine } from "./model.js";
+import { cells, saidSince, UNHEARD, HEAR_MAX_S, MAX_ALL, MAX_PHOTOS, MAX_SEND, UNDO_MS, UNSEEN_MS, WHY, afterTry, again, ago, askOld, blocks, cleanOutbox, clock, delivered, gist, inline, missing, nextToSend, openAnswers, paused, sayLine } from "./model.js";
 
 const KEYS = { outbox: "panel-outbox", draft: "panel-draft", shots: "panel-shots", talk: "panel-talk", answers: "panel-answers", seen: "panel-seen" };
 const KEEP = 40; // messages in the copy for offline
@@ -237,9 +237,11 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
     const ready = { ...m, session: m.session ?? talk.session, tried: m.tried || now };
     change(m.id, () => [ready]);
     const body = { id: m.id, text: m.text, session: ready.session };
-    // The photos are gone when the browser cleaned up: better to ask than to send half.
-    if (m.photos) body.photos = await photos.get(m.id).then((all) => Promise.all(all.map(base64))).catch(() => null);
-    let why = body.photos === null ? "away" /* not readable now, try again */ : m.photos && body.photos.length !== m.photos ? "lostphoto" : await hand("send", body, Boolean(leaving) && !m.photos && m.text.length < 15_000);
+    // They are gone when the browser cleaned up: better to ask than to send half.
+    const all = m.photos ? await photos.get(m.id).then((some) => Promise.all(some.map(async (b) => ({ name: b instanceof File && b.name, data: await base64(b) })))).catch(() => null) : [];
+    if (all?.some((f) => f.name === false)) body.photos = all.filter((f) => f.name === false).map((f) => f.data);
+    if (all?.some((f) => f.name !== false)) body.files = all.filter((f) => f.name !== false);
+    let why = all === null ? "away" /* not readable now, try again */ : all.length !== m.photos ? "lostphoto" : await hand("send", body, Boolean(leaving) && !m.photos && m.text.length < 15_000);
     sending = "";
     if (why === "owner") return changed("owner");
     // Each try begins connected, and still it does not get through: do not spend mobile data for hours.
@@ -267,10 +269,11 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
   }
 
   async function hand(what, body, last = false) {
+    const said = JSON.stringify(body);
     try {
       const res = await fetch(`api/chat/${what}`, {
         method: "POST", headers: { "Content-Type": "application/json", "X-Panel": "1" },
-        body: JSON.stringify(body), keepalive: last, signal: AbortSignal.timeout(body.photos ? 120_000 : 20_000),
+        body: said, keepalive: last, signal: AbortSignal.timeout(body.photos || body.files ? 120_000 + said.length / 100 : 20_000),
       });
       if (res.status === 403) return "owner";
       const { why } = await res.json();
@@ -402,12 +405,23 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
   };
   const rich = (text) => blocks(text).map((b) => DRAW[b.t](b));
 
+  const chip = (name) => h("span", { class: "file" }, name);
+
+  /** What waits to be sent with a message: photos to look at, other files by name. */
+  function pieces(m) {
+    if (!m.photos) return null;
+    const names = h("div", { class: "files" });
+    photos.get(m.id).then((all) => names.append(...all.filter((b) => b instanceof File).map((b) => chip(b.name))), () => {});
+    return [pictures(m.id, m.photos, true), names];
+  }
+
   /** Photos of a message. Those sent from this phone are shown, others only counted. */
-  function pictures(id, count) {
+  function pictures(id, count, own = false) {
     if (!count) return null;
     const list = h("div", { class: "shots" });
     photos.addresses(id).then((all) => {
       if (all.length) list.replaceChildren(...all.map((src, i) => h("button", { onclick: () => look(src), "aria-label": `看第 ${i + 1} 張照片` }, h("img", { src, alt: "" }))));
+      else if (own) list.remove(); // only other files
       else list.replaceWith(h("p", { class: "small" }, `${count} 張照片，從別的地方送的，在這裡看不到`));
     });
     return list;
@@ -416,22 +430,23 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
   function rowOf(m) {
     if (m.who === "line") return h("li", { class: "break" }, "新的對話");
     if (m.who === "note") return h("li", { class: "note" }, h("details", null, h("summary", null, gist(m.text, 40) || "自動訊息"), h("p", null, m.text)));
-    const extra = [m.files > 0 && `附了 ${m.files} 個檔案，在這裡還看不到`, m.cut && "後面太長，沒有顯示", m.failed && "這次回覆中途出錯了"].filter(Boolean);
-    return h("li", { class: m.who }, h("div", { class: "bubble" }, pictures(m.sent, m.photos), m.who === "me" ? m.text && h("p", null, m.text) : rich(m.text), extra.map((x) => h("p", { class: "small" }, x))));
+    const names = m.names ?? []; // not in what an older version kept
+    const extra = [m.files > names.length && `附了 ${m.files} 個檔案`, m.files > 0 && m.who === "them" && "檔案在筆電上，這裡還打不開", m.cut && "後面太長，沒有顯示", m.failed && "這次回覆中途出錯了"].filter(Boolean);
+    return h("li", { class: m.who }, h("div", { class: "bubble" }, pictures(m.sent, m.photos), names.length > 0 && h("div", { class: "files" }, names.map(chip)), m.who === "me" ? m.text && h("p", null, m.text) : rich(m.text), extra.map((x) => h("p", { class: "small" }, x))));
   }
 
   function outRow(m) {
-    const say = m.state === "ask" ? WHY[m.why] ?? WHY.refused : m.state === "sent" ? "已送出" : m.hold > Date.now() ? "馬上送出…" : live && talk && photosWait(m) ? "總管回完這句，照片就送出" : live ? "正在送…" : "連上筆電就送出";
+    const say = m.state === "ask" ? WHY[m.why] ?? WHY.refused : m.state === "sent" ? "已送出" : m.hold > Date.now() ? "馬上送出…" : live && talk && photosWait(m) ? "總管回完這句，附件就送出" : live ? "正在送…" : "連上筆電就送出";
     const go = (act) => () => {
       act();
       changed();
     };
     const edit = go(async () => {
-      if (adding && m.photos) return tell("正在準備照片，等一下再改。");
+      if (adding && m.photos) return tell("正在準備附件，等一下再改。");
       const then = era;
       const back = m.photos ? await photos.get(m.id) : [];
       if (era !== then) return;
-      if (back.length + shots.length > MAX_PHOTOS) return tell(`一次最多 ${MAX_PHOTOS} 張，先送出或拿掉現在選的照片。`);
+      if (back.length + shots.length > MAX_PHOTOS) return tell(`一次最多 ${MAX_PHOTOS} 個附件，先送出或拿掉現在選的。`);
       if (m.state !== "ask" && !undo(m.id)) return;
       box.value = [m.text, box.value].filter(Boolean).join("\n");
       drop(m.id);
@@ -455,7 +470,7 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
       pump();
       draw();
     });
-    return h("li", { class: "me" }, h("div", { class: m.state === "ask" ? "bubble held" : "bubble" }, pictures(m.id, m.photos), m.text && h("p", null, m.text)),
+    return h("li", { class: "me" }, h("div", { class: m.state === "ask" ? "bubble held" : "bubble" }, pieces(m), m.text && h("p", null, m.text)),
       h("p", { class: m.state === "ask" ? "small warn" : "small" }, say),
       m.state === "ask" && h("div", { class: "acts" },
         !["long", "bad", "lostphoto"].includes(m.why) && h("button", { class: "act main", onclick: resend }, "再送一次"),
@@ -501,7 +516,7 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
     if (talk?.saying) {
       row("saying", talk.saying, () => h("li", { class: "them", "aria-live": "off" }, h("div", { class: "bubble" }, rich(talk.saying))));
     } else if (talk?.busy) row("saying", "", () => h("li", { class: "them" }, h("div", { class: "bubble dots", role: "status", "aria-label": `${chief}正在想` }, h("i"), h("i"), h("i"))));
-    for (const m of talk?.waiting ?? []) if (!outbox.some((o) => o.id === m.sent)) row(`w${m.sent}`, m.text, () => h("li", { class: "me" }, h("div", { class: "bubble" }, pictures(m.sent, m.photos), m.text && h("p", null, m.text)), h("p", { class: "small" }, "排隊中，等這次回完")));
+    for (const m of talk?.waiting ?? []) if (!outbox.some((o) => o.id === m.sent)) row(`w${m.sent}`, m.text, () => h("li", { class: "me" }, h("div", { class: "bubble" }, pictures(m.sent, m.photos), (m.names ?? []).map(chip), m.text && h("p", null, m.text)), h("p", { class: "small" }, "排隊中，等這次回完")));
     for (const m of outbox) row(`o${m.id}`, `${m.state}${m.why}${live}${m.tried > 0}${m.hold > now}${live && talk && photosWait(m)}`, () => outRow(m));
     if (!out.length) row("empty", String(live), () => h("li", { class: "break" }, talk ? "說點什麼吧，跟在電腦上是同一段對話。" : "正在打開對話…"));
     const now_ = new Set(out);
@@ -574,7 +589,7 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
     // Without the answer's name, stopping would also throw away what waits behind it.
     send.disabled = ear ? ear === "opening" || ear === "hearing" : act === "talk" ? !live || Date.now() < talkAt : stops ? Boolean(stopping) || (!live && !sample) || (!talk.run && talk.waiting.length > 0) : empty || adding > 0;
     const long = box.value.length > MAX_SEND * 0.9 && `${box.value.length} / ${MAX_SEND} 字`;
-    const line = said || (adding && "正在準備照片…") || long || (inView && !live && !sample ? (wasLive || fails ? "連不到筆電。話可以先打，連上就送。" : "正在連筆電…") : "");
+    const line = said || (adding && "正在準備附件…") || long || (inView && !live && !sample ? (wasLive || fails ? "連不到筆電。話可以先打，連上就送。" : "正在連筆電…") : "");
     $("line").hidden = !line;
     if ($("line").textContent !== line) $("line").textContent = line;
     $("quiet").hidden = !reader.reading();
@@ -605,8 +620,8 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
     const list = $("shots");
     list.hidden = !shots.length;
     for (const img of list.querySelectorAll("img")) URL.revokeObjectURL(img.src);
-    list.replaceChildren(...shots.map((b, i) => h("li", null, h("img", { src: URL.createObjectURL(b), alt: `第 ${i + 1} 張` }),
-      h("button", { class: "round", "aria-label": `拿掉第 ${i + 1} 張`, onclick: () => setShots(shots.filter((x) => x !== b)) }, h("span", null, "×")))));
+    list.replaceChildren(...shots.map((b, i) => h("li", null, b instanceof File ? chip(b.name) : h("img", { src: URL.createObjectURL(b), alt: `第 ${i + 1} 張` }),
+      h("button", { class: "round", "aria-label": b instanceof File ? `拿掉 ${b.name}` : `拿掉第 ${i + 1} 張`, onclick: () => setShots(shots.filter((x) => x !== b)) }, h("span", null, "×")))));
     dock();
   }
 
@@ -621,7 +636,7 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
     store(KEYS.shots, all.length ? id : null);
     const safe = !all.length || (await photos.put(id, all));
     if (old) await photos.drop(old);
-    if (!safe && shots === all) tell("手機存不下照片，送出前先別關掉小窗。");
+    if (!safe && shots === all) tell("手機存不下附件，送出前先別關掉小窗。");
   }
 
   /** From the picker, the clipboard or another app. Gives what to say about those left out. */
@@ -632,14 +647,23 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
     dock();
     const small = [];
     let bad = 0;
-    for (const f of some) await shrink(f).then((b) => small.push(b), () => bad++); // one by one: large photos need memory
+    let large = 0;
+    let room = MAX_ALL - shots.reduce((n, b) => n + b.size, 0);
+    for (const f of some) { // one by one: large photos need memory
+      const photo = f.type.startsWith("image/") && f.type !== "image/svg+xml";
+      const b = await (photo ? shrink(f) : copyOf(f)).catch((e) => (!photo && f.size && e.message === "size" ? "large" : null));
+      if (b === "large" || (b && b.size > room)) large++;
+      else if (!b) bad++;
+      else small.push(b), (room -= b.size);
+    }
     adding--;
     if (era !== mine) return "";
     const fit = small.slice(0, Math.max(0, MAX_PHOTOS - shots.length)); // others may have come meanwhile
-    const over = files.length - bad - fit.length;
+    const over = files.length - bad - large - fit.length;
+    const word = [...files].every((f) => f.type.startsWith("image/")) ? "張照片" : "個附件";
     dock();
     if (fit.length) await setShots([...shots, ...fit]);
-    return [bad && `${bad} 張打不開，沒有加進來。`, over && `一次最多 ${MAX_PHOTOS} 張照片，${over} 張沒有加進來。`].filter(Boolean).join("");
+    return [bad && `${bad} ${word[0]}打不開，沒有加進來。`, large && `${large} 個太大，沒有加進來。一個最多 10 MB，一次共 18 MB。`, over && `一次最多 ${MAX_PHOTOS} ${word}，${over} ${word[0]}沒有加進來。`].filter(Boolean).join("");
   }
 
   const chosen = (files) => add(files).then((note) => note && tell(note));
@@ -739,15 +763,28 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
   document.addEventListener("click", () => ["spoken", "all"].includes(reads) && reader.wake(), true);
   $("quiet").addEventListener("click", (e) => e.currentTarget.textContent === "停止唸" && reader.quiet());
   $("ear-off").addEventListener("click", () => voice.cancel());
-  $("add").addEventListener("click", () => $("pick").click());
+  const adds = (yes) => {
+    $("adds").hidden = !yes;
+    $("add").setAttribute("aria-expanded", String(yes));
+    dock();
+  };
+  const choose = (kinds) => () => {
+    adds(false);
+    $("pick").accept = kinds; // with "image/*" phones offer the camera and the photos
+    $("pick").click();
+  };
+  $("add").addEventListener("click", () => adds($("adds").hidden));
+  $("add-photo").addEventListener("click", choose("image/*"));
+  $("add-file").addEventListener("click", choose(""));
   $("pick").addEventListener("change", () => {
     const files = [...$("pick").files];
     $("pick").value = ""; // the same photo can be chosen again
     chosen(files);
   });
   box.addEventListener("paste", (e) => {
-    const files = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith("image/"));
-    if (!files.length) return;
+    const files = [...(e.clipboardData?.files ?? [])];
+    // Copied cells come as words and as a picture of them: the words are meant.
+    if (!files.length || e.clipboardData.getData("text/plain")) return;
     e.preventDefault();
     chosen(files);
   });
