@@ -1,0 +1,141 @@
+"""The panel as one HTML file with made-up data, to try the look without the laptop."""
+
+from __future__ import annotations
+
+import base64
+import json
+import re
+from datetime import datetime, timedelta
+
+from ai_workbench.panel.server import STATIC
+from ai_workbench.panel.view import VERSION
+
+
+def sample(now: datetime) -> dict:
+    """Made-up records. Times are written relative to ``now``."""
+
+    def at(**delta: float) -> str:
+        return (now + timedelta(**delta)).isoformat()
+
+    def window(name: str, used: float, low: bool = False, **reset: float) -> dict:
+        read = at(minutes=-4)
+        return {
+            "window": name,
+            "used": used,
+            "valid_until": at(minutes=56),
+            "low": low,
+            "reset_at": at(**reset),
+            "last_used": used,
+            "last_at": read,
+            "last_reset": at(**reset),
+            "maybe_full_until": "",
+        }
+
+    unread = {
+        "used": None,
+        "valid_until": "",
+        "low": False,
+        "reset_at": "",
+        "last_reset": "",
+        "maybe_full_until": "",
+    }
+    part = {"ok": True, "more": 0}
+    needs = [
+        {
+            "kind": "decision",
+            "id": "D1-1",
+            "text": "週報草稿好了。要附上圖表，還是只留文字？",
+            "options": ["附圖表，多一頁", "只留文字"],
+            "recommend": 1,
+            "untrusted": False,
+        },
+        {
+            "kind": "accept",
+            "id": "W1-2",
+            "text": "幫匯出功能補上測試",
+            "where": "https://example.com/",
+            "checks": 3,
+        },
+    ]
+    quota = [
+        {
+            "id": "chatgpt",
+            "name": "ChatGPT",
+            "windows": [window("5h", 24, hours=3), window("weekly", 38, days=3)],
+            "split": {"owner": 26, "platform": 12, "unknown": 0, "exact": True},
+        },
+        {
+            "id": "claude",
+            "name": "Claude",
+            "windows": [window("5h", 12, hours=2), window("weekly", 81, True, days=2)],
+            "split": {"owner": 60, "platform": 15, "unknown": 6, "exact": False},
+        },
+        {
+            "id": "muse",
+            "name": "Muse",
+            "windows": [
+                {"window": "5h", **unread, "last_used": None, "last_at": ""},
+                {"window": "weekly", **unread, "last_used": 15, "last_at": at(hours=-5)},
+            ],
+            "split": None,
+        },
+    ]
+    work = [
+        {
+            "id": "W1-3",
+            "text": "整理研討會資料",
+            "state": "running",
+            "who": "claude",
+            "returns": 0,
+            "since": at(minutes=-18),
+        },
+        {
+            "id": "W1-1",
+            "text": "檢查備份能不能還原",
+            "state": "executed",
+            "who": "codex",
+            "returns": 1,
+            "since": at(minutes=-5),
+        },
+    ]
+    promises = [
+        {"id": "C1-1", "text": "回覆讀書會時間", "due": at(hours=3), "platform": False},
+        {"id": "C1-2", "text": "整理發票", "due": at(days=2), "platform": False},
+        {"id": "C1-3", "text": "下週一前給你旅行的三個選項", "due": at(days=3), "platform": True},
+    ]
+    return {
+        "version": VERSION,
+        "at": now.isoformat(),
+        "chief": "總管",
+        "owner": "老闆",
+        "chat_url": "",
+        "needs": {**part, "items": needs},
+        "quota": {**part, "items": quota},
+        "work": {**part, "items": work},
+        "promises": {**part, "items": promises},
+        "platform": {**part, "items": []},
+    }
+
+
+def _read(name: str) -> str:
+    return (STATIC / name).read_text(encoding="utf-8")
+
+
+def page(now: datetime) -> str:
+    """The real page, styles and code in one file. ``app.js`` finds the sample and uses it
+    in place of the server, moving its times so that they stay near the viewer's now."""
+    icon = base64.b64encode((STATIC / "icon.svg").read_bytes()).decode()
+    model = re.sub(r"^export ", "", _read("model.js"), flags=re.M)
+    app = re.sub(r"^import [^;]*;\n", "", _read("app.js"), flags=re.M)
+    data = json.dumps(sample(now), ensure_ascii=False).replace("<", "\\u003c")
+    html = _read("index.html")
+    html = re.sub(r"<link rel=\"(?:manifest|apple-touch-icon)\"[^>]*>\n", "", html)
+    html = html.replace('href="icon.svg"', f'href="data:image/svg+xml;base64,{icon}"')
+    html = html.replace(
+        '<link rel="stylesheet" href="app.css">', f"<style>\n{_read('app.css')}</style>"
+    )
+    return html.replace(
+        '<script type="module" src="app.js"></script>',
+        f'<script type="application/json" id="sample">{data}</script>\n'
+        f'<script type="module">\n{model}\n{app}</script>',
+    )
