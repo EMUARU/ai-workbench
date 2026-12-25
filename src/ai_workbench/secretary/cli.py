@@ -9,7 +9,8 @@
     outbox [--last N]  recent notifications: how far each got, and what it said
     push TITLE         send one short phone push through ntfy (also a test)
     jobs [--recreate]  create the OpenClaw automations (brief jobs) if missing
-    commit add|list|done|drop|snooze
+    commit add|list|done|drop|snooze|page|show|move
+    space open|list|rename|close
     prep tick|done KEY  prepared work: start what is due (drafts only), or report one finished
     decide add|list|answer|drop   decisions prepared for the owner (shown in briefs)
     work add|check|start|executed|verify|reopen|deliver|accept|list|show   done on evidence
@@ -56,7 +57,7 @@ from ai_workbench.secretary import (
     watcher,
     work,
 )
-from ai_workbench.secretary.commitments import CommitmentStore, parse_when
+from ai_workbench.secretary.commitments import CommitmentStore, page, parse_when
 from ai_workbench.secretary.config import SecretaryConfig, load_config
 from ai_workbench.secretary.engine import Secretary, State, in_quiet_hours
 from ai_workbench.secretary.notify import hand_over, hand_to_agent
@@ -96,12 +97,32 @@ def _parser() -> argparse.ArgumentParser:
     add.add_argument("--due", default="")
     add.add_argument("--owner", choices=["me", "platform"], default="me")
     add.add_argument("--source", default="")
+    add.add_argument("--space", default="", help="project id, see: space list")
     csub.add_parser("list")
+    csub.add_parser("show").add_argument("id")
+    pg = csub.add_parser("page", help="what the card says; only what is given changes")
+    pg.add_argument("id")
+    pg.add_argument("--goal", dest="text")
+    pg.add_argument("--now", dest="stands")
+    pg.add_argument("--next")
+    pg.add_argument("--turn", choices=["me", "platform", ""])
+    pg.add_argument("--decided", default="", help="one more decision")
+    mv = csub.add_parser("move")
+    mv.add_argument("id")
+    mv.add_argument("--space", default="", help="project id; without it: everyday")
     for name in ("done", "drop"):
         csub.add_parser(name).add_argument("id")
     sn = csub.add_parser("snooze")
     sn.add_argument("id")
     sn.add_argument("--due", required=True)
+    sp = sub.add_parser("space")
+    ssub = sp.add_subparsers(dest="action", required=True)
+    ssub.add_parser("open").add_argument("name")
+    ssub.add_parser("list")
+    rn = ssub.add_parser("rename")
+    rn.add_argument("id")
+    rn.add_argument("name")
+    ssub.add_parser("close").add_argument("id")
     pr = sub.add_parser("prep")
     psub = pr.add_subparsers(dest="action", required=True)
     psub.add_parser("tick")
@@ -615,9 +636,17 @@ def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[in
         store = CommitmentStore(cfg.commitments_file)
         local_now = now.astimezone(tz)
         if args.action == "add":
-            c = store.add(
-                args.text, local_now, parse_when(args.due, now, tz), args.owner, args.source
-            )
+            try:
+                c = store.add(
+                    args.text,
+                    local_now,
+                    parse_when(args.due, now, tz),
+                    args.owner,
+                    args.source,
+                    space=args.space,
+                )
+            except KeyError as exc:
+                return 1, str(exc.args[0])
             return 0, f"已記下 {c.id}：{c.text}" + (f"（期限 {c.due}）" if c.due else "")
         if args.action == "list":
             rows = store.open()
@@ -625,15 +654,48 @@ def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[in
                 f"{c.id}  {c.due or '無期限':22} {c.text}" for c in rows
             ) or "（沒有未完成的承諾）"
         try:
+            if args.action == "page":
+                c = store.write_page(
+                    args.id,
+                    local_now,
+                    text=args.text,
+                    stands=args.stands,
+                    next=args.next,
+                    turn=args.turn,
+                    decided=args.decided,
+                )
+            elif args.action == "move":
+                c = store.move(args.id, args.space)
+            elif args.action == "show":
+                c = store._require(args.id)
+            if args.action in ("page", "move", "show"):
+                there = store.spaces().get(c.space)
+                return 0, page(c, there.name if there else "")
             if args.action == "done":
                 c = store.done(args.id, local_now)
             elif args.action == "drop":
                 c = store.drop(args.id, local_now)
             else:
                 c = store.snooze(args.id, parse_when(args.due, now, tz))
-        except KeyError as exc:
+        except (KeyError, ValueError) as exc:
             return 1, str(exc.args[0])
         return 0, f"{c.id} → {c.status}" + (f"，期限 {c.due}" if c.status == "open" else "")
+
+    if args.cmd == "space":
+        store = CommitmentStore(cfg.commitments_file)
+        if args.action == "list":
+            rows = [f"{s.id}  {s.name}" for s in store.spaces().values() if s.status == "open"]
+            return 0, "\n".join(rows) or "（還沒有專案，都在日常）"
+        try:
+            if args.action == "open":
+                s = store.open_space(args.name)
+            elif args.action == "rename":
+                s = store.rename_space(args.id, args.name)
+            else:
+                s = store.close_space(args.id)
+        except (KeyError, ValueError) as exc:
+            return 1, str(exc.args[0])
+        return 0, f"{s.id}  {s.name}" + ("（已收起來）" if s.status == "closed" else "")
 
     if args.cmd == "prep":
         state = prep.PrepState(cfg)

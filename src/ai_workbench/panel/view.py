@@ -22,7 +22,7 @@ from ai_workbench import vendors
 from ai_workbench.doctor.system import RealSystem
 from ai_workbench.router import attribution, dispatch, usage
 from ai_workbench.secretary import persona, sources
-from ai_workbench.secretary.commitments import CommitmentStore
+from ai_workbench.secretary.commitments import OPS, CommitmentStore
 from ai_workbench.secretary.config import SecretaryConfig
 from ai_workbench.secretary.prep import DecisionStore
 from ai_workbench.secretary.work import Snapshot, WorkStore
@@ -216,9 +216,7 @@ def _work(cfg: SecretaryConfig) -> tuple[bool, list[dict]]:
 
 def _promises(cfg: SecretaryConfig) -> tuple[bool, list[dict]]:
     store = CommitmentStore(_there(cfg.commitments_file))
-    known = all(
-        ev.get("op") in ("add", "done", "drop", "snooze", "reopen") for ev in store._events()
-    )
+    known = all(ev.get("op") in OPS for ev in store._events())
     return known, [
         {
             "id": c.id,

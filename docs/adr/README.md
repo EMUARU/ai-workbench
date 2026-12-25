@@ -41,6 +41,7 @@ The current direction is in four records. Read them first; the rest explain how 
 | [0024](0024-phone-panel-looks-first.md) | The phone panel comes early, and its first version only looks | Accepted (0023 is the cloud trial, in an open PR) |
 | [0025](0025-chat-inside-the-phone-panel.md) | The owner chats inside the phone panel | Accepted; amends 0017 and 0024 |
 | [0026](0026-the-list-is-changed-from-the-phone.md) | The owner's list is changed from the phone, and takes the place of reports | Accepted; amends 0024 |
+| [0027](0027-one-stream-per-space-short-sessions-behind.md) | One continuous chat per space for the owner, a short session per card behind it | Accepted |
 
 ## Plans that were dropped
 
