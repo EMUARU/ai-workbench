@@ -33,6 +33,8 @@ import threading
 import time
 import uuid
 from contextlib import nullcontext
+from dataclasses import replace
+from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -197,6 +199,48 @@ def _refresh_hints(system: System, cfg: SecretaryConfig) -> list[str]:
         return [f"聊天自動選模型的檔案寫不進去（{type(exc).__name__}）"]
 
 
+def _read_vendor(
+    system: System,
+    cfg: SecretaryConfig,
+    quota_path: Path,
+    v: vendors.Vendor,
+    notes: list[str],
+    refresh: str,
+) -> str:
+    """Record what the vendor's own command says. Returns the sign-in status."""
+    paused = bool(v.usage_cmd) and _used_a_turn(quota_path, v.id, system.now())
+    rows, why, status = vendors.read(
+        system, _sign_in_only(v, paused) if paused else v, cfg.openclaw
+    )
+    if paused:  # not MODEL_TURN's own words: this row must not start another day
+        why = f"{v.short} 先停一天不讀額度（上次讀取可能啟動了模型）"
+    if rows:
+        usage.record_readings(quota_path, rows, refresh=refresh)
+        notes.append(f"已從 {v.short} 讀到 {len(rows)} 筆額度")
+    if why:
+        got = {r["window"] for r in rows}
+        missing = tuple(w for w in v.windows or vendors.DEFAULT_WINDOWS if w not in got)
+        usage.failed_reading(quota_path, v.id, system.now(), why, missing, refresh=refresh)
+        notes.append(why)
+    return status
+
+
+def _sign_in_only(v: vendors.Vendor, paused: bool) -> vendors.Vendor:
+    """Without the command that reads the allowance; ``paused`` also where it is the check."""
+    return replace(v, usage_cmd=[], check=[] if paused and v.check == v.usage_cmd else v.check)
+
+
+def _used_a_turn(quota_path: Path, provider: str, now: datetime) -> bool:
+    """Reading this vendor cost a model turn in the last day: do not try again yet."""
+    return any(
+        r.get("provider") == provider
+        and vendors.MODEL_TURN in (r.get("source") or "")
+        and (t := usage._parse_time(r.get("date", ""))) is not None
+        and now - t < timedelta(days=1)
+        for r in usage._rows(quota_path)
+    )
+
+
 def refresh_usage(system: System, cfg: SecretaryConfig, *, scheduled: bool = False) -> str:
     """Append every enabled vendor's quota readings to the ledger. Returns a short note.
 
@@ -243,20 +287,23 @@ def refresh_usage(system: System, cfg: SecretaryConfig, *, scheduled: bool = Fal
         labels = {v.id: v.label for v in active}
         notes += [f"{labels[p]} 讀不到：{why}" for p, why in gaps.items()]
     # A failed read is recorded as unverified, so an old number is never reused as current.
-    for provider, why in gaps.items():
-        usage.failed_reading(quota_path, provider, system.now(), why, refresh=refresh)
+    fallback = {v.id: v for v in active if v.openclaw and v.usage_cmd}
     checks = {}
+    for provider, why in gaps.items():
+        if provider in fallback:
+            status = _read_vendor(system, cfg, quota_path, fallback[provider], notes, refresh)
+            if fallback[provider].check:
+                checks[provider] = status
+        else:
+            usage.failed_reading(quota_path, provider, system.now(), why, refresh=refresh)
     for v in active:
+        if v.id in checks:
+            continue
+        if v.id in fallback:
+            # its numbers are settled above: only the sign-in is left
+            v = _sign_in_only(v, _used_a_turn(quota_path, v.id, system.now()))
         if v.usage_cmd or (scheduled and v.watch and v.check):
-            rows, why, checks[v.id] = vendors.read(system, v, cfg.openclaw)
-            if rows:
-                usage.record_readings(quota_path, rows, refresh=refresh)
-                notes.append(f"已從 {v.short} 讀到 {len(rows)} 筆額度")
-            if why:
-                got = {r["window"] for r in rows}
-                missing = tuple(w for w in v.windows or vendors.DEFAULT_WINDOWS if w not in got)
-                usage.failed_reading(quota_path, v.id, system.now(), why, missing, refresh=refresh)
-                notes.append(why)
+            checks[v.id] = _read_vendor(system, cfg, quota_path, v, notes, refresh)
         elif not v.check and v.id in expected and data is not None:
             checks[v.id] = vendors.openclaw_sign_in(data, v, v.id in gaps)
     if scheduled:
