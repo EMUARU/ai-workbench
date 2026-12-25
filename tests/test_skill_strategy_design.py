@@ -182,7 +182,8 @@ def test_a_useless_token_saver_is_kept_at_most_once_in_sixteen():
     for one, other in itertools.product(range(1, 41), repeat=2):
         assert (one <= 0.8 * other) + (other <= 0.8 * one) <= 1
     assert 0.5**4 == 1 / 16
-    assert 52 / 16 == pytest.approx(3.3, abs=0.06)
+    per_year = 52 / 16
+    assert per_year == pytest.approx(3.3, abs=0.06)
 
 
 @pytest.mark.parametrize(
