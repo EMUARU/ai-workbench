@@ -21,6 +21,7 @@
 - 評測題目格式加 `kind`（ADR 0021）：工程（預設；填寫完整的舊題目不用改，空白的 repo、commit、prompt 現在會報錯）、查資料（要附關鍵證據的網址、日期與查證日）、談心（固定對話，中途更正一次、之後至少 5 輪）。`for_answerer()` 只給作答模型看得到的部分；`python -m ai_workbench.evals <資料夾>` 檢查整個資料夾的題目。
 - 談心 C2 的 4 週趨勢（ADR 0021）：`python -m ai_workbench.evals.trend <每週次數.csv>` 比較最近 4 週和前 4 週，主動聊天掉一半以上或更正率高 50% 以上就提醒。還沒有自動產生每週次數的腳本。
 - 端到端驗收情境 `docs/acceptance/phone-handoff-e2e.md`：手機交辦 → 斷線、重啟 Gateway／Orca／祕書 → 團隊做完 → 手機收到可核對的成果；分兩段：先跑一次不注入故障的真實交付（看成果有沒有被採用、主人付出多少力氣，由紀錄整理），#58 修好、Orca 試用通過後再跑故障驗收；標出哪些步驟要主人在筆電前（#50）。
+- `scripts/windows/pull-cloud-backup.ps1`（#64）：筆電每天把雲端試用主機的備份抓回來、核對雜湊、留 7 包；抓不到或雲端停止備份超過 3 天就推播。
 - 換廠商不必改程式：`secretary.toml` 的 `[vendors.<id>]` 可以停用、啟用或新增一家，用量總表、額度讀取、登入檢查和桌面登入選單都照它。內建 Gemini，預設關閉。說明見 `docs/vendors.md`。
 - AI 登入失效提醒：Claude 到期前每天推播一次；ChatGPT、Codex、Muse 連續 3 次檢查失敗就推播。桌面捷徑 `scripts/windows/ai-relogin.ps1` 可重新登入四種工具。說明見 `docs/usage.md`。
 - 祕書每小時從官方 `muse usage --json` 讀 Muse 的 5 小時與每週額度（#65）。視窗還沒用過、讀數過舊或已過重設時間時記為不明，不當成 0%。
