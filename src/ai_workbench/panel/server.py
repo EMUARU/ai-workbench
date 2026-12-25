@@ -41,6 +41,7 @@ FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/chat.js": ("chat.js", "text/javascript; charset=utf-8"),
     "/model.js": ("model.js", "text/javascript; charset=utf-8"),
     "/sw.js": ("sw.js", "text/javascript; charset=utf-8"),
     "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
@@ -184,7 +185,7 @@ class _Handler(BaseHTTPRequestHandler):
             try:
                 for item in chat.follow(self.server.cfg, shown or chat.SHOWN):
                     if item is None:
-                        self.wfile.write(b": \n\n")
+                        self._event("beat", {})  # the page can tell a dead line from a quiet one
                     else:
                         self._event(*item)
             except GatewayError as exc:

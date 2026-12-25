@@ -6,6 +6,7 @@
 
 ### Added
 
+- 在小窗裡聊天（#63，ADR 0025，要開 `panel_chat`）：首頁和聊天最下面都能直接打字，回覆邊說邊出來；「等你決定」按一下就回答，4 秒內可以取消；斷線時話留在手機，連上自動送、每句只有一份；沒送到一定說原因。
 - 小窗可以接上 OpenClaw 的對話（#63，ADR 0025，預設關）：這一步是伺服器端，收、送、停止都經過筆電，token 不到手機；同一句重送只算一次；聽不到其他對話，也不能設成私密對話。新設定 `[paths] openclaw_config`、`[panel] panel_chat`、`panel_chat_session`。新的檢查 `scripts/e2e_panel_chat.py`。
 - 手機小窗（#63、#66，ADR 0024）：`python -m ai_workbench.panel` 在手機上看等你決定的事、額度、進行中的工作和答應的事。只看不改，要回答就複製一句話到聊天。6 組配色、亮暗、字級、區塊順序都能自己調；連不到筆電時顯示上次的樣子並說明。`--preview` 可以先看示範畫面。說明見 `docs/panel.md`。
 - OpenClaw 讀不到 Claude 額度時，祕書改用 Claude Code 官方的 `/usage` 報告補上（#79），不啟動模型。廠商設定多了 `line` 和清單條件路徑，見 `docs/vendors.md`。

@@ -39,6 +39,7 @@ export const PALETTES = {
 export const SCHEMES = { system: "跟手機", light: "亮", dark: "暗" };
 export const SIZES = { small: "小", normal: "標準", large: "大" };
 export const QUOTAS = { left: "還剩多少", used: "用了多少" };
+export const STARTS = { home: "小窗", chat: "聊天" };
 export const SECTIONS = { needs: "等你決定", quota: "額度", work: "進行中", promises: "答應的事" };
 
 export const DEFAULT_LOOK = {
@@ -47,6 +48,8 @@ export const DEFAULT_LOOK = {
   size: "normal",
   quota: "left",
   scene: true,
+  start: "home",
+  undo: true,
   order: ["needs", "quota", "work", "promises"],
   hidden: [],
 };
@@ -63,6 +66,8 @@ export function cleanLook(raw) {
     size: pick(SIZES, "size"),
     quota: pick(QUOTAS, "quota"),
     scene: typeof r.scene === "boolean" ? r.scene : DEFAULT_LOOK.scene,
+    start: pick(STARTS, "start"),
+    undo: typeof r.undo === "boolean" ? r.undo : DEFAULT_LOOK.undo,
     order: [...order, ...DEFAULT_LOOK.order.filter((s) => !order.includes(s))],
     hidden: known(r.hidden).filter((s) => s !== "needs"),
   };
@@ -165,7 +170,8 @@ export function sky(hour) {
 
 /** The sentence that answers ``need`` in the chat, with the exact id. */
 export function sayLine(need, choice) {
-  if (need.kind === "decision") return `${need.id} 選 ${choice}（${need.options[choice - 1]}）`;
+  // Words that came from the web are not repeated in the owner's name: the number is enough.
+  if (need.kind === "decision") return need.untrusted ? `${need.id} 選 ${choice}` : `${need.id} 選 ${choice}（${need.options[choice - 1]}）`;
   if (need.kind === "accept") return choice === 1 ? `${need.id} 我看過了，接受` : `${need.id} 還不對，要改：`;
   return `${need.id} 的紀錄怎麼了？`;
 }
@@ -199,4 +205,169 @@ export function shiftTimes(value, delta) {
   if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, shiftTimes(v, delta)]));
   if (typeof value === "string" && /^\d{4}-\d\d-\d\dT/.test(value)) return new Date(new Date(value).getTime() + delta).toISOString();
   return value;
+}
+
+// --- chat ---------------------------------------------------------------------------
+
+export const UNDO_MS = 4000; // a tapped answer waits this long before it goes out
+export const TOO_OLD_MS = 12 * 60 * MINUTE; // a night's sleep; older words ask first
+export const MAX_SEND = 20_000; // characters, as in chat.py
+export const UNSEEN_MS = 15_000; // taken, nothing going on, and still not in the conversation
+export const STUCK_MS = 2 * MINUTE; // "later" for this long: ask
+const ANSWER_MS = 10 * MINUTE; // then a card that is still there can be answered again
+
+/**
+ * What the owner said and the laptop has not shown back yet. ``state``: "wait" (goes out by
+ * itself, as often as needed, always with the same id), "sent" (taken, not shown yet),
+ * "ask" (needs a tap; ``why`` says why). ``session`` is fixed at the first try, so that a
+ * retry can never land in another conversation as something new.
+ */
+export function cleanOutbox(raw) {
+  const text = (v) => typeof v === "string";
+  return (Array.isArray(raw) ? raw : []).filter((m) => m && /^[0-9a-f]{32}$/.test(m.id) && text(m.text) && m.text.trim() && Number.isFinite(m.at) && ["wait", "sent", "ask"].includes(m.state)).map((m) => ({
+    id: m.id, text: m.text.slice(0, MAX_SEND), at: m.at, state: m.state,
+    hold: Number.isFinite(m.hold) ? m.hold : 0,
+    why: text(m.why) ? m.why : "",
+    session: text(m.session) ? m.session : null,
+    tried: Number.isFinite(m.tried) ? m.tried : 0, // when it was first handed over
+  }));
+}
+
+/** The next message to hand over, or null. One at a time, so the order stays. */
+export function nextToSend(outbox, now) {
+  const m = outbox.find((x) => x.state === "wait");
+  return m && m.hold <= now ? m : null;
+}
+
+/** Words written too long ago are not sent behind the owner's back. */
+export function askOld(outbox, now) {
+  return outbox.map((m) => (m.state === "wait" && now - m.at > TOO_OLD_MS ? { ...m, state: "ask", why: "old" } : m));
+}
+
+/** What became of one try: the laptop's answer (or "away" for none) -> the message after. */
+export function afterTry(m, why, now) {
+  if (why === "") return { ...m, state: "sent" };
+  if (why === "away" || why === "owner") return m;
+  if (why === "later") return now - m.tried > STUCK_MS ? { ...m, state: "ask", why: "stuck" } : m;
+  return { ...m, state: "ask", why };
+}
+
+// Known not to be in the conversation, and the Gateway does not take the same id again.
+const DEAD = ["moved", "refused", "cancelled", "lost", "stuck"];
+
+/** A tap on "send again". A new id only where the old one is known not to have arrived;
+ *  otherwise the same id keeps it to one copy. */
+export function again(m, now, newId) {
+  const dead = DEAD.includes(m.why);
+  return { ...m, id: dead ? newId : m.id, session: dead ? null : m.session, state: "wait", why: "", at: now, hold: 0, tried: 0 };
+}
+
+/** Taken by the laptop but not in the conversation: say so instead of hoping. */
+export function missing(outbox, busy, lost, now) {
+  return outbox.map((m) => {
+    if (m.state !== "ask" && lost.has(m.id)) return { ...m, state: "ask", why: "lost" };
+    return m.state === "sent" && !busy && now - m.tried > UNSEEN_MS ? { ...m, state: "ask", why: "unseen" } : m;
+  });
+}
+
+export const WHY = {
+  old: "寫了超過半天，還要送嗎？",
+  moved: "對話換過了，這句沒送進去。",
+  cancelled: "排隊時被停掉了，沒送進去。",
+  refused: "筆電沒收下這句。",
+  lost: "筆電收到後掉了，沒進到對話裡。",
+  stuck: "筆電一直忙不過來，還沒收下。",
+  unseen: "送出了，但對話裡還沒看到。",
+  long: "太長了，分成幾句再送。",
+  bad: "這句有筆電讀不了的字。",
+};
+
+/** Drops from the outbox what the conversation shows. */
+export function delivered(outbox, talk) {
+  const seen = new Set([...talk.messages, ...talk.waiting].map((m) => m.sent).filter(Boolean));
+  return outbox.filter((m) => !seen.has(m.id));
+}
+
+/** Answers given on cards, kept only while the card is still there and the answer is recent. */
+export function openAnswers(answers, needs, outbox, now) {
+  const ids = new Set(needs.map((n) => n.id));
+  const waiting = new Set(outbox.map((m) => m.id));
+  return Object.fromEntries(Object.entries(answers && typeof answers === "object" ? answers : {}).filter(([id, a]) => ids.has(id) && a && (waiting.has(a.message) || now - a.at < ANSWER_MS)));
+}
+
+/** The start of an answer in one line, without its marks. */
+export function gist(text, max = 90) {
+  const line = text.replace(/```[^]*?(```|$)/g, " ").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/^[\s>#|*+-]+|[`*]/gm, "").replace(/\s+/g, " ").trim();
+  const all = [...line];
+  return all.length > max ? `${all.slice(0, max).join("")}…` : line;
+}
+
+/** A line with the time where the conversation paused for half an hour. */
+export function paused(before, after) {
+  const [a, b] = [new Date(before).getTime(), new Date(after).getTime()];
+  return !Number.isNaN(b) && !(b - a < 30 * MINUTE);
+}
+
+const INLINE = /`([^`\n]+)`|\*\*([^*\n]+)\*\*|\[([^\]\n]{1,300})\]\((https?:\/\/[^\s)]{1,2000})\)|https?:\/\/[^\s<>"'`*）」』】，。、；！？]{1,2000}/g;
+
+/** Words with code, bold and links, as plain data: the page makes elements, never markup. */
+export function inline(text) {
+  const out = [];
+  let at = 0;
+  for (const m of text.matchAll(INLINE)) {
+    if (m.index > at) out.push({ t: "text", text: text.slice(at, m.index) });
+    at = m.index + m[0].length;
+    if (m[1]) out.push({ t: "code", text: m[1] });
+    else if (m[2]) out.push({ t: "bold", text: m[2] });
+    else {
+      const href = webLink(m[4] ?? m[0]);
+      const words = m[3] ?? m[0];
+      if (!href) out.push({ t: "text", text: m[0] });
+      else {
+        out.push({ t: "link", text: words, href });
+        const host = new URL(href).host;
+        // Words that look like an address but lead elsewhere say where they lead.
+        if (/[./]/.test(words) && !words.includes(host)) out.push({ t: "text", text: `（${host}）` });
+      }
+    }
+  }
+  if (at < text.length) out.push({ t: "text", text: text.slice(at) });
+  return out;
+}
+
+/** The small part of Markdown that answers use: headings, lists, quotes, code, tables. */
+export function blocks(text) {
+  const out = [];
+  const add = (t, line, more) => {
+    const last = out.at(-1);
+    if (last?.t === t && !last.done) last.lines.push(line);
+    else out.push({ t, lines: [line], ...more });
+  };
+  let fence = "";
+  for (const line of text.replace(/\r\n?/g, "\n").split("\n")) {
+    const mark = /^\s{0,3}(`{3,}|~{3,})/.exec(line)?.[1] ?? "";
+    if (fence) {
+      if (mark && mark[0] === fence[0] && mark.length >= fence.length) {
+        fence = "";
+        out.at(-1).done = true;
+      } else out.at(-1).lines.push(line);
+      continue;
+    }
+    let m;
+    if (mark) {
+      fence = mark;
+      out.push({ t: "code", lines: [] });
+    } else if (!line.trim()) {
+      if (out.length) out.at(-1).done = true;
+    } else if ((m = /^#{1,6}\s+(.*)/.exec(line))) out.push({ t: "head", lines: [m[1]], done: true });
+    else if (/^\s{0,3}([-*_])(\s*\1){2,}\s*$/.test(line)) out.push({ t: "rule", lines: [], done: true });
+    else if ((m = /^\s*[-*+]\s+(.*)/.exec(line))) add("list", m[1]);
+    else if ((m = /^\s*(\d{1,9})[.)]\s+(.*)/.exec(line))) add("steps", m[2], { from: Number(m[1]) });
+    else if ((m = /^\s{0,3}>\s?(.*)/.exec(line))) add("quote", m[1]);
+    else if (/^\s*\|.*\|\s*$/.test(line)) {
+      if (!/^[\s|:-]+$/.test(line)) add("table", line);
+    } else if (/^\s{2,}\S/.test(line) && ["list", "steps"].includes(out.at(-1)?.t)) out.at(-1).lines.push(`${out.at(-1).lines.pop()}\n${line.trim()}`);
+    else add("text", line);
+  }
+  return out.map(({ done, ...b }) => b);
 }

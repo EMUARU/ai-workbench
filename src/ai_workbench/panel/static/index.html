@@ -56,8 +56,19 @@
   </div>
   <p id="notice" role="status" hidden></p>
 </header>
+<button id="peek" class="card" hidden></button>
 <main id="parts" aria-busy="true"></main>
+<ol id="talk" role="log" aria-label="對話"></ol>
 <footer id="foot"></footer>
+<div id="dock" hidden>
+  <button id="down" class="round" aria-label="到最新" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg></button>
+  <p id="line" class="small" role="status" hidden></p>
+  <div class="write">
+    <button id="switch" class="round"><svg class="to-chat" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-7l-5 4v-4H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z"/></svg><svg class="to-home" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V11a7 7 0 0 1 14 0v9ZM12 4v16M5 13h14M3 20h18"/></svg></button>
+    <textarea id="say" rows="1" aria-label="跟總管說" placeholder="跟總管說…" enterkeyhint="enter" autocomplete="off"></textarea>
+    <button id="send" class="round" aria-label="送出"><svg class="go" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg><svg class="halt" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/></svg></button>
+  </div>
+</div>
 <dialog id="sheet" aria-labelledby="sheet-title"></dialog>
 <noscript>這個小窗要開啟 JavaScript 才能用。</noscript>
 <script type="module" src="app.js"></script>
