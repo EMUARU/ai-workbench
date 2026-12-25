@@ -203,8 +203,8 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
     let why = body.photos === null ? "away" /* not readable now, try again */ : m.photos && body.photos.length !== m.photos ? "lostphoto" : await hand("send", body, Boolean(leaving) && !m.photos && m.text.length < 15_000);
     sending = "";
     if (why === "owner") return changed("owner");
-    // Connected, and still it does not get through: do not spend mobile data for hours.
-    heavy = m.photos && why === "away" && live ? heavy + 1 : 0;
+    // Each try begins connected, and still it does not get through: do not spend mobile data for hours.
+    heavy = m.photos && why === "away" ? heavy + 1 : 0;
     if (heavy >= HEAVY) [why, heavy] = ["slow", 0];
     change(m.id, (x) => [afterTry(x, why, Date.now())]);
     const waits = ["away", "later", "busy"].includes(why);
@@ -352,7 +352,10 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
       changed();
     };
     const edit = go(async () => {
+      if (adding && m.photos) return tell("正在準備照片，等一下再改。");
+      const then = era;
       const back = m.photos ? await photos.get(m.id) : [];
+      if (era !== then) return;
       if (back.length + shots.length > MAX_PHOTOS) return tell(`一次最多 ${MAX_PHOTOS} 張，先送出或拿掉現在選的照片。`);
       if (m.state !== "ask" && !undo(m.id)) return;
       box.value = [m.text, box.value].filter(Boolean).join("\n");
@@ -509,21 +512,23 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
   }
 
   async function setShots(all) {
-    // Another open copy may have sent the photos under this id: those stay as they are.
-    if (!shotsId || shotsId !== stored(KEYS.shots)) shotsId = newId();
+    // Every choice gets a new id, so what is kept under one never changes: another open
+    // copy that shows this id shows, and sends, exactly these photos.
+    const old = shotsId === stored(KEYS.shots) ? shotsId : ""; // else sent or changed there
+    const id = (shotsId = newId());
     shots = all;
     showShots();
-    if (sample) return void photos.put(shotsId, all);
-    store(KEYS.shots, all.length ? shotsId : null);
-    if (!all.length) await photos.drop(shotsId);
-    else if (!(await photos.put(shotsId, all)) && shots === all) tell("手機存不下照片，送出前先別關掉小窗。");
+    if (sample) return void photos.put(id, all);
+    store(KEYS.shots, all.length ? id : null);
+    const safe = !all.length || (await photos.put(id, all));
+    if (old) await photos.drop(old);
+    if (!safe && shots === all) tell("手機存不下照片，送出前先別關掉小窗。");
   }
 
   /** From the picker, the clipboard or another app. Says what was left out. */
   async function add(files, done = "") {
     const mine = era;
     const some = [...files].slice(0, Math.max(0, MAX_PHOTOS - shots.length));
-    const over = files.length - some.length;
     adding++;
     dock();
     const small = [];
@@ -531,10 +536,12 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
     for (const f of some) await shrink(f).then((b) => small.push(b), () => bad++); // one by one: large photos need memory
     adding--;
     if (era !== mine) return;
+    const fit = small.slice(0, Math.max(0, MAX_PHOTOS - shots.length)); // others may have come meanwhile
+    const over = files.length - bad - fit.length;
     const said = [bad && `${bad} 張打不開，沒有加進來。`, over && `一次最多 ${MAX_PHOTOS} 張照片，${over} 張沒有加進來。`, done].filter(Boolean).join("");
     if (said) tell(said);
     else dock();
-    if (small.length) await setShots([...shots, ...small].slice(0, MAX_PHOTOS));
+    if (fit.length) await setShots([...shots, ...fit]);
   }
 
   /** What another app shared goes into the box, never out by itself. */

@@ -29,7 +29,7 @@ self.addEventListener("fetch", (e) => {
 async function take(request) {
   try {
     const kept = await caches.open("panel-shared");
-    await kept.put("shared", new Response(await request.blob(), { headers: { "Content-Type": request.headers.get("Content-Type") } }));
+    await kept.put(`shared/${Date.now()}-${Math.random()}`, new Response(await request.blob(), { headers: { "Content-Type": request.headers.get("Content-Type") } }));
   } catch {
     /* open the chat anyway */
   }

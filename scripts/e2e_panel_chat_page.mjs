@@ -568,7 +568,7 @@ const share = (p, text, sizes, broken = 0) => p.evaluate(async ([text, sizes, br
     form.append("photos", new File([await c.convertToBlob()], "a.png", { type: "image/png" }));
   }
   for (let i = 0; i < broken; i++) form.append("photos", new File(["x"], "b.png", { type: "image/png" }));
-  await (await caches.open("panel-shared")).put("shared", new Response(form));
+  await (await caches.open("panel-shared")).put(`shared/${Math.random()}`, new Response(form));
 }, [text, sizes, broken]);
 const kept = (p) => p.evaluate(async () => ((await caches.has("panel-photos")) ? (await (await caches.open("panel-photos")).keys()).length : 0));
 const shots = (p, n) => until(async () => (await p.locator("#shots img").count()) === n, `${n} chosen`);
@@ -689,6 +689,83 @@ Object.assign(cases, {
     await until(() => l.sends.length === 1, "sent");
     assert.deepEqual(await Promise.all(l.sends[0].photos.map(async (b) => (await size(p, b))[0])), [40]);
     await shots(p, 2);
+  },
+});
+Object.assign(cases, {
+  "two open copies: each sends the photos it shows": async (p, l) => {
+    await chat(p);
+    await pick(p, [40, 30], [41, 30]);
+    await shots(p, 2);
+    await wait(300);
+    const q = await p.context().newPage();
+    await q.goto(p.url());
+    await shots(q, 2);
+    await p.click("#shots button");
+    await shots(p, 1);
+    await pick(p, [99, 30]);
+    await shots(p, 2);
+    await wait(300);
+    const wide = (s) => Promise.all(s.photos.map(async (b) => (await size(p, b))[0]));
+    await q.evaluate(() => document.querySelector("#send").click());
+    await until(() => l.sends.length === 1, "the first");
+    assert.deepEqual(await wide(l.sends[0]), [40, 41]);
+    await p.evaluate(() => document.querySelector("#send").click());
+    // Either copy may hand a message over, also both: the id makes it one.
+    const second = () => l.sends.find((s) => s.id !== l.sends[0].id);
+    await until(second, "the second");
+    assert.deepEqual(await wide(second()), [41, 99]);
+    await wait(300);
+    assert.equal(l.talk.messages.filter((m) => m.photos).length, 2);
+    await q.close();
+  },
+  "an upload that takes the whole connection down is not repeated for ever": async (p, l) => {
+    await chat(p);
+    let tries = 0;
+    const serve = l.serve.bind(l);
+    l.serve = (q, r) => {
+      if (!q.url.endsWith("/send")) return serve(q, r);
+      tries++;
+      l.cut();
+      q.socket.destroy();
+    };
+    await pick(p, [40, 30]);
+    await shots(p, 1);
+    await p.click("#send");
+    await p.waitForSelector("text=照片一直送不過去");
+    await wait(1500);
+    assert.ok(tries <= 8, String(tries)); // the browser itself may repeat a broken request
+  },
+  "refused sign-in while a message comes back to edit: nothing is written": async (p, l) => {
+    await chat(p);
+    l.mode = "refused";
+    await pick(p, [40, 30]);
+    await shots(p, 1);
+    await write(p, "祕密的話");
+    await p.waitForSelector("text=改一改");
+    await p.reload();
+    await p.waitForSelector("text=改一改");
+    await p.evaluate(() => {
+      const keys = Cache.prototype.keys;
+      Cache.prototype.keys = async function (...a) { await new Promise((r) => setTimeout(r, 800)); return keys.apply(this, a); };
+    });
+    await p.click("text=改一改");
+    l.mode = "owner";
+    await p.evaluate(() => document.querySelector("#refresh").click());
+    await until(async () => /只給主人看/.test(await p.innerText("body")), "says so");
+    await wait(2500);
+    assert.equal(await kept(p), 0);
+    assert.doesNotMatch(await p.evaluate(() => JSON.stringify(localStorage)), /祕密的話|panel-shots/);
+  },
+  "a second share during the first, and photos added while others are prepared": async (p) => {
+    await share(p, "第一", [[3000, 3000]]);
+    await p.reload();
+    await p.waitForFunction(() => /準備照片/.test(document.querySelector("#line").textContent), null, { polling: 5 });
+    await share(p, "第二", [[40, 30]]);
+    await shots(p, 2);
+    assert.equal(await p.inputValue("#say"), "第一\n第二");
+    await Promise.all([pick(p, [2500, 2500], [41, 30]), pick(p, [2500, 2500], [42, 30])]);
+    await until(async () => /2 張沒有加進來/.test(await p.innerText("#line")), "said");
+    await shots(p, 4);
   },
 });
 const sharing = {

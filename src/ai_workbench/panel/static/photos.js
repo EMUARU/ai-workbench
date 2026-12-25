@@ -89,22 +89,21 @@ export function makePhotos() {
     return urls.get(id) ?? [];
   }
 
-  /** Gives what another app shared, { text, files }, to ``take``. It is thrown away only
-   *  after that, so a page that closes half-way finds it again. One open copy takes it. */
+  /** Gives everything other apps shared, one { text, files } after another, to ``take``.
+   *  Each is thrown away only after that, so a page that closes half-way finds it again.
+   *  One open copy does this; what arrives meanwhile is taken in the same go. */
   const shared = (take) => navigator.locks?.request(SHARED, { ifAvailable: true }, async (lock) => {
-    if (!lock) return;
     try {
-      if (!(await caches.has(SHARED))) return;
+      if (!lock || !(await caches.has(SHARED))) return;
       const c = await caches.open(SHARED);
-      const kept = await c.match("shared");
-      if (!kept) return;
-      const form = await kept.formData();
-      const said = ["title", "text", "url"].map((k) => String(form.get(k) ?? "").trim()).filter(Boolean);
-      const text = said.filter((s, i) => !said.some((o, j) => j !== i && o.includes(s) && (o !== s || j < i))).join("\n");
-      await take({ text, files: form.getAll("photos").filter((f) => f instanceof Blob && f.size) });
-      await c.delete("shared");
+      for (let next; (next = (await c.keys())[0]); await c.delete(next)) {
+        const form = await (await c.match(next)).formData().catch(() => new FormData());
+        const said = ["title", "text", "url"].map((k) => String(form.get(k) ?? "").trim()).filter(Boolean);
+        const text = said.filter((s, i) => !said.some((o, j) => j !== i && o.includes(s) && (o !== s || j < i))).join("\n");
+        await take({ text, files: form.getAll("photos").filter((f) => f instanceof Blob && f.size) });
+      }
     } catch {
-      /* nothing readable was shared */
+      /* the phone does not store, or it was cleared meanwhile */
     }
   });
 
