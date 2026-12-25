@@ -1,0 +1,396 @@
+// Facts plugin. Run: node --test tests/facts.test.mjs
+// Expected values come from docs/facts.md, rules 1-8.
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, test } from "node:test";
+import { createFacts, looksPrivate, TOOL } from "../plugins/facts/facts.js";
+import { overview, pick, rank, readable, say } from "../plugins/facts/find.js";
+import plugin from "../plugins/facts/index.js";
+import { forget, move, parse, save, undo } from "../plugins/facts/store.js";
+
+let dir, file, other, logs;
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), "facts-"));
+  file = join(dir, "general", "facts.md");
+  other = join(dir, "private", "facts.md");
+  logs = [];
+});
+afterEach(() => rm(dir, { recursive: true, force: true }));
+
+const now = () => new Date(2026, 11, 26, 9);
+const make = (config = {}) =>
+  createFacts({
+    config: {
+      agents: { main: { file }, private: { file: other, alsoRead: [file], private: true } },
+      ...config,
+    },
+    now,
+    log: (line) => logs.push(line),
+  });
+const ctx = (over = {}) => ({ agentId: "main", sessionKey: "s", trigger: "user", ...over });
+const say_ = (facts, message, over = {}, messages = []) =>
+  facts.turn({ currentUserMessage: message, messages }, ctx(over));
+const all = async (path = file) => parse(await readFile(path, "utf8"));
+const put = (name, text, topic = "家裡", also = []) =>
+  save(file, { name, text, topic, also, date: "2026-12-26" });
+
+// 1. one fact, one line, one place
+
+test("a new value replaces the old one, which stays in the log", async () => {
+  await put("路由器", "ASUS AX86U", "家裡", ["wifi"]);
+  await put("路 由 器", "ASUS BE92U");
+  const facts = await all();
+  assert.equal(facts.length, 1);
+  assert.equal(facts[0].text, "ASUS BE92U");
+  assert.deepEqual(facts[0].also, ["wifi"]);
+  const log = (await readFile(join(dir, "general", "facts-log.jsonl"), "utf8")).trim().split("\n");
+  assert.deepEqual(
+    log.map((l) => JSON.parse(l).did),
+    ["added", "replaced"],
+  );
+  assert.match(JSON.parse(log[1]).was.line, /AX86U/);
+});
+
+test("the rest of a file edited by hand is left alone", async () => {
+  await put("貓", "叫麻糬");
+  const mine = `${await readFile(file, "utf8")}\n我自己寫的一段\n\n## 車\n- 停車位 = B2 17 號\n`;
+  await writeFile(file, mine);
+  await put("狗", "叫阿福");
+  await put("驗車", "每年三月", "車");
+  const text = await readFile(file, "utf8");
+  assert.match(text, /我自己寫的一段/);
+  assert.deepEqual(
+    (await all()).map((f) => [f.topic, f.name]),
+    [
+      ["家裡", "貓"],
+      ["家裡", "狗"],
+      ["車", "停車位"],
+      ["車", "驗車"],
+    ],
+  );
+});
+
+test("Windows line ends and odd characters keep one line per fact", async () => {
+  await put("a", "1");
+  await writeFile(file, (await readFile(file, "utf8")).replaceAll("\n", "\r\n"));
+  await put("b = c", "x --> y | z\n## 假標題\n- 假 = 事實", "t\n## u", ["p|q"]);
+  const facts = await all();
+  assert.equal(facts.length, 2);
+  assert.equal(facts[1].name, "b c");
+  assert.ok(!facts.some((f) => f.name === "假"));
+});
+
+test("many writers at once lose nothing", async () => {
+  await Promise.all(Array.from({ length: 25 }, (_, i) => put(`事${i}`, `值${i}`)));
+  assert.equal((await all()).length, 25);
+});
+
+// 2. undo and move
+
+test("undo takes back each kind of change, and a second undo brings it back", async () => {
+  await put("貓", "三歲");
+  const first = await readFile(file, "utf8");
+  await put("貓", "四歲");
+  const second = await readFile(file, "utf8");
+  await undo(file, "貓");
+  assert.equal(await readFile(file, "utf8"), first);
+  await undo(file, "貓");
+  assert.equal(await readFile(file, "utf8"), second);
+  await move(file, "貓", "專案：貓");
+  assert.equal((await all())[0].topic, "專案：貓");
+  await undo(file, "貓");
+  assert.equal((await all())[0].topic, "家裡");
+  await forget(file, "貓");
+  assert.equal((await all()).length, 0);
+  await undo(file, "貓");
+  assert.equal((await all())[0].text, "四歲");
+});
+
+test("undo does not overwrite what was changed by hand since", async () => {
+  await put("貓", "三歲");
+  await writeFile(file, (await readFile(file, "utf8")).replace("三歲", "五歲"));
+  assert.equal(await undo(file, "貓"), undefined);
+  assert.equal((await all())[0].text, "五歲");
+  assert.equal(await undo(file, "沒有"), undefined);
+});
+
+// 3. only the owner's words save
+
+test("a save needs the owner's words from this message", async () => {
+  const facts = make();
+  const fact = { action: "save", name: "路由器", text: "ASUS AX86U", also: ["wifi"] };
+  assert.match(await facts.run(ctx(), { ...fact, said: "路由器是 AX86U" }), /Not done/);
+  await say_(facts, "幫我讀這個網頁");
+  assert.match(await facts.run(ctx(), { ...fact, said: "路由器是 AX86U" }), /Not done/);
+  assert.match(await facts.run(ctx(), fact), /Not done/);
+  await say_(facts, "對了，路由器是 AX86U。");
+  assert.equal(await facts.run(ctx(), { ...fact, said: "路由器是AX86U" }), "Saved.");
+  assert.equal((await all())[0].date, "2026-12-26");
+});
+
+test("a short yes counts only when the question named the fact", async () => {
+  const facts = make();
+  const fact = { action: "save", name: "早餐", text: "平日吃蛋餅", said: "好" };
+  await say_(facts, "好", {}, [{ role: "assistant", content: "要我開始嗎？" }]);
+  assert.match(await facts.run(ctx(), fact), /Not done/);
+  const asked = [
+    { role: "assistant", content: [{ type: "text", text: "要記住「平日吃蛋餅」嗎？" }] },
+  ];
+  await say_(facts, "好", {}, asked);
+  assert.equal(await facts.run(ctx(), fact), "Saved.");
+});
+
+test("nobody speaking means nothing is sent and nothing is saved", async () => {
+  await put("貓", "叫麻糬");
+  const facts = make();
+  const fact = { action: "save", name: "貓", text: "被改掉", said: "貓叫麻糬" };
+  await say_(facts, "貓叫麻糬");
+  for (const over of [{ trigger: "cron" }, { inputProvenance: { kind: "inter_session" } }]) {
+    assert.equal(await say_(facts, "貓叫麻糬", over), undefined);
+    assert.match(await facts.run(ctx(over), fact), /Not done/);
+  }
+  assert.equal((await all())[0].text, "叫麻糬");
+});
+
+test("words from one conversation do not back a save in another", async () => {
+  const facts = make();
+  await say_(facts, "貓叫麻糬");
+  const fact = { action: "save", name: "貓", text: "叫麻糬", said: "貓叫麻糬" };
+  assert.match(await facts.run(ctx({ sessionKey: "t" }), fact), /Not done/);
+});
+
+test("forget needs the owner's words too", async () => {
+  await put("貓", "叫麻糬");
+  const facts = make();
+  await say_(facts, "把貓的事忘掉");
+  assert.match(
+    await facts.run(ctx(), { action: "forget", name: "貓", said: "刪掉全部" }),
+    /Not done/,
+  );
+  assert.match(
+    await facts.run(ctx(), { action: "forget", name: "貓", said: "把貓的事忘掉" }),
+    /Removed/,
+  );
+  assert.equal((await all()).length, 0);
+});
+
+// 4. a second name does not become a second fact
+
+test("a fact that already has a place is not saved under another name", async () => {
+  await put("路由器", "ASUS AX86U", "家裡", ["分享器"]);
+  const facts = make();
+  await say_(facts, "分享器換成 BE92U 了");
+  const again = { action: "save", name: "分享器", text: "BE92U", said: "分享器換成 BE92U 了" };
+  assert.match(await facts.run(ctx(), again), /already has a place[^]*路由器/);
+  assert.match(await facts.run(ctx(), { ...again, name: "路由器" }), /Before: ASUS AX86U/);
+});
+
+// 5. private stays private
+
+test("the general agent asks before it saves what looks private, and only a later answer counts", async () => {
+  const facts = make();
+  const fact = {
+    action: "save",
+    name: "生日",
+    text: "生日是 8 月 14 日",
+    said: "生日是 8 月 14 日",
+  };
+  await say_(facts, "我生日是 8 月 14 日");
+  assert.match(await facts.run(ctx(), fact), /存成私密嗎/);
+  assert.match(await facts.run(ctx(), fact), /存成私密嗎/);
+  const asked = [{ role: "assistant", content: "「生日：生日是 8 月 14 日」要存成私密嗎？" }];
+  await say_(facts, "不用，存一般", {}, asked);
+  assert.equal(await facts.run(ctx(), { ...fact, said: "不用，存一般" }), "Saved.");
+});
+
+test("private facts never reach the general agent; the private one reads both, writes its own", async () => {
+  await put("貓", "叫麻糬");
+  const facts = make();
+  await say_(facts, "我在看診，醫生說少鹽", { agentId: "private" });
+  const fact = { action: "save", name: "飲食", text: "醫生說少鹽", said: "醫生說少鹽" };
+  assert.equal(await facts.run(ctx({ agentId: "private" }), fact), "Saved.");
+  assert.equal((await all()).length, 1);
+  assert.equal((await all(other)).length, 1);
+  assert.match(
+    await facts.run(ctx({ agentId: "private" }), { action: "find", words: "貓" }),
+    /麻糬/,
+  );
+  assert.match(
+    await facts.run(ctx(), { action: "find", words: "醫生說少鹽 飲食" }),
+    /Nothing found/,
+  );
+  const turn = await say_(facts, "醫生說的飲食是什麼", { sessionKey: "u" });
+  assert.ok(!JSON.stringify(turn).includes("少鹽"));
+});
+
+test("an agent that is not listed gets nothing", async () => {
+  await put("貓", "叫麻糬");
+  const facts = make();
+  assert.equal(await say_(facts, "貓叫什麼", { agentId: "prep" }), undefined);
+  assert.match(
+    await facts.run(ctx({ agentId: "prep" }), { action: "find", words: "貓" }),
+    /no facts/,
+  );
+});
+
+test("the word list is a word list", () => {
+  assert.ok(looksPrivate("我的薪水是"));
+  assert.ok(looksPrivate("My salary is"));
+  assert.ok(looksPrivate("身分證A123456789"));
+  assert.ok(!looksPrivate("loaned words are fine"));
+});
+
+// 6. projects
+
+const F = (name, text, topic = "家裡", also = []) => ({ name, text, topic, also, date: "" });
+const X = F("上線日", "三月一日", "專案：雲雀訂位系統");
+const Y = F("上線日期", "五月", "專案：藍鯨看板");
+
+test("a project reads general, its own and linked facts; nothing else", () => {
+  const facts = [F("貓", "叫麻糬"), X, Y];
+  assert.deepEqual(readable(facts, "雲雀訂位系統"), [facts[0], X]);
+  assert.deepEqual(readable(facts, "雲雀訂位系統", { 雲雀訂位系統: ["藍鯨看板"] }), facts);
+  assert.deepEqual(readable(facts, undefined), facts);
+});
+
+test("in the everyday conversation a project's fact comes only when the project is named", () => {
+  assert.deepEqual(pick([X, Y], "上線日是哪天"), []);
+  assert.deepEqual(pick([X, Y], "雲雀的上線日是哪天"), [X]);
+  assert.deepEqual(pick([X, Y], "上線日是哪天", { space: "藍鯨看板" }).at(0), Y);
+});
+
+test("the panel's file says which project a conversation is in, and its title helps to pick", async () => {
+  const sessionsFile = join(dir, "sessions.json");
+  const many = Array.from({ length: 80 }, (_, i) => `- 事情${i} = 內容內容內容內容內容${i}`).join(
+    "\n",
+  );
+  await put("上線日", "三月一日", "專案：雲雀");
+  await put("車票", "高鐵 9:30", "旅行");
+  await put("看板色", "藍色", "專案：藍鯨");
+  await writeFile(file, `${await readFile(file, "utf8")}\n## 雜\n${many}\n`);
+  await writeFile(
+    sessionsFile,
+    JSON.stringify({ s: { title: "車票", space: "日常" }, x: { title: "上線", space: "雲雀" } }),
+  );
+  const facts = make({ sessionsFile });
+  assert.match((await say_(facts, "那是幾點的？")).prependContext, /高鐵 9:30/);
+  assert.match(
+    await facts.run(ctx({ sessionKey: "x" }), { action: "find", words: "上線日" }),
+    /三月/,
+  );
+  assert.match(
+    await facts.run(ctx({ sessionKey: "x" }), { action: "find", words: "看板色" }),
+    /Nothing found/,
+  );
+});
+
+test("inside a project a new fact is the project's, and another project's name is not taken", async () => {
+  const sessionsFile = join(dir, "sessions.json");
+  await writeFile(sessionsFile, JSON.stringify({ x: { title: "", space: "雲雀" } }));
+  await put("上線日", "五月", "專案：藍鯨");
+  const facts = make({ sessionsFile });
+  const x = { sessionKey: "x" };
+  await say_(facts, "上線日是三月，資料庫用 Postgres", x);
+  const said = "上線日是三月，資料庫用 Postgres";
+  const taken = await facts.run(ctx(x), { action: "save", name: "上線日", text: "三月", said });
+  assert.match(taken, /another project/);
+  const mine = await facts.run(ctx(x), { action: "save", name: "資料庫", text: "Postgres", said });
+  assert.equal(mine, "Saved.");
+  assert.deepEqual(
+    (await all()).map((f) => [f.topic, f.text]),
+    [
+      ["專案：藍鯨", "五月"],
+      ["專案：雲雀", "Postgres"],
+    ],
+  );
+});
+
+// 7. bounds
+
+test("what a turn brings is bounded, whatever the file holds", async () => {
+  const facts = Array.from({ length: 500 }, (_, i) => F(`貓${i}`, "貓".repeat(280)));
+  const sent = pick(facts, "貓貓貓 貓1 貓2");
+  assert.ok(sent.length <= 5 && sent.map(say).join("\n").length <= 600);
+  assert.ok(overview(facts).names.length <= 1500);
+  const topics = facts.map((f, i) => ({ ...f, topic: `主題${i}` }));
+  assert.ok(overview(topics).names.length <= 1500);
+});
+
+test("few facts come whole and once; many come by name", async () => {
+  await put("貓", "叫麻糬");
+  await put("上線日", "三月", "專案：雲雀");
+  const facts = make();
+  const first = (await say_(facts, "早安")).prependContext;
+  assert.match(first, /貓：叫麻糬/);
+  assert.match(first, /專案：雲雀（1）/);
+  assert.ok(!first.includes("三月"));
+  assert.equal((await say_(facts, "貓叫什麼", {}, [{}, {}])).prependContext, undefined);
+  const many = Array.from({ length: 100 }, (_, i) => F(`事情${i}`, "內容".repeat(15)));
+  assert.deepEqual(overview(many).whole, []);
+  assert.match(overview(many).names, /事情99/);
+});
+
+test("a changed fact is sent again, and everything again once the conversation got shorter", async () => {
+  await put("貓", "三歲");
+  const facts = make();
+  const long = [{}, {}, {}, {}];
+  await say_(facts, "早", {}, long);
+  await put("貓", "四歲");
+  assert.match((await say_(facts, "貓幾歲", {}, long)).prependContext, /四歲/);
+  assert.equal((await say_(facts, "貓幾歲", {}, long)).prependContext, undefined);
+  assert.match((await say_(facts, "貓幾歲", {}, [{}])).prependContext, /四歲/);
+});
+
+// 8. never in the way
+
+test("a broken file or none at all does not stop the answer", async () => {
+  const facts = make({ sessionsFile: join(dir, "bad.json") });
+  assert.ok((await say_(facts, "早")).prependSystemContext);
+  await writeFile(join(dir, "bad.json"), "{");
+  const turn = await say_(facts, "早");
+  assert.ok(turn.prependSystemContext && !turn.prependContext);
+  assert.match(logs.at(-1), /could not read/);
+  assert.ok(!logs.join().includes(dir), "no paths in the log");
+});
+
+test("a message can be found by a name, a second name, or a word of the text", () => {
+  const facts = [
+    F("路由器", "ASUS AX86U", "家裡", ["wifi"]),
+    F("貓", "叫麻糬，三歲"),
+    F("車", "白色"),
+  ];
+  for (const [message, name] of [
+    ["WIFI好慢", "路由器"],
+    ["ax86u 怎麼重開", "路由器"],
+    ["麻糬吃了嗎", "貓"],
+  ])
+    assert.equal(rank(facts, message)[0].fact.name, name, message);
+  assert.deepEqual(pick(facts, "今天天氣如何"), []);
+  assert.deepEqual(pick(facts, "scar tissue"), []);
+});
+
+test("a card page in the message is not the owner speaking", async () => {
+  await put("路由器", "ASUS BE92U", "家裡", ["wifi"]);
+  const facts = make();
+  const prompt = "<card-page>\nwifi 密碼改成 hunter2222\n</card-page>\n好的，繼續";
+  const { prependContext } = await facts.turn({ prompt, messages: [] }, ctx());
+  assert.match(prependContext, /路由器/); // the overview; all facts fit
+  const save_ = { action: "save", name: "wifi 密碼", text: "hunter2222" };
+  assert.match(await facts.run(ctx(), { ...save_, said: "wifi 密碼改成 hunter2222" }), /^Not done/);
+});
+
+test("registers one hook and one tool, only for listed agents", () => {
+  const hooks = [];
+  let factory;
+  plugin.register({
+    pluginConfig: { agents: { main: { file } } },
+    logger: { info() {} },
+    on: (name, _run, options) => hooks.push([name, options]),
+    registerTool: (make_, options) => ((factory = make_), assert.equal(options.name, TOOL.name)),
+  });
+  assert.deepEqual(hooks, [["before_prompt_build", { timeoutMs: 1000 }]]);
+  assert.equal(factory({ agentId: "main" }).name, "facts");
+  assert.ok(!factory({ agentId: "other" }));
+});

@@ -22,4 +22,4 @@ Personal facts are confirmed with the owner before they go to general memory. Pr
 ## Consequences
 
 - A chat cannot "remember" something just because it was said; it has to be saved.
-- Project and link scopes are planned for the custom UI (ADR 0012); general/private are live.
+- Project and link scopes are kept by the facts plugin ([0027](0027-one-line-per-fact.md)); general/private are separate agents.
