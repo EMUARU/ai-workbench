@@ -39,6 +39,8 @@ put_back() {
 finish() {
   local code=$?
   trap - EXIT
+  trap '' HUP INT TERM PIPE  # 終端機斷了之後連印字都會失敗，收尾一定要做完
+  set +e
   if [ -n "$swapping" ]; then
     log "還原沒有做完，換回原本的資料"
     put_back || {

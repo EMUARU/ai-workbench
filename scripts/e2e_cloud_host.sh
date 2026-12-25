@@ -132,8 +132,22 @@ must "不會用 root 的身分讀備份指到的檔案" "$refused"
 # 讓最後一步的搬移失敗：兩個資料夾都要換回原樣
 in_box "printf '%s\n' '#!/bin/sh' 'case \"\$*\" in */data\ /home/aiw/data) [ -e /home/aiw/.no-mv ] && rm /home/aiw/.no-mv && exit 1;; esac' 'exec /usr/bin/mv \"\$@\"' >/usr/local/bin/mv; chmod 755 /usr/local/bin/mv; $u touch /home/aiw/.no-mv /home/aiw/data/舊的"
 must "搬到一半失敗會換回原樣" "! $restore $last && [ ! -e /home/aiw/.no-mv ] && [ \"\$(cat /home/aiw/.openclaw/openclaw.json)\" = 壞掉 ] && [ -e /home/aiw/data/舊的 ] && ! ls -d /home/aiw/before-restore-* /home/aiw/restore-*"
+# 在終端機裡跑，服務正在停的時候連線斷掉：資料不動，服務重新啟動
+docker exec -i $box tee /fake/hangup.py >/dev/null <<'P'
+import glob, os, pty, sys, time
+before = set(glob.glob("/home/aiw/before-restore-*"))
+pid, terminal = pty.fork()
+if pid == 0:
+    os.execv(sys.argv[1], sys.argv[1:])
+while set(glob.glob("/home/aiw/before-restore-*")) == before:
+    time.sleep(0.05)
+os.close(terminal)
+os.waitpid(pid, 0)
+P
+in_box 'rm /usr/local/bin/mv; ls -d /home/aiw/before-restore-* >/fake/olds 2>/dev/null; true'
+must "停服務時終端機斷線，會換回原樣並重新啟動" "python3 /fake/hangup.py $restore $last; [ -e /home/aiw/data/舊的 ] && [ -e /home/aiw/.openclaw/openclaw.json ] && [ \"\$(ls -d /home/aiw/before-restore-* 2>/dev/null)\" = \"\$(cat /fake/olds)\" ] && [ \$(systemctl show -P ActiveState aiw-join) != inactive ]"
 # 真的還原一次，並在換好之後、服務重新啟動之前打斷它（像 SSH 斷線）：下面的檢查要照樣全過
-in_box "rm /usr/local/bin/mv; printf '%s\n' '#!/bin/sh' '[ \"\$1\" != doctor ] || { touch /home/aiw/.at-doctor; sleep 5; }' 'exec /opt/openclaw/bin/openclaw \"\$@\"' >/opt/node/bin/openclaw; chmod 755 /opt/node/bin/openclaw"
+in_box "printf '%s\n' '#!/bin/sh' '[ \"\$1\" != doctor ] || { touch /home/aiw/.at-doctor; sleep 5; }' 'exec /opt/openclaw/bin/openclaw \"\$@\"' >/opt/node/bin/openclaw; chmod 755 /opt/node/bin/openclaw"
 must "換好之後被打斷，會用失敗結束" "$restore $last & p=\$!; until [ -e /home/aiw/.at-doctor ]; do sleep 1; done; kill -HUP \$p; ! wait \$p"
 in_box 'rm /opt/node/bin/openclaw /home/aiw/.at-doctor'
 must "還原後 Gateway 起得來" "$ready; curl -fs http://127.0.0.1:18789/readyz"
