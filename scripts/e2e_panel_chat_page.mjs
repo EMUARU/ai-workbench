@@ -756,6 +756,14 @@ Object.assign(cases, {
     assert.equal(await kept(p), 0);
     assert.doesNotMatch(await p.evaluate(() => JSON.stringify(localStorage)), /祕密的話|panel-shots/);
   },
+  "two shares at once: what was left out of the first is still said; an unreadable one too": async (p) => {
+    await share(p, "一", Array(5).fill([40, 30]));
+    await share(p, "二", []);
+    await p.evaluate(async () => (await caches.open("panel-shared")).put("shared/x", new Response("x", { headers: { "Content-Type": "multipart/form-data; boundary=y" } })));
+    await p.reload();
+    await until(async () => /1 張沒有加進來.*放好了/.test(await p.innerText("#line")) && /讀不出來/.test(await p.innerText("#line")), "all said");
+    assert.equal(await p.evaluate(async () => (await (await caches.open("panel-shared")).keys()).length), 0);
+  },
   "a second share during the first, and photos added while others are prepared": async (p) => {
     await share(p, "第一", [[3000, 3000]]);
     await p.reload();

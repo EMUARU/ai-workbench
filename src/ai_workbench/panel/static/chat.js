@@ -41,7 +41,7 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
   let leaving = null; // the page is hidden: the ids it still hands over, and no others
   let sentAt = 0;
   let tries = 0;
-  let heavy = 0; // tries in a row in which photos did not get through
+  let heavy = { id: "", n: 0 }; // tries in a row in which this message's photos did not get through
   let pumpTimer = 0;
   let stopping = "";
   let tick = 0;
@@ -204,8 +204,8 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
     sending = "";
     if (why === "owner") return changed("owner");
     // Each try begins connected, and still it does not get through: do not spend mobile data for hours.
-    heavy = m.photos && why === "away" ? heavy + 1 : 0;
-    if (heavy >= HEAVY) [why, heavy] = ["slow", 0];
+    heavy = { id: m.id, n: m.photos && why === "away" ? (heavy.id === m.id ? heavy.n : 0) + 1 : 0 };
+    if (heavy.n >= HEAVY) [why, heavy.n] = ["slow", 0];
     change(m.id, (x) => [afterTry(x, why, Date.now())]);
     const waits = ["away", "later", "busy"].includes(why);
     tries = waits ? tries + 1 : 0;
@@ -525,8 +525,8 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
     if (!safe && shots === all) tell("手機存不下照片，送出前先別關掉小窗。");
   }
 
-  /** From the picker, the clipboard or another app. Says what was left out. */
-  async function add(files, done = "") {
+  /** From the picker, the clipboard or another app. Gives what to say about those left out. */
+  async function add(files) {
     const mine = era;
     const some = [...files].slice(0, Math.max(0, MAX_PHOTOS - shots.length));
     adding++;
@@ -535,25 +535,30 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
     let bad = 0;
     for (const f of some) await shrink(f).then((b) => small.push(b), () => bad++); // one by one: large photos need memory
     adding--;
-    if (era !== mine) return;
+    if (era !== mine) return "";
     const fit = small.slice(0, Math.max(0, MAX_PHOTOS - shots.length)); // others may have come meanwhile
     const over = files.length - bad - fit.length;
-    const said = [bad && `${bad} 張打不開，沒有加進來。`, over && `一次最多 ${MAX_PHOTOS} 張照片，${over} 張沒有加進來。`, done].filter(Boolean).join("");
-    if (said) tell(said);
-    else dock();
+    dock();
     if (fit.length) await setShots([...shots, ...fit]);
+    return [bad && `${bad} 張打不開，沒有加進來。`, over && `一次最多 ${MAX_PHOTOS} 張照片，${over} 張沒有加進來。`].filter(Boolean).join("");
   }
+
+  const chosen = (files) => add(files).then((note) => note && tell(note));
 
   /** What another app shared goes into the box, never out by itself. */
   async function takeShared() {
     const mine = era;
     if (!on || sample) return;
-    await photos.shared(async ({ text, files }) => {
+    const notes = [];
+    await photos.shared(async (one) => {
       if (era !== mine) return;
+      if (!one) return void notes.push("有一份分享讀不出來，請再分享一次。");
+      const { text, files } = one;
       if (text && !box.value.includes(text)) box.value = [box.value, text].filter(Boolean).join("\n");
       typed();
-      await add(files, "分享的內容放好了，加句話再送出。");
+      notes.push(await add(files), "分享的內容放好了，加句話再送出。");
     });
+    if (notes.length && era === mine) tell([...new Set(notes)].join(""));
   }
 
   function submit() {
@@ -632,13 +637,13 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
   $("pick").addEventListener("change", () => {
     const files = [...$("pick").files];
     $("pick").value = ""; // the same photo can be chosen again
-    add(files);
+    chosen(files);
   });
   box.addEventListener("paste", (e) => {
     const files = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith("image/"));
     if (!files.length) return;
     e.preventDefault();
-    add(files);
+    chosen(files);
   });
   $("down").addEventListener("click", toEnd);
   addEventListener("scroll", () => inView && ($("down").hidden = atEnd()), { passive: true });
