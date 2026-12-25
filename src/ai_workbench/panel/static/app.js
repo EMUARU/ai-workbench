@@ -408,12 +408,14 @@ function start() {
 /** Keeps the page for offline use, and moves to a new version as a whole. */
 async function keepPage() {
   const had = Boolean(navigator.serviceWorker.controller);
-  navigator.serviceWorker.addEventListener("controllerchange", () => {
+  const swapped = () => {
     if (!had) return;
+    if (chat.speaking()) return void setTimeout(swapped, 1000); // a recording would be lost
     const busy = sheet.open ? [sheet, "close"] : document.activeElement === $("say") ? [$("say"), "blur"] : null;
     if (busy) busy[0].addEventListener(busy[1], () => location.reload(), { once: true });
     else location.reload();
-  });
+  };
+  navigator.serviceWorker.addEventListener("controllerchange", swapped);
   try {
     const reg = await navigator.serviceWorker.register("sw.js");
     const swap = () => reg.waiting?.postMessage("use-new-version");

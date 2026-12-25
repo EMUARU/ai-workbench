@@ -28,6 +28,7 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
   let undoable = true;
   let mouth = false; // the laptop turns speech into words
   let handsfree = false;
+  let talkAt = 0; // from when on the button opens the microphone
   let chief = "總管";
   let source = null;
   let live = false; // the picture is from the open connection
@@ -261,10 +262,11 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
         return { why: "away" };
       }
     },
-    done(text) {
+    done(text, tapped) {
+      const alone = !box.value.trim() && !shots.length; // else something else would go too
       box.value = [box.value, text].filter(Boolean).join("\n");
       typed();
-      if (handsfree) submit();
+      if (handsfree && tapped && alone) submit();
     },
     failed: (why) => tell(UNHEARD[why] ?? UNHEARD.away),
     changed: () => dock(),
@@ -273,7 +275,7 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
   /** The page is going away. An answer that waits for "undo" was meant: send it now, and
    *  what else waits after it, for as long as the phone lets a hidden page work. */
   function leave() {
-    voice.finish(); // a hidden page hears nothing more; what was said until now counts
+    voice.leave(); // what was said until now counts
     const now = Date.now();
     sync();
     outbox = outbox.map((m) => (m.hold > now ? { ...m, hold: 0 } : m));
@@ -513,6 +515,11 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
     const send = $("send");
     const ear = voice.state();
     const act = { opening: "heard", on: "heard", hearing: "heard", kept: "again" }[ear] ?? (stops ? "stop" : empty && mouth && !adding ? "talk" : "send");
+    if (act === "talk" && send.dataset.act !== "talk") {
+      // The button was "send" or "stop" a moment ago: a double tap is no wish to speak.
+      talkAt = Date.now() + 600;
+      setTimeout(dock, 620);
+    }
     send.dataset.act = act;
     send.setAttribute("aria-label", { heard: "說完了", again: "再聽一次", stop: "停止回覆", talk: "用說的", send: "送出" }[act]);
     $("ear").hidden = !ear;
@@ -522,7 +529,7 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
     $("ear-level").hidden = ear !== "on";
     $("ear-level").style.setProperty("--level", Math.min(1, voice.level() * 6).toFixed(2));
     // Without the answer's name, stopping would also throw away what waits behind it.
-    send.disabled = ear ? ear === "opening" || ear === "hearing" : act === "talk" ? !live : stops ? Boolean(stopping) || (!live && !sample) || (!talk.run && talk.waiting.length > 0) : empty || adding > 0;
+    send.disabled = ear ? ear === "opening" || ear === "hearing" : act === "talk" ? !live || Date.now() < talkAt : stops ? Boolean(stopping) || (!live && !sample) || (!talk.run && talk.waiting.length > 0) : empty || adding > 0;
     const long = box.value.length > MAX_SEND * 0.9 && `${box.value.length} / ${MAX_SEND} 字`;
     const line = said || (adding && "正在準備照片…") || long || (inView && !live && !sample ? (wasLive || fails ? "連不到筆電。話可以先打，連上就送。" : "正在連筆電…") : "");
     $("line").hidden = !line;
@@ -714,6 +721,7 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
     answer, answered, forget, news, stop, submit,
     speak: (act) => ({ talk: voice.start, heard: voice.finish, again: voice.again })[act]?.(),
     busy: () => Boolean(talk?.busy),
+    speaking: () => Boolean(voice.state()),
     /** From the laptop's records: is there chat, and how the chief is called. */
     state({ chat: offered, voice: hears, undo: undo_, handsfree: free, chief: name }) {
       chief = name;
@@ -723,6 +731,7 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
       undoable = undo_;
       sync();
       if (!sample) answers = openAnswers(answers, outbox, Date.now()); // old ones stop counting
+      if (!offered || !mouth) voice.cancel(); // its buttons are gone
       if (offered === on) return dock();
       on = offered;
       if (on) {

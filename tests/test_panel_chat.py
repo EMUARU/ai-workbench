@@ -567,6 +567,7 @@ def ear(gw, cfg, monkeypatch):
         say("t1", type="close")
         return {"ok": True}
 
+    gw.answers["talk.catalog"] = {"transcription": {"source": "media-understanding"}}
     gw.answers["talk.session.appendAudio"], gw.answers["talk.session.close"] = append, close
     return gw
 
@@ -615,6 +616,52 @@ def test_no_words_no_recognizer_and_too_many_are_told_apart(ear, site):
     assert why() == "later"
     ear.answers["talk.session.create"] = {"sessionId": "v1", "audio": {"inputEncoding": "pcm16"}}
     assert why() == "deaf"
+
+
+@pytest.mark.parametrize("source", ["streaming-auto", "streaming", "voice-model", None])
+def test_sound_goes_to_no_service_that_was_not_chosen(ear, site, source):
+    """OpenClaw would otherwise take any it has a key for, which may cost money."""
+    ear.answers["talk.catalog"] = {"transcription": {"source": source}}
+    assert json.loads(site("/api/chat/hear", sound()).read())["why"] == "deaf"
+    assert ear.heard == b"" and "talk.session.create" not in [m for m, _ in ear.calls]
+
+
+def test_part_of_what_was_said_is_never_taken_for_all(ear, site, monkeypatch):
+    monkeypatch.setattr(chat, "DRAIN_S", 1.0)
+
+    def ends(*more):
+        def close(_):
+            say = {"transcriptionSessionId": "t1"}
+            ear.event("talk.event", **say, type="transcript", text="第一句", final=True)
+            for m in more:
+                ear.event("talk.event", **say, **m)
+            return {"ok": True}
+
+        ear.answers["talk.session.close"] = close
+        ear.conns.clear()  # of the call before
+        return json.loads(site("/api/chat/hear", sound()).read())["why"]
+
+    assert ends({"type": "error", "message": "x"}, {"type": "close", "reason": "error"}) == "part"
+    assert ends({"type": "close", "reason": "error"}) == "part"
+    assert ends() == "part"  # nothing more came
+    assert ends({"type": "close", "reason": "completed"}) == ""
+
+
+def test_the_last_words_may_come_late(ear, site):
+    say = {"transcriptionSessionId": "t1", "type": "transcript", "final": True}
+
+    def later():
+        time.sleep(2.6)
+        ear.event("talk.event", **say, text="不要刪掉")
+        ear.event("talk.event", transcriptionSessionId="t1", type="close", reason="completed")
+
+    def close(_):
+        ear.event("talk.event", **say, text="第一句")
+        threading.Thread(target=later, daemon=True).start()
+        return {"ok": True}
+
+    ear.answers["talk.session.close"] = close
+    assert json.loads(site("/api/chat/hear", sound()).read())["text"] == "第一句\n不要刪掉"
 
 
 def test_only_the_owner_is_heard_and_only_when_switched_on(ear, site, cfg, monkeypatch):

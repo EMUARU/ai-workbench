@@ -810,7 +810,7 @@ Object.assign(cases, {
     await p.keyboard.press("Escape");
     await p.click("#send");
     await act(p, "heard");
-    await wait(600);
+    await wait(1200); // the stand-in microphone beeps once a second
     await p.click("#send");
     await until(() => l.sends[0]?.text === "改成長條圖", "sent");
   },
@@ -818,7 +818,7 @@ Object.assign(cases, {
     l.words = "";
     await p.click("#send");
     await act(p, "heard");
-    await wait(600);
+    await wait(1200); // the stand-in microphone beeps once a second
     await p.click("#send");
     await act(p, "again");
     assert.match(await p.innerText("#line"), /沒聽出內容/);
@@ -845,7 +845,7 @@ Object.assign(cases, {
       await p.click("#send");
       await act(p, "heard");
       assert.equal(await open(), 1);
-      await wait(500);
+      await wait(1200); // the stand-in microphone beeps once a second
       await end();
       await until(async () => (await open()) === 0, "off");
       await until(() => p.isHidden("#ear"), "done");
@@ -874,14 +874,14 @@ Object.assign(cases, {
     await act(p, "talk");
     await p.click("#send");
     await act(p, "heard");
-    await wait(600);
+    await wait(1200); // the stand-in microphone beeps once a second
     await p.click("#send");
     await until(async () => /沒聽到聲音/.test(await p.innerText("#line")), "said");
     assert.equal(l.heard.length, 0);
     await p.evaluate(() => { navigator.mediaDevices.getUserMedia = window.real; });
     await p.click("#send");
     await act(p, "heard");
-    await wait(600);
+    await wait(1200); // the stand-in microphone beeps once a second
     l.mode = "owner";
     await p.click("#send");
     await until(async () => /只給主人看/.test(await p.innerText("body")), "says so");
@@ -890,7 +890,7 @@ Object.assign(cases, {
   "the laptop goes away while listening: the recording stays, and goes once it is back": async (p, l) => {
     await p.click("#send");
     await act(p, "heard");
-    await wait(600);
+    await wait(1200); // the stand-in microphone beeps once a second
     l.mode = "gone";
     l.cut();
     await p.click("#send");
@@ -898,6 +898,69 @@ Object.assign(cases, {
     l.mode = "ok";
     await p.click("#send");
     await until(async () => (await p.inputValue("#say")) === "改成長條圖", "the words");
+  },
+  "put away while the phone still opens the microphone: nothing is recorded": async (p) => {
+    await p.evaluate(() => {
+      const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+      window.tracks = [];
+      navigator.mediaDevices.getUserMedia = async (c) => { await new Promise((r) => setTimeout(r, 400)); const s = await real(c); window.tracks.push(...s.getTracks()); return s; };
+    });
+    await act(p, "talk");
+    await p.click("#send");
+    await hidden(p, true);
+    await wait(1000);
+    assert.deepEqual(await p.evaluate(() => window.tracks.map((t) => t.readyState)), ["ended"]);
+    await hidden(p, false);
+    await act(p, "talk");
+  },
+  "switched off on the laptop while listening: the microphone goes off": async (p, l) => {
+    await p.evaluate(() => {
+      const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+      navigator.mediaDevices.getUserMedia = async (c) => (window.got = await real(c));
+    });
+    await act(p, "talk");
+    await p.click("#send");
+    await act(p, "heard");
+    l.state.chat = l.state.voice = false;
+    l.state.at = new Date().toISOString();
+    await p.evaluate(() => document.querySelector("#refresh").click());
+    await until(() => p.evaluate(() => window.got.getTracks()[0].readyState === "ended"), "off");
+  },
+  "a double tap on send does not open the microphone": async (p, l) => {
+    await chat(p);
+    await p.fill("#say", "嗨");
+    await p.evaluate(() => { const b = document.querySelector("#send"); b.click(); b.click(); });
+    await wait(300);
+    await p.evaluate(() => document.querySelector("#send").click());
+    await wait(500);
+    assert.ok(await p.isHidden("#ear"));
+    assert.equal(l.sends.length, 1);
+    await act(p, "talk");
+  },
+  "without a look goes only what the owner ended, and nothing else with it": async (p, l) => {
+    await p.click("#open-look");
+    await p.click('[role="switch"][aria-label="說完直接送出，不先看文字"]');
+    await p.keyboard.press("Escape");
+    await act(p, "talk");
+    await p.click("#send");
+    await act(p, "heard");
+    await wait(1200); // the stand-in microphone beeps once a second
+    await hidden(p, true);
+    await wait(400);
+    await hidden(p, false);
+    await until(async () => (await p.inputValue("#say")) === "改成長條圖", "waits in the box");
+    await wait(400);
+    assert.equal(l.sends.length, 0);
+    await p.fill("#say", "");
+    await act(p, "talk");
+    await p.click("#send");
+    await act(p, "heard");
+    await wait(1200); // the stand-in microphone beeps once a second
+    await p.evaluate(() => { document.querySelector("#say").value = "別的草稿"; });
+    await p.click("#send");
+    await until(async () => (await p.inputValue("#say")) === "別的草稿\n改成長條圖", "both in the box");
+    await wait(300);
+    assert.equal(l.sends.length, 0);
   },
   "no recognizer on the laptop: no microphone button": async (p, l) => {
     l.state.voice = false;
@@ -908,6 +971,19 @@ Object.assign(cases, {
   },
 });
 const sharing = {
+  "a new version waits until the recording has become words": async (p) => {
+    await p.evaluate(() => navigator.serviceWorker.ready.then((r) => r.active.state === "activated" || new Promise((ok) => r.active.addEventListener("statechange", ok, { once: true }))));
+    await p.reload();
+    await p.waitForFunction(() => navigator.serviceWorker.controller);
+    await act(p, "talk");
+    await p.click("#send");
+    await act(p, "heard");
+    await p.evaluate(() => { window.same = true; navigator.serviceWorker.dispatchEvent(new Event("controllerchange")); });
+    await wait(1500);
+    assert.equal(await p.evaluate(() => window.same), true);
+    await p.click("#send");
+    await until(async () => (await p.inputValue("#say")) === "改成長條圖" && !(await p.evaluate(() => window.same)), "then the new version, with the words");
+  },
   "shared from another app: waits in the box, once, and sends nothing": async (p, l) => {
     await p.evaluate(() => navigator.serviceWorker.ready.then((r) => r.active.state === "activated" || new Promise((ok) => r.active.addEventListener("statechange", ok, { once: true }))));
     await p.reload();

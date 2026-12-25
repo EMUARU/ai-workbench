@@ -34,6 +34,9 @@ MAX_PHOTOS = 4  # in one message
 MAX_PHOTO = 2_000_000  # bytes of one photo; the page makes them smaller before sending
 MAX_SOUND = 180 * 8000  # bytes: three minutes, one byte a sample
 SOUND_PIECE = 32_000
+CHOSEN = ("media-understanding", "talk")  # recognizers that the owner's settings name
+WARMING = ("TALK_SESSION_CAPACITY", "talk-catalog-warming")
+DRAIN_S = 15.0  # OpenClaw waits up to 5 s for last words
 HEAR_WAIT_S = 120.0  # a recognizer on this machine may take as long as the recording
 PHOTO_WAIT_S = 60.0  # the Gateway saves photos before it answers
 MAX_SHOWN = 40_000  # characters of one message; longer ones say so
@@ -343,18 +346,26 @@ def hear(cfg: SecretaryConfig, body: object) -> dict:
     asked = {"mode": "transcription", "transport": "gateway-relay", "brain": "none"}
     with _gateway(cfg, wait_s=HEAR_WAIT_S) as gw:
         try:
-            made = gw.call("talk.session.create", asked | {"sessionKey": cfg.panel_chat_session})
+            # Without a recognizer set by the owner, OpenClaw takes any service it has a key
+            # for. That may cost money and sends the sound elsewhere: never by itself.
+            key = {"sessionKey": cfg.panel_chat_session}
+            ears = gw.call("talk.catalog", key).get("transcription")
+            if not isinstance(ears, dict) or ears.get("source") not in CHOSEN:
+                raise ChatError("deaf")
+            made = gw.call("talk.session.create", asked | key)
             sid, kind = made.get("sessionId"), made.get("audio")
             if kind != {"inputEncoding": "g711_ulaw", "inputSampleRateHz": 8000}:
                 raise ChatError("deaf")  # another kind of recognizer; closing ends the session
             for at in range(0, len(raw), SOUND_PIECE):
                 piece = base64.b64encode(raw[at : at + SOUND_PIECE]).decode()
                 gw.call("talk.session.appendAudio", {"sessionId": sid, "audioBase64": piece})
-            gw.call("talk.session.close", {"sessionId": sid})  # answers when all is heard
+            gw.call("talk.session.close", {"sessionId": sid})
         except Refused as exc:
-            raise ChatError("later" if exc.reason == "TALK_SESSION_CAPACITY" else "deaf") from None
-        texts = []
-        while (event := gw.event(2.0)) is not None:
+            raise ChatError("later" if exc.reason in WARMING else "deaf") from None
+        # A recognizer that works with files has finished now; one that listens along may
+        # still send its last words, until "close". Without that the text is not whole.
+        texts, whole, end = [], False, time.monotonic() + DRAIN_S
+        while not whole and (event := gw.event(max(0.0, end - time.monotonic()))) is not None:
             said = event.get("payload")
             if event.get("event") != "talk.event" or not isinstance(said, dict):
                 continue
@@ -362,8 +373,14 @@ def hear(cfg: SecretaryConfig, body: object) -> dict:
                 continue
             if said.get("type") == "transcript" and said.get("final") is True:
                 texts.append(str(said.get("text") or "").strip())
-            elif said.get("type") == "close":
+            elif said.get("type") == "error":
                 break
+            elif said.get("type") == "close":
+                whole = said.get("reason") != "error"
+                if not whole:
+                    break
+    if not whole:
+        raise ChatError("part")
     text = "\n".join(t for t in texts if t)
     if not text:
         raise ChatError("unheard")

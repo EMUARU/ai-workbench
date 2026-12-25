@@ -5,7 +5,8 @@ import { HEAR_MAX_S, HEAR_RATE, ulaw } from "./model.js";
 
 const QUIET = 0.01; // the loudest moment of a recording in which nobody spoke
 
-/** ``hear(sound)`` gives { why, text }. ``done(text)`` gets the words, ``failed(why)`` the
+/** ``hear(sound)`` gives { why, text }. ``done(text, tapped)`` gets the words, and whether
+ *  the owner ended the recording, not a call, the limit or a hidden page; ``failed(why)`` the
  *  reason when there are none, ``changed`` is called when something to show is different. */
 export function makeVoice({ hear, done, failed, changed }) {
   let state = ""; // "" | "opening" | "on" | "hearing" | "kept": not heard yet, can be tried again
@@ -17,6 +18,7 @@ export function makeVoice({ hear, done, failed, changed }) {
   let level = 0;
   let ticker = 0;
   let sound = null;
+  let tapped = false;
 
   function to(next) {
     state = next;
@@ -24,17 +26,23 @@ export function makeVoice({ hear, done, failed, changed }) {
   }
 
   /** The microphone is really off: its light on the phone goes out. */
-  function release() {
+  function mute() {
     clearInterval(ticker);
     for (const t of stream?.getTracks() ?? []) t.stop();
-    context?.close().catch(() => {});
-    recorder = stream = context = null;
+    recorder = stream = null;
     level = 0;
+  }
+
+  function release() {
+    mute();
+    context?.close().catch(() => {});
+    context = null;
   }
 
   async function start() {
     if (state) return;
     const mine = ++turn;
+    tapped = false;
     to("opening");
     try {
       context = new AudioContext(); // in the tap itself, or iPhones keep it silent
@@ -45,7 +53,7 @@ export function makeVoice({ hear, done, failed, changed }) {
       const rec = (recorder = new MediaRecorder(stream));
       rec.addEventListener("dataavailable", (e) => e.data.size && parts.push(e.data));
       rec.addEventListener("stop", () => mine === turn && ended(new Blob(parts, { type: rec.mimeType })));
-      stream.getAudioTracks()[0].addEventListener("ended", finish); // a call came in
+      stream.getAudioTracks()[0].addEventListener("ended", () => finish()); // a call came in
       const meter = context.createAnalyser();
       context.createMediaStreamSource(stream).connect(meter);
       const wave = new Float32Array(meter.fftSize);
@@ -65,12 +73,21 @@ export function makeVoice({ hear, done, failed, changed }) {
     }
   }
 
-  function finish() {
-    if (state === "on" && recorder?.state === "recording") recorder.stop();
+  function finish(byTap = false) {
+    if (state !== "on" || recorder?.state !== "recording") return;
+    tapped = byTap;
+    recorder.stop();
+  }
+
+  /** The page is put away: it records nothing from here on. */
+  function leave() {
+    if (state === "opening") cancel();
+    else finish();
   }
 
   async function ended(blob) {
     const mine = turn;
+    mute(); // before anything that may take time or be put to sleep
     to("hearing");
     try {
       const whole = await context.decodeAudioData(await blob.arrayBuffer());
@@ -105,7 +122,7 @@ export function makeVoice({ hear, done, failed, changed }) {
     if (!why && words) {
       sound = null;
       to("");
-      done(words);
+      done(words, tapped);
     } else {
       to("kept"); // what was said is not lost: the same recording can be tried again
       failed(why || "unheard");
@@ -120,7 +137,8 @@ export function makeVoice({ hear, done, failed, changed }) {
   }
 
   return {
-    start, finish, cancel, again: ask,
+    start, leave, cancel, again: ask,
+    finish: () => finish(true),
     state: () => state,
     level: () => level,
     seconds: () => Math.floor((Date.now() - begun) / 1000),
