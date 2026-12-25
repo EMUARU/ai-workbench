@@ -313,7 +313,7 @@ test("what the owner did say may be put shorter, or on top of the old fact", () 
     ["叫麻糬，四歲", "牠四歲了", "貓 叫麻糬，三歲"],
     ["房租一萬八", "房租漲到一萬八了"],
     ["利率 1.05%", "房貸利率是 1.05%"],
-    ["一般約週二", "約週二"],
+    ["利率 .5%，3 年", "利率 .5%，3 年"],
     ["六點半起床", "每天早上六點半起床"],
     ["3萬元", "預算 3 萬元"],
     ["電話 0912-345-678", "店家電話 0912-345-678"],
@@ -344,6 +344,14 @@ test("a number counts only as the owner wrote it; anything worked out is asked",
     ["尺寸 100200300", "尺寸 100 200 300"],
     ["每月 2027 元", "月費改了，每月元"],
     ["上線 2027-03-01", "上線改到三月一號"],
+    ["每週一下午看牙醫", "每週二下午看牙醫"],
+    ["買二十樣東西", "買二十一樣東西"],
+    ["房租貳萬", "房租參萬"],
+    ["利率 5%", "利率 .5%"],
+    ["零下 5 度", "–5 度"],
+    ["押金 500 元", "押金 1 500 元"],
+    ["人數 750", "人數 1'750"],
+    ["三點五", "五點三"],
   ])
     assert.ok(!theirs(text, message), text);
 });
@@ -444,6 +452,38 @@ test("a private word in the quote is asked about; labels that were not said are 
   assert.equal(await facts.run(ctx(), { ...fact, also, topic: "憂鬱" }), "Saved.");
   const [saved] = await all();
   assert.deepEqual([saved.also, saved.topic], [["wifi"], "其他"]);
+});
+
+test("a yes is for the number in the question", async () => {
+  const facts = make();
+  for (const [text, asked, yes] of [
+    ["5萬", "15萬", "好"],
+    ["1.5萬", "15萬", "好"],
+    ["每週二下午", "每週二下午", "好，週一下午"],
+  ]) {
+    const fact = { action: "save", name: "租", text };
+    await say_(facts, "你猜猜看");
+    await facts.run(ctx(), { ...fact, said: "你猜猜看" });
+    await say_(facts, yes, {}, [{ role: "assistant", content: `要記住「租：${asked}」嗎？` }]);
+    assert.match(await facts.run(ctx(), { ...fact, said: yes }), /^Not/, text);
+  }
+  const fact = { action: "save", name: "租", text: "5萬" };
+  await say_(facts, "你猜猜看");
+  await facts.run(ctx(), { ...fact, said: "你猜猜看" });
+  await say_(facts, "好，記一下", {}, [{ role: "assistant", content: "要記住「租：5萬」嗎？" }]);
+  assert.equal(await facts.run(ctx(), { ...fact, said: "好，記一下" }), "Saved.");
+});
+
+test("a long message does not take long", () => {
+  for (const c of ["a", "1", "一", "-", "1 ", "a1 ", "刪", "<card-page>"]) {
+    const start = Date.now();
+    const text = c.repeat(100_000 / c.length);
+    theirs(text, text);
+    saysForget(text);
+    saysYes(text);
+    withoutPage(text);
+    assert.ok(Date.now() - start < 700, `${c}: ${Date.now() - start} ms`);
+  }
 });
 
 test("a yes is for the name in the question too", async () => {

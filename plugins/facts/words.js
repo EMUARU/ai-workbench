@@ -30,27 +30,29 @@ const wants = (what, text) => what.test(text) && !NOT_THAT.test(text);
 export const saysForget = (text) => wants(FORGET, fold(text));
 export const saysBack = (text) => wants(BACK, fold(text));
 
-// A number is what the owner wrote, sign, unit and all. It is never worked out: 三四百 is not
-// 3400, and every rule that turned one into another let some wrong amount through.
-const NUM = "0-9零〇一二兩两三四五六七八九十廿百千萬万億亿兆";
-const NUMBER = new RegExp(`[-+−]?[a-z]*[${NUM}][a-z${NUM}]*(?:[.,:/~-]+[a-z${NUM}]+)*[%‰]?`, "gu");
+// A number is what the owner wrote, with its sign, point and unit. It is never worked out:
+// 三四百 is not 3400, and every rule that turned one form into another, or left one out, let
+// some wrong amount through. When in doubt more is taken as part of it, which costs a question.
+const NUM = "0-9零〇一二兩两三四五六七八九十廿卅百千萬万億亿兆壹貳贰參叁肆伍陸陆柒捌玖拾佰仟";
+const RUN = new RegExp(`[a-z${NUM}點点半.,:/'~+%‰_–—−-]+`, "gu");
+const HAS_NUM = new RegExp(`[${NUM}]`, "u");
 const HAN = /\p{Script=Han}/u;
-
-const even = (text) =>
-  fold(text)
-    .replace(/一(?=[般起定樣直些下])/g, "壹") // words, not numbers
-    .replace(new RegExp(`([${NUM}])\\s+(?=[a-z萬万億亿兆百千%])`, "gu"), "$1");
 
 /** Numbers and model codes whole, other words, and Chinese in pairs. */
 function parts(text) {
-  const plain = even(text);
-  const numbers = plain.match(NUMBER) ?? [];
+  const numbers = [];
+  const rest = fold(text.replace(/[，、。；]/g, " "))
+    .replace(/(\d) +(?=\d)/g, "$1_")
+    .replace(new RegExp(`([${NUM}]) +(?=[a-z${NUM}%])`, "gu"), "$1")
+    .replace(RUN, (run) => {
+      if (!HAS_NUM.test(run)) return run;
+      numbers.push(run.replace(/^[,:/'~_]+|[.,:/'~+_–—−-]+$/g, ""));
+      return " ";
+    });
   const words = [];
-  for (const [run] of plain
-    .replace(NUMBER, " ")
-    .matchAll(/\p{Script=Han}+|[^\P{L}\p{Script=Han}]+/gu)) {
+  for (const [run] of rest.matchAll(/\p{Script=Han}+|[^\P{L}\p{Script=Han}]+/gu)) {
     if (HAN.test(run) && run.length > 1)
-      for (let i = 0; i + 1 < run.length; i++) words.push(run.slice(i, i + 2));
+      for (let k = 0; k + 1 < run.length; k++) words.push(run.slice(k, k + 2));
     else words.push(run);
   }
   return { numbers, words };
@@ -70,10 +72,10 @@ export function theirs(text, message, before = "") {
   const all = Object.values(parts(text)).flat();
   const now = new Set(Object.values(parts(message)).flat());
   const known = new Set([...now, ...Object.values(parts(before)).flat()]);
-  const single = (p) => p.length === 1 && HAN.test(p) && even(`${message}\n${before}`).includes(p);
+  const single = (p) => p.length === 1 && HAN.test(p) && `${message}\n${before}`.includes(p);
   return (
     sameNumbers(text, message, before) &&
-    all.some((p) => now.has(p) || (single(p) && even(message).includes(p))) &&
+    all.some((p) => now.has(p) || (single(p) && message.includes(p))) &&
     all.filter((p) => known.has(p) || single(p)).length * 2 >= all.length
   );
 }
