@@ -1,0 +1,15 @@
+{
+  "id": "card-page",
+  "name": "Card page",
+  "description": "Starts a card's conversation from the card's short page (ai-workbench ADR 0027)",
+  "activation": { "onStartup": true },
+  "contracts": { "conversationAccess": ["read"] },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["cardsFile"],
+    "properties": {
+      "cardsFile": { "type": "string", "minLength": 1, "description": "Full path of cards.json" }
+    }
+  }
+}

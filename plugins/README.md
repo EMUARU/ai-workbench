@@ -1,6 +1,6 @@
 # OpenClaw plugins
 
-平台自己的擴充（跨家分派與帳本、任務單、受污染規則）做成 OpenClaw plugin 放在這裡。OpenClaw 已內建而且實測夠用的功能（換模型、注入標記等）不重寫；記憶實測不夠用，所以有 [facts](facts/README.md)（ADR 0027）。
+平台自己的擴充（跨家分派與帳本、任務單、受污染規則）做成 OpenClaw plugin 放在這裡。OpenClaw 已內建而且實測夠用的功能（換模型、注入標記等）不重寫；記憶實測不夠用，所以有 [facts](facts/README.md)（ADR 0028）。
 
 規則：
 

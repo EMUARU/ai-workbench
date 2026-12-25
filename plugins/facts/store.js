@@ -109,7 +109,7 @@ async function locked(file, work) {
     if ((await old(lock, LOCK_STALE_MS)) && (await claim(`${lock}.clear`, mine))) {
       if (await old(lock, LOCK_STALE_MS)) await rm(lock, { force: true });
       await rm(`${lock}.clear`, { force: true });
-    } else if (await old(`${lock}.clear`, 60_000)) await rm(`${lock}.clear`, { force: true });
+    } else if (await old(`${lock}.clear`, 10_000)) await rm(`${lock}.clear`, { force: true });
     await sleep(30);
   }
   const own = async () => (await read(lock)) === mine;
@@ -163,7 +163,8 @@ async function logged(file, name) {
       return [];
     }
   });
-  return entries.filter((entry) => nameKey(entry.name) === nameKey(name));
+  const own = entries.filter((entry) => nameKey(entry.name) === nameKey(name));
+  return own.filter((entry, i) => entry.did !== "failed" && own[i + 1]?.did !== "failed");
 }
 
 /** Puts a line under its heading, which is made when it is not there yet. */
@@ -207,7 +208,12 @@ function edit(file, name, change) {
       at(old?.topic, old?.raw),
       at(did.topic, did.line),
     );
-    await replace(file, lines.join("\n"));
+    try {
+      await replace(file, lines.join("\n"));
+    } catch (error) {
+      await log(file, "failed", split(did.line ?? old.raw).name); // the entry above did not happen
+      throw error;
+    }
     return old ?? {};
   });
 }
@@ -245,17 +251,15 @@ export const move = (file, name, topic) =>
     return { what: "moved", topic: clean(topic), line: old.raw };
   });
 
-/** Takes back the last change to a fact. Doing it twice brings the change back. */
-export const undo = (file, name) =>
+/**
+ * Takes back the last change to a fact. Doing it twice brings the change back. Nothing happens
+ * when the fact was changed by hand since, or would go where `mine(topic)` says no.
+ */
+export const undo = (file, name, mine = () => true) =>
   edit(file, name, async (lines, old) => {
-    const entries = await logged(file, name);
-    // An entry that starts from what stands now never reached the file: a crash, or a program
-    // that held it. Look at the one before.
-    while (entries.length && entries.at(-1).now?.line !== old?.raw) {
-      if (entries.pop().was?.line !== old?.raw) return undefined; // changed by hand since then
-    }
-    const last = entries.at(-1);
-    if (!last) return undefined;
+    const last = (await logged(file, name)).at(-1);
+    if (!last || last.now?.line !== old?.raw) return undefined;
+    if (last.was && !mine(last.was.topic)) return undefined;
     if (last.was) put(lines, last.was.topic, last.was.line);
     return { what: "undone", topic: last.was?.topic, line: last.was?.line };
   });

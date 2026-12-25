@@ -6,6 +6,7 @@
 | --- | --- |
 | `store.js` | 讀寫 `facts.md`：取代、刪除、換位置、復原 |
 | `find.js` | 一則訊息該帶哪幾條 |
+| `words.js` | 主人說了什麼、一條事實是不是來自主人的話 |
 | `facts.js` | 一輪對話和工具的規則（誰能存、私密先問、專案範圍） |
 | `cli.mjs` | 主人和小窗自己看和改 |
 | `private-words.json` | 和 `ai_workbench.scopes.sensitive` 同一份字詞，有測試比對 |

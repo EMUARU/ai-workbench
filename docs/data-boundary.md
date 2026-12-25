@@ -24,9 +24,9 @@ This repository is public. It holds **code, templates and docs only**. Everythin
 
 ## Memory specifically · 關於記憶
 
-What the owner wants remembered is kept in one Markdown file per scope, `facts/facts.md` in the OpenClaw workspace on the laptop. The plugin in `plugins/facts/` reads and writes it ([facts.md](facts.md), ADR 0027). A message to a cloud model takes along the few facts that fit it, and the names of the others. This repo holds the plugin and made-up test facts (`evals/facts/`), never a real one.
+What the owner wants remembered is kept in one Markdown file per scope, `facts/facts.md` in the OpenClaw workspace on the laptop. The plugin in `plugins/facts/` reads and writes it ([facts.md](facts.md), ADR 0028). A message to a cloud model takes along the few facts that fit it, and the names of the others. This repo holds the plugin and made-up test facts (`evals/facts/`), never a real one.
 
-主人要記住的事放在筆電 OpenClaw 工作區的 `facts/facts.md`，一般和私密各一份，由 `plugins/facts/` 讀寫（[facts.md](facts.md)、ADR 0027）。傳給雲端模型的訊息會帶上相關的幾條，和其他事實的名稱。本 repo 只有外掛和虛構的測試題（`evals/facts/`），不放真的記憶。備份到私有 repo 並用 git-crypt 加密是第 4 週（issue #6）的工作，尚未完成。
+主人要記住的事放在筆電 OpenClaw 工作區的 `facts/facts.md`，一般和私密各一份，由 `plugins/facts/` 讀寫（[facts.md](facts.md)、ADR 0028）。傳給雲端模型的訊息會帶上相關的幾條，和其他事實的名稱。本 repo 只有外掛和虛構的測試題（`evals/facts/`），不放真的記憶。備份到私有 repo 並用 git-crypt 加密是第 4 週（issue #6）的工作，尚未完成。
 
 ## Vendor apps are outside the boundary · 廠商 app 不在邊界內
 

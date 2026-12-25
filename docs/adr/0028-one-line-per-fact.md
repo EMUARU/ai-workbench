@@ -1,4 +1,4 @@
-# 0027. Memory is one line per fact, and a turn gets only the few that fit
+# 0028. Memory is one line per fact, and a turn gets only the few that fit
 
 - Status: Accepted (2026-12-26; the owner asked for 「一套更完美的記憶慣例方式」 that saves tokens and beats the default)
 - Amends: [0002](0002-self-build-only-three-things.md), which left memory to OpenClaw. Carries out [0008](0008-conversations-are-not-memory.md) (scopes) and [0017](0017-zero-based-2027-strategy.md) §4 (the owner's Markdown files are the source of truth; what the runtime writes is only a proposal).
@@ -15,7 +15,7 @@ ADR 0002 says every built-in must pass a real test, and is replaced when it fail
 ## Decision
 
 1. **One line per fact, one place per fact**, in `facts/facts.md` of the workspace (outside `memory/`, which OpenClaw indexes for every conversation), plain Markdown that can be edited by hand. The name is unique; a new value replaces the old one and keeps its date and the owner's words. The old value goes to a log, from which any change can be undone.
-2. **Only the owner's words save.** A save must quote the message being answered, and its numbers and most of its words must come from there, or the owner said yes to a question that spelled the fact out. This is a comparison of words, not of meaning: it stops what the owner never mentioned, not every misreading, so each save is announced and can be undone.
+2. **Only the owner's words save.** A save must quote the message being answered, and its numbers and most of its words must come from there, or the owner said yes to a question that spelled out exactly what had been refused. This is a comparison of words, not of meaning: it stops what the owner never mentioned, not every misreading, so each save is announced and can be undone.
 3. **A conversation starts with all facts when they are short, otherwise with their names.** After that, a message brings only the few facts that fit it (at most 5, 600 characters), each once. The model looks up a name when word matching missed it.
 4. **Scopes as in ADR 0008.** Private facts are in the private agent's own file. A project's facts are read in that project, in projects linked to it, and in the everyday conversation when the project is named.
 5. **It is an OpenClaw plugin without dependencies.** It uses the public hook `before_prompt_build` and one tool. OpenClaw's memory search stays for daily notes; its nightly rewriting of `MEMORY.md` is switched off when the plugin is installed.

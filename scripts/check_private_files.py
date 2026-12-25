@@ -39,6 +39,7 @@ PRIVATE_NAMES = {
     "handoffs.csv",
     "ratings.csv",
     "commitments.jsonl",
+    "cards.json",
     "openclaw.json",
     "auth-profiles.json",
     "usage-refresh.txt",

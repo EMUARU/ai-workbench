@@ -99,17 +99,19 @@ class Phone:
                 if line.startswith("event: "):
                     name = line[7:].strip()
                 elif line.startswith("data: "):
-                    data = json.loads(line[6:])
-                    if name == "talk":
-                        self.saying, self.talk = data["saying"], data
-                    elif name == "say":
-                        self.saying = ("" if data["anew"] else self.saying) + data["add"]
-                    now = self.saying.join(self.answer())
-                    self.twice += [w for w in ("紀錄。", "說完。") if now.count(w) > 1]
-                    if self.saying:
-                        self.said.append(self.saying)
+                    self.heard(name, json.loads(line[6:]))
         except (OSError, ValueError, AttributeError):
             pass  # closed by leave()
+
+    def heard(self, kind: str, data: dict) -> None:
+        if kind == "talk":
+            self.saying, self.talk = data["saying"], data
+        elif kind == "say":
+            self.saying = ("" if data["anew"] else self.saying) + data["add"]
+        now = self.saying.join(self.answer())
+        self.twice += [w for w in ("紀錄。", "說完。") if now.count(w) > 1]
+        if self.saying:
+            self.said.append(self.saying)
 
     def answer(self) -> list[str]:
         """What has been saved of the answer to the last message, and an empty end."""
