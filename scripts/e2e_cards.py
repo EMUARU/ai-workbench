@@ -131,7 +131,7 @@ def checks(port: int, cfg: SecretaryConfig):
     p.post("stop", {"card": a, "run": p.pictures[a]["run"]})
     p.until(lambda: not p.pictures[a]["busy"])
     p.until(lambda: len(p.rows(b, "them")) >= 2 and not p.pictures[b]["busy"])
-    ends = [p.rows(card, "them")[-1] for card in (a, b)]
+    ends = [p.pictures[card]["messages"][-1]["text"] for card in (a, b)]  # or the question
     yield "stopping one leaves the other", ends[0] != FULL and ends[1] == FULL, str(ends)
     p.leave()
 
