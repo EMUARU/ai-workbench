@@ -97,6 +97,14 @@ test("the list by whose turn it is: due today or late waits for the owner, #63",
   assert.equal(state.promises.items.length, 5); // the old one stays, to go back to
 });
 
+test("a list cut at 30 never claims more than it knows, #63", () => {
+  const now = new Date(2026, 11, 25, 10).getTime();
+  const s = (due, platform) => ({ needs: { ok: true, items: [] }, promises: { ok: true, more: 5, items: [{ id: "a", due: due.toISOString(), platform }] } });
+  assert.equal(m.headline(s(new Date(2026, 11, 24), false), now), "至少 1 件事等你");
+  assert.match(m.headline(s(new Date(2026, 11, 24), true), now), /可能還有事等你/);
+  assert.equal(m.headline(s(new Date(2026, 11, 27), true), now), "現在沒有事等你"); // the rest is due later still
+});
+
 test("times to put off to are ahead, different, and at the end of a working day", () => {
   for (let day = 20; day < 28; day++) for (const hour of [0, 9, 16, 17, 23]) {
     const now = new Date(2026, 11, day, hour, 30).getTime();

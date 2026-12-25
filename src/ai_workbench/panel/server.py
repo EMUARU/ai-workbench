@@ -287,7 +287,12 @@ class _Server(ThreadingHTTPServer):
     def task(self, cfg: SecretaryConfig, body: object) -> dict:
         try:
             return tasks.change(cfg, body, self.clock())
-        except (OSError, ValueError, TypeError) as exc:  # the list cannot be read or written
+        except (
+            OSError,
+            ValueError,
+            TypeError,
+            AttributeError,
+        ) as exc:  # the list cannot be read or written
             print(f"panel: tasks: {type(exc).__name__}", file=sys.stderr, flush=True)
             raise chat.ChatError("broken") from None
         finally:

@@ -156,16 +156,20 @@ export function headline(state, now) {
   const ok = state.needs.ok && state.promises?.ok !== false;
   const count = items.length + more + tasksOf(state, now).now.length;
   if (!ok) return count ? `至少 ${count} 件事等你，有些讀不到` : "有些紀錄讀不到";
+  // The laptop sends the first 30 by due time: more could be due when even the last one is.
+  const last = state.promises?.more > 0 && state.promises.items.at(-1);
+  if (last && dueToday(last, now)) return count ? `至少 ${count} 件事等你` : "清單太長，可能還有事等你";
   return count ? `有 ${count} 件事等你` : "現在沒有事等你";
 }
+
+const dueToday = (t, now) => Boolean(t.due) && new Date(t.due).getTime() < new Date(now).setHours(24, 0, 0, 0);
 
 /** The list, by whose turn it is: the owner's own that are due today or late, what the team
  *  promised, and the rest of the owner's own. */
 export function tasksOf(state, now) {
   const items = state.promises?.items ?? [];
-  const tonight = new Date(now).setHours(24, 0, 0, 0);
   const mine = items.filter((t) => !t.platform);
-  const today = (t) => Boolean(t.due) && new Date(t.due).getTime() < tonight;
+  const today = (t) => dueToday(t, now);
   return { now: mine.filter(today), team: items.filter((t) => t.platform), later: mine.filter((t) => !today(t)) };
 }
 
@@ -183,16 +187,25 @@ export function laterTimes(now) {
 }
 
 /** The state as it will be after ``change``, so that a tap shows at once. */
-export function withTask(state, { op, id, text, due }) {
+export function withTask(state, { op, id, text, due, was }) {
   const { promises } = state;
   const put = (items) => ({ ...state, promises: { ...promises, items } });
   if (op === "add") return put([...promises.items, { id, text, due, platform: false }]);
   if (op === "due") return put(promises.items.map((t) => (t.id === id ? { ...t, due } : t)));
-  return put(promises.items.filter((t) => t.id !== id)); // done or dropped; reopened: the laptop knows it
+  const rest = promises.items.filter((t) => t.id !== id);
+  return put(op === "reopen" ? [...rest, was] : rest);
+}
+
+/** Whether the laptop has it as ``change`` wanted, when its answer was lost. */
+export function hasTask({ promises }, { op, id, key, due }) {
+  const t = promises.items.find((x) => (op === "add" ? x.key === key : x.id === id));
+  if (op === "due") return Boolean(t) && (due ? new Date(t.due).getTime() === new Date(due).getTime() : !t.due);
+  return Boolean(t) === ["add", "reopen"].includes(op);
 }
 
 export const UNCHANGED = {
   away: "連不到筆電，沒有改到。",
+  unknown: "連不到筆電，還不知道有沒有改到。",
   gone: "清單裡已經沒有這件事。",
   long: "太長了，寫短一點。",
   broken: "清單的檔案現在讀寫不了，沒有改到。",

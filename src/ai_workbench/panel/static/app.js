@@ -1,5 +1,5 @@
 import { makeChat } from "./chat.js";
-import { DEFAULT_LOOK, PALETTES, QUOTAS, SCHEMES, SECTIONS, SIZES, READS, STARTS, UNCHANGED, VERSION, WINDOWS, WORK_STATES, ago, cleanLook, clock, dueWords, headline, laterTimes, nextExpiry, quotaView, sayLine, shiftTimes, summary, tasksOf, vendorView, webLink, withTask } from "./model.js";
+import { DEFAULT_LOOK, PALETTES, QUOTAS, SCHEMES, SECTIONS, SIZES, READS, STARTS, UNCHANGED, VERSION, WINDOWS, WORK_STATES, ago, cleanLook, clock, dueWords, hasTask, headline, laterTimes, nextExpiry, quotaView, sayLine, shiftTimes, summary, tasksOf, vendorView, webLink, withTask } from "./model.js";
 
 const LOOK_KEY = "panel-look";
 const COPY_KEY = "panel-last";
@@ -54,7 +54,12 @@ let expiry = 0; // timer for the next number that stops being current
 let changes = 0; // goes up with every change to the list: data asked for before it is old
 let undone = null; // { text, t }: what was just finished, for a moment
 let undoTimer = 0;
-let unsent = ""; // a new thing that the laptop did not get yet
+let shownUndone = null;
+let real = null; // the laptop's data; ``state`` is this with ``pending`` on top
+let pending = []; // changes to the list on their way
+let chain = Promise.resolve(""); // the last request about the list
+let draft = null; // a new thing that the laptop may not have yet
+let looking = null; // the request for data on its way
 
 // --- look ---------------------------------------------------------------------------
 
@@ -183,6 +188,10 @@ function render() {
   clearTimeout(expiry);
   if (!state) {
     $("peek").hidden = true;
+    pending = [];
+    sayDone(null);
+    undoLine();
+    if (sheet.dataset.kind === "task") sheet.close();
     $("peek").replaceChildren();
     if (openVendor || sheet.dataset.kind === "say") sheet.close(); // no data left to talk about
     return $("parts").replaceChildren();
@@ -201,8 +210,7 @@ function render() {
   const waits = state.needs.items.length + (state.needs.more ?? 0) + tasksOf(state, now).now.length;
   $("switch").dataset.count = view === "chat" && waits ? String(waits) : "";
   $("switch").classList.toggle("news", view === "home" && Boolean(news));
-  const { t, text } = undone ?? {};
-  $("undo-line").replaceChildren(...[text && h("span", null, text), t && h("button", { class: "act", id: "undo-task", onclick: () => changeTask({ op: "reopen", id: t.id }, t) }, "復原")].filter(Boolean));
+  undoLine();
   $("parts").replaceChildren(...look.order.filter((id) => !look.hidden.includes(id)).map((id) => BUILD[id](now)).filter(Boolean));
   if (focus && !document.activeElement?.id) $(focus)?.focus({ preventScroll: true });
   const { ok, items } = state.platform;
@@ -211,45 +219,65 @@ function render() {
 
 // --- the list -------------------------------------------------------------------------
 
-/** Shows ``change`` at once and hands it to the laptop. What did not get there is said, and
- *  the list shows what the laptop has. */
+/** What is on the screen: the laptop's list, with the changes that are on their way. */
+function settle() {
+  state = real && pending.reduce(withTask, real);
+}
+
+/** One request after another: an undo must not overtake what it undoes. Gives why it was
+ *  not made, or "" when the laptop has it. */
+async function ask(change) {
+  const { was, ...body } = change;
+  const why = await (chain = chain.then(() => handTask(body)));
+  if (!why && real && change.op !== "add") {
+    real = withTask(real, change);
+    store(COPY_KEY, real);
+  }
+  changes++; // data asked for before this is old
+  if (!sampleNode) await load();
+  if (why !== "away") return why;
+  // The answer was lost, perhaps not the request: the list tells.
+  return away || !real ? "unknown" : hasTask(real, change) ? "" : why;
+}
+
+/** Shows a change at once and hands it to the laptop. What was not made is said and goes back. */
 async function changeTask(change, t) {
+  if (!state) return;
+  const mine = { ...change, was: t };
+  pending = [...pending, mine];
   sheet.close();
-  clearTimeout(undoTimer);
-  undone = null;
-  const before = state;
-  if (change.op !== "reopen") state = withTask(state, change);
-  changes++;
-  if (["done", "drop"].includes(change.op)) sayDone({ t, text: `${change.op === "done" ? "做完了" : "拿掉了"}：${t.text}` });
-  if (sampleNode) {
-    if (change.op === "reopen") state = withTask(state, { ...t, op: "add" });
-    return render();
-  }
+  sayDone(["done", "drop"].includes(change.op) ? { t, text: `${change.op === "done" ? "做完了" : "拿掉了"}：${t.text}` } : null);
+  settle();
   render();
-  const why = await handTask(change);
-  changes++;
-  if (why) {
-    sayDone({ text: UNCHANGED[why] ?? UNCHANGED.bad });
-    if (state) state = before; // as far as this phone knows; the next look has the truth
-  }
-  await load();
+  if (document.activeElement === document.body) $("undo-task")?.focus({ preventScroll: true });
+  const why = await ask(mine);
+  pending = pending.filter((x) => x !== mine);
+  settle();
+  if (why && state) sayDone({ text: `${UNCHANGED[why] ?? UNCHANGED.bad}（${t.text}）`, t: change.op === "reopen" && t });
   render();
-  return why;
+}
+
+function undoLine() {
+  if (undone === shownUndone) return; // said once
+  shownUndone = undone;
+  const { t, text } = undone ?? {};
+  $("undo-line").replaceChildren(...[text && h("span", null, text), t && h("button", { class: "act", id: "undo-task", onclick: () => changeTask({ op: "reopen", id: t.id }, t) }, "復原")].filter(Boolean));
 }
 
 function sayDone(what) {
   clearTimeout(undoTimer);
   undone = what;
-  undoTimer = setTimeout(() => {
+  if (what) undoTimer = setTimeout(() => {
     undone = null;
     render();
   }, UNDO_TASK_MS);
 }
 
 async function handTask(change) {
+  if (sampleNode) return "";
   try {
-    const res = await fetch("api/task", { method: "POST", headers: { "Content-Type": "application/json", "X-Panel": "1" }, body: JSON.stringify(change), signal: AbortSignal.timeout(WAIT_MS) });
-    return res.status === 403 ? "" : (await res.json()).why; // refused: the next look says so and forgets
+    const res = await fetch("api/task", { method: "POST", headers: { "Content-Type": "application/json", "X-Panel": "1" }, body: JSON.stringify(change), keepalive: true, signal: AbortSignal.timeout(WAIT_MS) });
+    return (await res.json()).why;
   } catch {
     return "away";
   }
@@ -278,26 +306,35 @@ function taskSheet(t) {
     t.due && h("div", { class: "acts" }, h("button", { class: "act plain", onclick: () => changeTask({ op: "due", id: t.id, due: "" }, t) }, "不要期限")));
 }
 
+const newDraft = () => ({ text: "", going: false, key: [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("") });
+
 function addSheet() {
-  const key = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
-  const words = h("input", { type: "text", id: "task-text", maxlength: 300, placeholder: "要做什麼？", "aria-label": "要做什麼", enterkeyhint: "done", autocomplete: "off" });
-  words.value = unsent;
+  // The same words keep their key until the laptop has them, so they never become two things.
+  if (!draft || draft.going || (real && hasTask(real, { op: "add", key: draft.key }))) draft = newDraft();
+  const mine = draft;
+  const words = h("input", { type: "text", id: "task-text", maxlength: 300, placeholder: "要做什麼？", "aria-label": "要做什麼", enterkeyhint: "done", autocomplete: "off", oninput: () => (mine.text = words.value) });
+  words.value = mine.text;
   const note = h("p", { class: "small warn", role: "status" });
-  let going = false;
   const add = async (due) => {
     const text = words.value.trim();
     if (!text) return words.focus();
-    if (going) return;
-    going = true;
-    unsent = text; // until the laptop has it
-    const why = sampleNode ? "" : await handTask({ op: "add", text, due, key });
-    going = false;
-    if (why) return void (note.textContent = UNCHANGED[why] ?? UNCHANGED.bad);
-    unsent = "";
-    if (sampleNode) state = withTask(state, { op: "add", id: `C0-${key}`, text, due });
-    changes++;
-    sheet.close();
-    sampleNode ? render() : load();
+    if (mine.going) return;
+    mine.going = true;
+    const why = await ask({ op: "add", text, due, key: mine.key });
+    mine.going = false;
+    const here = words.isConnected && sheet.open;
+    if (why) {
+      const say = UNCHANGED[why] ?? UNCHANGED.bad;
+      if (here) note.textContent = say;
+      else if (state) sayDone({ text: `${say}（${text}）` });
+      return render();
+    }
+    if (sampleNode) real = withTask(real, { op: "add", id: `C0-${mine.key}`, text, due });
+    if (draft === mine) draft = null;
+    if (here) sheet.close();
+    sayDone({ text: `加進去了：${text}` });
+    settle();
+    render();
   };
   words.addEventListener("keydown", (e) => e.key === "Enter" && !e.isComposing && e.keyCode !== 229 && add(""));
   openSheet("task", "加一件事", words, note,
@@ -441,46 +478,51 @@ function goTo(to) {
 
 // --- data ---------------------------------------------------------------------------
 
-async function load() {
+function load() {
   if (sampleNode) {
     const s = JSON.parse(sampleNode.textContent);
-    state = shiftTimes(s, Date.now() - new Date(s.at).getTime());
+    real ??= shiftTimes(s, Date.now() - new Date(s.at).getTime());
+    settle();
     return render();
   }
-  if (loading) return render(); // the phone may have slept since that request went out
+  if (looking) render(); // the phone may have slept since that request went out
+  return (looking ??= fetchState().finally(() => (looking = null)));
+}
+
+async function fetchState() {
   loading = true;
-  const seen = changes;
-  let again = false;
   $("refresh").classList.add("busy");
-  try {
-    render(); // the phone may have slept: what is on the screen can be hours old
-    const res = await fetch("api/state", { cache: "no-store", signal: AbortSignal.timeout(WAIT_MS) });
-    if (res.status === 403) {
-      state = null; // not the owner's sign-in any more: forget the copy too
-      chat.forget();
-      store(COPY_KEY, null);
-      away = "這個小窗只給主人看。請確認手機的 Tailscale 登入。";
-    } else if (!res.ok) {
-      away = "小窗的程式沒有回應。";
-    } else if (seen !== changes) {
-      again = true; // from before a tap: it would show the old list
-    } else {
-      const fresh = await res.json();
-      if (fresh.version !== VERSION) {
-        away = "小窗更新過了，關掉再打開一次。";
+  let seen;
+  do {
+    seen = changes;
+    try {
+      render(); // the phone may have slept: what is on the screen can be hours old
+      const res = await fetch("api/state", { cache: "no-store", signal: AbortSignal.timeout(WAIT_MS) });
+      if (res.status === 403) {
+        real = null; // not the owner's sign-in any more: forget the copy too
+        chat.forget();
+        store(COPY_KEY, null);
+        away = "這個小窗只給主人看。請確認手機的 Tailscale 登入。";
+      } else if (!res.ok) {
+        away = "小窗的程式沒有回應。";
       } else {
-        state = fresh;
-        away = "";
-        store(COPY_KEY, state);
+        const fresh = await res.json();
+        if (seen !== changes) continue; // from before a change: it would show the old list
+        if (fresh.version !== VERSION) {
+          away = "小窗更新過了，關掉再打開一次。";
+        } else {
+          real = fresh;
+          away = "";
+          store(COPY_KEY, real);
+        }
       }
+    } catch {
+      away = "連不到筆電，它可能睡著了。";
     }
-  } catch {
-    away = "連不到筆電，它可能睡著了。";
-  } finally {
-    loading = false;
-    $("refresh").classList.remove("busy");
-  }
-  if (again) return load();
+  } while (seen !== changes);
+  settle();
+  loading = false;
+  $("refresh").classList.remove("busy");
   render();
 }
 
@@ -491,7 +533,7 @@ function start() {
   show("home");
   if (!sampleNode) {
     const copy = stored(COPY_KEY);
-    if (copy?.version === VERSION) state = copy;
+    if (copy?.version === VERSION) state = real = copy;
   }
   $("refresh").addEventListener("click", load);
   $("switch").addEventListener("click", () => goTo(view === "chat" ? "home" : "chat"));
@@ -512,7 +554,7 @@ function start() {
   try {
     render();
   } catch {
-    state = null; // a damaged copy: forget it, the laptop has the real one
+    state = real = null; // a damaged copy: forget it, the laptop has the real one
     store(COPY_KEY, null);
   }
   // A notification leads to #chat; the owner may also want to start there.
@@ -527,6 +569,7 @@ async function keepPage() {
   const swapped = () => {
     if (!had) return;
     if (chat.speaking()) return void setTimeout(swapped, 1000); // a recording, or the rest of an answer, would be lost
+    if (pending.length || undone || draft?.going) return void setTimeout(swapped, 1000);
     const busy = sheet.open ? [sheet, "close"] : document.activeElement === $("say") ? [$("say"), "blur"] : null;
     if (busy) busy[0].addEventListener(busy[1], swapped, { once: true });
     else location.reload();

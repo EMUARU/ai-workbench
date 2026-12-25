@@ -63,8 +63,9 @@ def parse_when(text: str, now: datetime, tz: ZoneInfo) -> str:
 
 
 class CommitmentStore:
-    def __init__(self, path: str | Path) -> None:
+    def __init__(self, path: str | Path, wait_s: float = 10.0) -> None:
         self.path = Path(path)
+        self.wait_s = wait_s  # for another writer to finish
 
     def _events(self) -> list[dict]:
         if not self.path.exists():
@@ -77,8 +78,13 @@ class CommitmentStore:
 
     def _append(self, event: dict) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self.path.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(event, ensure_ascii=False) + "\n")
+        with self.path.open("ab+") as fh:
+            # A line cut short (a crash, an edit by hand) must not swallow the next one.
+            if fh.seek(0, 2):
+                fh.seek(-1, 2)
+                if fh.read(1) != b"\n":
+                    fh.write(b"\n")
+            fh.write((json.dumps(event, ensure_ascii=False) + "\n").encode("utf-8"))
 
     def all(self) -> dict[str, Commitment]:
         items: dict[str, Commitment] = {}
@@ -114,15 +120,20 @@ class CommitmentStore:
         source: str = "",
         key: str = "",
     ) -> Commitment:
-        with filelock.locked(self.path):
+        with filelock.locked(self.path, self.wait_s):
             return self._add(text, now, due, owner, source, key)
 
     def _add(
         self, text: str, now: datetime, due: str, owner: str, source: str, key: str
     ) -> Commitment:
         existing = self.all()
-        if key and (same := [c for c in existing.values() if c.key == key]):
-            return same[0]
+        same = next((c for c in existing.values() if key and c.key == key), None)
+        if same:
+            # Asked again because the answer was lost: the newest words count, once.
+            if same.status == "open" and (same.text, same.due) != (text.strip(), due):
+                same.text, same.due = text.strip(), due
+                self._append({"op": "add", **same.__dict__})
+            return same
         base = now.strftime("C%m%d")
         n = 1 + sum(1 for k in existing if k.startswith(base))
         c = Commitment(
@@ -144,7 +155,7 @@ class CommitmentStore:
         return c
 
     def _change(self, cid: str, event: dict) -> Commitment:
-        with filelock.locked(self.path):
+        with filelock.locked(self.path, self.wait_s):
             self._require(cid)
             self._append({**event, "id": cid})
             return self.all()[cid]

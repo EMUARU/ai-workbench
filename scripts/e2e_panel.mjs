@@ -108,7 +108,7 @@ const cases = {
     await p.waitForSelector(".task >> text=先記著");
     await down();
     await p.click(".task .ring");
-    await p.waitForSelector("text=連不到筆電，沒有改到");
+    await p.waitForSelector("text=連不到筆電，還不知道有沒有改到");
     assert.equal(await p.locator(".task").count(), 1);
     await p.click("#add-task");
     await p.fill("#task-text", "第二件");
@@ -118,6 +118,61 @@ const cases = {
     await up();
     await p.click("#sheet >> text=加進去");
     await p.waitForSelector(".task >> text=第二件");
+  },
+  "an answer that is lost: one thing with the newest words, and what was done counts": async (p) => {
+    const lose = (yes) => (yes ? p.route("**/api/task", async (r) => { await r.fetch(); await r.abort(); }) : p.unroute("**/api/task"));
+    const texts = () => p.evaluate(() => fetch("api/state").then((r) => r.json()).then((s) => s.promises.items.map((t) => t.text)));
+    const old = (await texts()).length;
+    await p.click("#add-task");
+    await p.fill("#task-text", "買牛奶");
+    await p.route("**/api/state", (r) => r.abort()); // and the list cannot be asked
+    await lose(true);
+    await p.click("#sheet >> text=加進去");
+    await p.waitForSelector("#sheet >> text=還不知道有沒有改到");
+    await p.click("#close-sheet");
+    await p.click("#add-task");
+    assert.equal(await p.inputValue("#task-text"), "買牛奶");
+    await p.fill("#task-text", "買牛奶和蛋");
+    await lose(false);
+    await p.unroute("**/api/state");
+    await p.click("#sheet >> text=明天");
+    await p.waitForSelector("text=加進去了：買牛奶和蛋");
+    assert.deepEqual([(await texts()).length, (await texts()).includes("買牛奶和蛋")], [old + 1, true]);
+    await lose(true);
+    await p.locator(".task", { hasText: "買牛奶和蛋" }).locator(".ring").click();
+    await wait(500);
+    assert.match(await p.innerText("#undo-line"), /做完了：買牛奶和蛋/); // it did arrive
+    assert.equal((await texts()).length, old);
+  },
+  "undo right after done, slow network: the undo wins; a look from before a tap changes nothing": async (p) => {
+    await p.click("#add-task");
+    await p.fill("#task-text", "慢慢來");
+    await p.click("#sheet >> text=加進去");
+    const row = p.locator(".task", { hasText: "慢慢來" });
+    await row.waitFor();
+    let first = true;
+    await p.route("**/api/task", async (r) => { if (first) { first = false; await wait(700); } await r.continue(); });
+    await row.locator(".ring").click();
+    await p.click("#undo-task");
+    await wait(1200);
+    assert.equal(await row.count(), 1);
+    // The old list arrives after the tap.
+    await p.route("**/api/state", async (r) => { const res = await r.fetch(); await wait(600); await r.fulfill({ response: res }); }, { times: 1 });
+    await p.click("#refresh");
+    await wait(200);
+    await row.locator(".ring").click();
+    await wait(1000);
+    assert.equal(await row.count(), 0);
+  },
+  "not the owner any more: nothing of the list stays on the screen": async (p) => {
+    await p.click("#add-task");
+    await p.fill("#task-text", "秘密");
+    await p.click("#sheet >> text=加進去");
+    await p.locator(".task", { hasText: "秘密" }).waitFor();
+    await p.route("**/api/**", (r) => r.fulfill({ status: 403, body: '{"why":"owner"}' }));
+    await p.locator(".task", { hasText: "秘密" }).locator(".ring").click();
+    await p.waitForSelector("text=只給主人看");
+    assert.doesNotMatch(await text(p), /秘密/);
   },
   "data is text, never markup": async (p) => {
     assert.match(await text(p), /<b>MARK<\/b>/);
@@ -208,7 +263,7 @@ const cases = {
 let failed = 0;
 await up();
 try {
-  for (const [name, run] of Object.entries(cases)) {
+  for (const [name, run] of Object.entries(cases).filter(([n]) => n.includes(process.argv[2] ?? ""))) {
     const p = await phone();
     try {
       await run(p);

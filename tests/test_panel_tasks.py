@@ -59,6 +59,27 @@ def test_the_same_request_twice_changes_nothing_more(cfg):
         assert CommitmentStore(cfg.commitments_file).all() == one
 
 
+def test_asked_again_with_other_words_it_is_still_one_thing_with_the_newest(cfg):
+    add = {"op": "add", "text": "買牛奶", "key": KEY}
+    cid = tasks.change(cfg, add, NOW)["id"]
+    due = "2026-12-26T18:00+08:00"
+    assert tasks.change(cfg, {**add, "text": "買牛奶和蛋", "due": due}, NOW)["id"] == cid
+    assert shown(cfg) == [("買牛奶和蛋", due)]
+    tasks.change(cfg, {"op": "done", "id": cid}, NOW)
+    tasks.change(cfg, add, NOW)  # a late repeat does not bring it back
+    assert shown(cfg) == []
+    with pytest.raises(ChatError, match="gone"):
+        tasks.change(cfg, {"op": "due", "id": cid, "due": due}, NOW)
+
+
+def test_a_last_line_without_its_end_does_not_swallow_the_next(cfg):
+    CommitmentStore(cfg.commitments_file).add("舊的", NOW)
+    path = Path(cfg.commitments_file)
+    path.write_bytes(path.read_bytes().rstrip(b"\n"))
+    tasks.change(cfg, {"op": "add", "text": "新的", "key": KEY}, NOW)
+    assert [t for t, _ in shown(cfg)] == ["舊的", "新的"]
+
+
 def test_the_chief_and_the_phone_at_once_lose_nothing(cfg):
     def many(n):
         for i in range(10):
@@ -136,9 +157,10 @@ def test_nobody_else_can_change_the_list(cfg, ask, headers):
 
 
 def test_a_broken_or_missing_list_is_said_and_left_alone(cfg, ask, tmp_path):
-    Path(cfg.commitments_file).write_text("{oops\n", encoding="utf-8")
-    assert ask({"op": "add", "text": "x", "key": KEY}) == (409, {"why": "broken"})
-    assert Path(cfg.commitments_file).read_text(encoding="utf-8") == "{oops\n"
+    for damage in ("{oops\n", "[]\n"):
+        Path(cfg.commitments_file).write_text(damage, encoding="utf-8")
+        assert ask({"op": "add", "text": "x", "key": KEY}) == (409, {"why": "broken"})
+        assert Path(cfg.commitments_file).read_text(encoding="utf-8") == damage
     cfg.commitments_file = str(tmp_path / "typo" / "c.jsonl")
     assert ask({"op": "add", "text": "x", "key": KEY}) == (409, {"why": "broken"})
     assert not (tmp_path / "typo").exists()

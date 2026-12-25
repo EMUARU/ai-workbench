@@ -16,6 +16,7 @@ from ai_workbench.secretary.commitments import CommitmentStore
 from ai_workbench.secretary.config import SecretaryConfig
 
 MAX_TEXT = 300
+WAIT_S = 4.0  # for the chief to finish writing; the page gives up after 10
 FAR = timedelta(days=3 * 366)
 _ID = re.compile(r"C[0-9]{4}-[0-9]{1,6}")
 _KEY = re.compile(r"[0-9a-f]{32}")
@@ -40,7 +41,7 @@ def change(cfg: SecretaryConfig, body: object, now: datetime) -> dict:
     path = Path(cfg.commitments_file)
     if not path.parent.is_dir():  # a wrong setting: do not start a second list there
         raise FileNotFoundError("folder")
-    store = CommitmentStore(path)
+    store = CommitmentStore(path, WAIT_S)
     op, cid = body.get("op"), body.get("id")
     if op == "add":
         text, key = body.get("text"), body.get("key")
@@ -62,7 +63,10 @@ def change(cfg: SecretaryConfig, body: object, now: datetime) -> dict:
         elif op == "reopen":
             store.reopen(cid, now)
         elif op == "due":
-            store.snooze(cid, _due(body.get("due"), now))
+            due = _due(body.get("due"), now)
+            if cid in (known := store.all()) and known[cid].status != "open":
+                raise ChatError("gone")  # the chief closed it meanwhile
+            store.snooze(cid, due)
         else:
             raise ChatError("bad")
     except KeyError:
