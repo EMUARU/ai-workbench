@@ -352,6 +352,8 @@ def test_only_display_modules_read_persona_fields():
     for path in SRC.rglob("*.py"):
         if path.parent.name == "secretary" and path.name in allowed:
             continue
+        if path == SRC / "panel" / "view.py":  # the phone panel shows the names (#66)
+            continue
         hits = PERSONA_FIELDS.findall(path.read_text(encoding="utf-8"))
         assert not hits, (path, hits)
     assert any((SRC / "router").rglob("*.py")) and any((SRC / "scopes").rglob("*.py"))

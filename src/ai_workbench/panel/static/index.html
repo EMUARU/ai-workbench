@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>總管小窗</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#fbf6f1">
+<meta name="apple-mobile-web-app-title" content="小窗">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header>
+  <div class="bar">
+    <strong id="chief">總管</strong>
+    <span id="stamp" role="status"></span>
+    <button id="refresh" class="round" aria-label="重新整理"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 3.5v4h-4"/></svg></button>
+    <button id="open-look" class="round" aria-label="設定外觀"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg></button>
+  </div>
+  <div class="hero">
+    <div>
+      <h1 id="hello"></h1>
+      <p id="headline"></p>
+    </div>
+    <svg id="scene" viewBox="0 0 160 150" aria-hidden="true">
+      <defs>
+        <clipPath id="glass"><path d="M28 130V62a52 48 0 0 1 104 0V130Z"/></clipPath>
+        <linearGradient id="air" x1="0" y1="0" x2="0" y2="1"><stop class="air-1" offset="0"/><stop class="air-2" offset="1"/></linearGradient>
+      </defs>
+      <path class="frame" d="M20 134V62a60 56 0 0 1 120 0V134Z"/>
+      <g clip-path="url(#glass)">
+        <rect x="20" y="0" width="120" height="140" fill="url(#air)"/>
+        <g class="stars"><circle cx="50" cy="52" r="1.5"/><circle cx="66" cy="34" r="1.1"/><circle cx="88" cy="48" r="1.3"/><circle cx="56" cy="76" r="1"/><circle cx="118" cy="66" r="1.4"/></g>
+        <circle class="sun" cx="102" cy="52" r="13"/>
+        <circle class="bite" cx="108" cy="47" r="11"/>
+        <path class="cloud" d="M42 74a7 7 0 0 1 1-14 10 10 0 0 1 19-2 8 8 0 0 1 3 16Z"/>
+        <path class="far" d="M20 112q26-26 54-10t66-12v50H20Z"/>
+        <path class="near" d="M20 124q34-18 62-6t58-8v30H20Z"/>
+        <path class="bars" d="M80 10V132M24 84H136"/>
+        <path class="curtain left" d="M22 8H62Q58 62 38 90 32 108 34 134H22Z"/>
+        <path class="curtain right" d="M138 8H98Q102 62 122 90 128 108 126 134H138Z"/>
+        <g class="closed"><rect class="curtain" x="22" y="6" width="116" height="130"/><path class="folds" d="M36 10V134M50 10V134M64 10V134M79 10V134M94 10V134M108 10V134M122 10V134"/></g>
+      </g>
+      <rect class="sill" x="8" y="130" width="144" height="11" rx="5.5"/>
+      <g class="plant">
+        <g class="grass"><path d="M34 112Q32 98 24 92"/><path d="M36 112Q35 94 33 84"/><path d="M39 112Q40 92 46 82"/><path d="M41 112Q44 100 53 95"/></g>
+        <path class="pot" d="M25 110H50L47 128a4 4 0 0 1-4 3H32a4 4 0 0 1-4-3Z"/>
+        <path class="rim" d="M23 107H52V114H23Z"/>
+      </g>
+      <g class="mail" transform="rotate(-5 112 118)">
+        <rect x="94" y="106" width="36" height="25" rx="3"/><path d="M95 108l17 13 17-13"/><circle cx="130" cy="106" r="5"/>
+      </g>
+    </svg>
+  </div>
+  <p id="notice" role="status" hidden></p>
+</header>
+<main id="parts" aria-busy="true"></main>
+<footer id="foot"></footer>
+<dialog id="sheet" aria-labelledby="sheet-title"></dialog>
+<noscript>這個小窗要開啟 JavaScript 才能用。</noscript>
+<script type="module" src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <clipPath id="g"><path d="M158 372V226a98 92 0 0 1 196 0V372Z"/></clipPath>
+    <linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a9d6f2"/><stop offset="1" stop-color="#e6f4fa"/></linearGradient>
+  </defs>
+  <rect width="512" height="512" fill="#f3dfcd"/>
+  <path d="M138 384V226a118 112 0 0 1 236 0V384Z" fill="#ffffff"/>
+  <g clip-path="url(#g)">
+    <rect x="138" y="110" width="236" height="280" fill="url(#s)"/>
+    <circle cx="308" cy="206" r="26" fill="#ffd873"/>
+    <path d="M138 346q60-46 124-20t112-16v80H138Z" fill="#a9cfa0"/>
+    <path d="M256 120V384M150 270H362" stroke="#ffffff" stroke-width="12"/>
+  </g>
+  <rect x="112" y="372" width="288" height="26" rx="13" fill="#9a5c3c"/>
+  <g fill="none" stroke-width="15" stroke-linecap="round">
+    <path d="M194 322Q190 286 164 266M212 322Q216 280 238 254" stroke="#6fa35c"/>
+    <path d="M203 322Q201 272 197 242" stroke="#8fbf7c"/>
+  </g>
+  <path d="M168 320H238L230 362a14 14 0 0 1-14 11H190a14 14 0 0 1-14-11Z" fill="#d98e68"/>
+</svg>

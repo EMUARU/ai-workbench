@@ -122,6 +122,10 @@ class SecretaryConfig:
     names: dict[str, str] = field(default_factory=dict)  # role id -> own name
     persona_section_ok: bool = True  # False: [persona] was not a table (falls back)
 
+    # [panel]  the phone panel (docs/panel.md); it only shows, it changes nothing
+    panel_port: int = 8765  # on this machine only; Tailscale Serve brings it to the phone
+    panel_owner_login: str = ""  # Tailscale login that may open it (empty: this machine only)
+
     folder: str = ""  # the settings file's folder, set by load_config; not a setting
 
     @property
@@ -187,6 +191,7 @@ _SECTIONS = {
     "prep": {"prep_enabled", "prep_hours", "brief_times", "prep_routines", "prep_agent"},
     "backup": {"backup_keep_days", "backup_push"},
     "persona": {"theme", "owner_title", "names"},
+    "panel": {"panel_port", "panel_owner_login"},
 }
 
 

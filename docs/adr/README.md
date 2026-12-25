@@ -38,6 +38,7 @@ The current direction is in four records. Read them first; the rest explain how 
 | [0021](0021-compare-windows-on-chat-research-and-use.md) | Compare windows on chat quality, research quality and which window the owner actually opens, not only finished issues | Accepted |
 | [0022](0022-measure-readability-and-advise.md) | Measure how often each vendor's quota can be read; with two unreliable vendors the router only advises | Accepted |
 | [0023](0023-cloud-trial-is-a-second-window.md) | The January cloud trial is a second, separate window: no sync, no way back to the laptop, non-private by absence, disposable host | Accepted |
+| [0024](0024-phone-panel-looks-first.md) | The phone panel comes early, and its first version only looks | Accepted (0023 is the cloud trial, in an open PR) |
 
 ## Plans that were dropped
 
