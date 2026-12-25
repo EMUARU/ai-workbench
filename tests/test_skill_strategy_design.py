@@ -171,7 +171,26 @@ def test_replay_rarely_refuses_a_good_change():
     assert max(p**2 * (1 - p) for p in (i / 300 for i in range(301))) <= 4 / 27 + 1e-12
     slips_through = 1 - 0.8**2  # a case that fell to 20%
     assert slips_through == pytest.approx(0.36)
+    runs = 3 + 5 * 2
+    assert runs == 13 and runs * 2 == 26  # percent of a week when one run costs 2
     assert 52 * 9 / 256 < 1.9  # useless skills let in per year, at one trial a week
+
+
+def test_a_useless_token_saver_is_kept_at_most_once_in_sixteen():
+    # Doing nothing makes both runs of a task alike, so for every pair of amounts the lot
+    # decides which one was "with". At most one of the two orders saves 20%.
+    for one, other in itertools.product(range(1, 41), repeat=2):
+        assert (one <= 0.8 * other) + (other <= 0.8 * one) <= 1
+    assert 0.5**4 == 1 / 16
+    assert 52 / 16 == pytest.approx(3.3, abs=0.06)
+
+
+@pytest.mark.parametrize(
+    ("every_days", "keep_days", "chance"), [(7, 30, 0.51), (30, 90, 0.46), (30, 30, 0.996)]
+)
+def test_chance_of_one_wrong_removal_in_a_year(every_days, keep_days, chance):
+    times = {7: 52, 30: 12}[every_days]
+    assert 1 - (1 - exp(-keep_days / every_days)) ** times == pytest.approx(chance, abs=0.005)
 
 
 @pytest.mark.parametrize(("calls", "warm", "cold"), [(20, 5_700, 21_400), (5, 20_000, 82_500)])

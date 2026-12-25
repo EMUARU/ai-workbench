@@ -55,8 +55,9 @@ def checks(lab: Lab):
     config["plugins"] = {"entries": {"skill-workshop": {"enabled": False}}}
     lab.config.write_text(json.dumps(config), encoding="utf-8")
     yield "and still with the plugin disabled", info("learned")["modelVisible"]
+    there = seen("learned")
     (learned / "learned").rename(lab.root / "moved-out")
-    yield "a learned skill that is moved out is gone", not seen("learned")
+    yield "a learned skill that is moved out is gone", there and not seen("learned")
 
     source = lab.root / "source"
     add(source, "refused")
