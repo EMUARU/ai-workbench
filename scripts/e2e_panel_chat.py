@@ -29,22 +29,30 @@ from ai_workbench.secretary.config import SecretaryConfig
 
 WORDS = ["先說", "一句，", "再說", "第二句，", "最後", "說完。"]
 FULL = "".join(WORDS)
+LOOK = ["等我", "看一下", "紀錄。"]
 
 
 class Slow(BaseHTTPRequestHandler):
     calls = 0
     words, gap_s = WORDS, 0.3
+    look = False  # say something, use a tool, then answer
 
     def do_POST(self):  # noqa: N802
         type(self).calls += 1
-        self.rfile.read(int(self.headers.get("content-length", 0)))
+        asked = json.loads(self.rfile.read(int(self.headers.get("content-length", 0))))
+        look = self.look and asked["messages"][-1].get("role") != "tool"
         self.send_response(200)
         self.send_header("content-type", "text/event-stream")
         self.end_headers()
         try:
-            for word in [*self.words, None]:
-                delta = {"role": "assistant", "content": word} if word else {}
-                choice = {"index": 0, "delta": delta, "finish_reason": None if word else "stop"}
+            deltas = [{"role": "assistant", "content": w} for w in (LOOK if look else self.words)]
+            if look:
+                call = {"name": "read", "arguments": '{"path": "AGENTS.md"}'}
+                tool = {"index": 0, "id": f"c{self.calls}", "type": "function", "function": call}
+                deltas.append({"tool_calls": [tool]})
+            for delta in [*deltas, {}]:
+                end = None if delta else "tool_calls" if look else "stop"
+                choice = {"index": 0, "delta": delta, "finish_reason": end}
                 base = {"id": "x", "object": "chat.completion.chunk", "created": 1, "model": "g1"}
                 chunk = json.dumps(base | {"choices": [choice]})
                 self.wfile.write(f"data: {chunk}\n\n".encode())
@@ -63,6 +71,7 @@ class Phone:
 
     def __init__(self, port: int) -> None:
         self.port, self.talk, self.saying, self.said = port, {}, "", []
+        self.twice: list[str] = []  # words that stood on the screen two times
         self.conn = http.client.HTTPConnection("127.0.0.1", port, timeout=20)
         self.conn.request("GET", "/api/chat")
         self.res = self.conn.getresponse()
@@ -81,10 +90,19 @@ class Phone:
                         self.saying, self.talk = data["saying"], data
                     elif name == "say":
                         self.saying = ("" if data["anew"] else self.saying) + data["add"]
+                    now = self.saying.join(self.answer())
+                    self.twice += [w for w in ("紀錄。", "說完。") if now.count(w) > 1]
                     if self.saying:
                         self.said.append(self.saying)
         except (OSError, ValueError, AttributeError):
             pass  # closed by leave()
+
+    def answer(self) -> list[str]:
+        """What has been saved of the answer to the last message, and an empty end."""
+        saved: list[str] = []
+        for m in self.talk["messages"]:
+            saved = [] if m["who"] == "me" else [*saved, m["text"]]
+        return ["\n".join(saved) + "\n", ""]
 
     def leave(self) -> None:
         self.conn.close()
@@ -171,6 +189,18 @@ def checks(port: int, cfg: SecretaryConfig, reset):
     for one in many[1:]:
         one.leave()
     Slow.words, Slow.gap_s = WORDS, 0.3
+
+    Slow.look = True
+    q.twice.clear()
+    q.post("send", message("查一下", q.talk["session"]))
+    q.until(lambda: q.saying)
+    r = Phone(port)
+    q.until(lambda: q.texts("them")[-1:] == [FULL] and not q.talk["busy"])
+    both = "".join(q.answer())
+    ok = not q.twice and not r.twice and "".join(LOOK) in both and FULL in both
+    yield "words before and after a tool: each stands there once", ok, str(q.twice + r.twice)
+    r.leave()
+    Slow.look = False
 
     said = len(q.said)
     with _gateway(cfg) as gw:
