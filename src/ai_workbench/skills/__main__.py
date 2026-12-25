@@ -77,7 +77,7 @@ def main(argv: list[str] | None = None) -> int:
         bad = reviews.check(args.roots)
         for state, folder in bad:
             print(f"{state}: {folder.name} ({folder})")
-            if state != "link":
+            if state in ("unread", "changed"):
                 _print_scan(folder)
                 if args.move_out:
                     print(f"  moved to {reviews.move_out(folder)}")

@@ -7,6 +7,7 @@ that is why every outside skill is also read in full before it is installed (doc
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 from dataclasses import dataclass
@@ -21,9 +22,9 @@ RULES: tuple[tuple[str, str, re.Pattern[str]], ...] = (
         "pipe-to-shell",
         STOP,
         re.compile(
-            r"(curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b[^\n|]{0,300}\|\s{0,20}"
+            r"\b(curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b[^\n|]{0,300}\|\s{0,20}"
             r"(sudo\s{1,20})?((ba|z|da)?sh|iex|pwsh|powershell|python3?|node|Invoke-Expression)\b"
-            r"|(iex|Invoke-Expression|eval)\b[^\n]{0,60}(curl|wget|iwr|irm|DownloadString)",
+            r"|\b(iex|Invoke-Expression|eval)\b[^\n]{0,60}\b(curl|wget|iwr|irm|DownloadString)\b",
             re.I,
         ),
     ),
@@ -72,7 +73,12 @@ RULES: tuple[tuple[str, str, re.Pattern[str]], ...] = (
     ),
     # Blank space that pushes text out of a reader's or a scanner's sight.
     ("padding", STOP, re.compile(r"(\r?\n[ \t]{0,8}){40}|[ \t\u3000]{300}")),
-    ("hidden-text", STOP, re.compile("[\u202a-\u202e\u2066-\u2069\U000e0000-\U000e007f]")),
+    (
+        "hidden-text",
+        STOP,
+        re.compile("[\u202a-\u202e\u2066-\u2069\U000e0000-\U000e007f\U000e0100-\U000e01ef]"),
+    ),
+    ("zero-width", LOOK, re.compile("[\u200b\u200c\u2060\ufeff]")),
     ("long-blob", LOOK, re.compile(r"[A-Za-z0-9+/]{200,}={0,2}")),
     (
         "credentials",
@@ -102,7 +108,8 @@ RULES: tuple[tuple[str, str, re.Pattern[str]], ...] = (
 )
 SCRIPTS = {".sh", ".bash", ".ps1", ".bat", ".cmd", ".py", ".js", ".mjs", ".cjs", ".ts", ".rb"}
 IMAGES = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF87a", b"GIF89a", b"RIFF", b"\x00\x00\x01\x00")
-# OpenClaw writes these on install, after the review. They are scanned but not fingerprinted.
+# OpenClaw writes these on install. A skill that brings its own is stopped (review.py), so they
+# are left out of the fingerprint.
 OPENCLAWS = {".clawhub/origin.json", ".openclaw/source-origin.json"}
 MAX_FILES, MAX_BYTES = 400, 1_000_000
 
@@ -120,10 +127,19 @@ def is_link(path: Path) -> bool:
     return path.is_symlink() or path.is_junction()  # a junction is Windows' folder link
 
 
+def walk(folder: Path):
+    """`os.walk` that fails on a folder it cannot open, instead of leaving it out."""
+
+    def fail(error: OSError) -> None:
+        raise error
+
+    return os.walk(folder, onerror=fail)
+
+
 def files(folder: Path) -> list[tuple[str, Path]]:
     """Every file and link below `folder`; links are not followed."""
     found = []
-    for base, folders, names in os.walk(folder):
+    for base, folders, names in walk(folder):
         links = [n for n in folders if is_link(Path(base) / n)]
         for name in [*names, *links]:
             path = Path(base) / name
@@ -131,21 +147,37 @@ def files(folder: Path) -> list[tuple[str, Path]]:
     return sorted(found)
 
 
+def _openclaws(rel: str, path: Path) -> bool:
+    """A small JSON object where OpenClaw keeps its own: not part of what was read."""
+    if rel not in OPENCLAWS or is_link(path) or path.stat().st_size > 5000:
+        return False
+    try:
+        return isinstance(json.loads(path.read_bytes()), dict)
+    except ValueError:
+        return False
+
+
 def digest(folder: Path) -> str:
     """One fingerprint for all names and contents, the same on Windows and Linux."""
     total = hashlib.sha256()
     for rel, path in files(folder):
-        if rel in OPENCLAWS and not is_link(path):
+        if _openclaws(rel, path):
             continue
-        body = os.readlink(path).encode() if is_link(path) else path.read_bytes()
-        total.update(f"{rel}\0{hashlib.sha256(body).hexdigest()}\n".encode())
+        kind = "link" if is_link(path) else "file"
+        body = str(path.readlink()).encode("utf-8", "surrogatepass") if kind == "link" else None
+        inner = hashlib.sha256(path.read_bytes() if body is None else body).hexdigest()
+        total.update(f"{kind}\0{rel}\0{inner}\n".encode("utf-8", "surrogatepass"))
     return total.hexdigest()
+
+
+def has_skill_file(names: list[str]) -> bool:
+    return any(n.lower() == "skill.md" for n in names)  # Windows does not tell them apart
 
 
 def scan(folder: Path) -> list[Finding]:
     listed = files(folder)
     out: list[Finding] = []
-    if not (folder / "SKILL.md").is_file():
+    if not has_skill_file([rel for rel, _ in listed]):
         out.append(Finding("no-skill-file", STOP, "there is no SKILL.md"))
     if len(listed) > MAX_FILES:
         out.append(Finding("too-many-files", STOP, f"{len(listed)} files, too many to read"))
@@ -154,9 +186,6 @@ def scan(folder: Path) -> list[Finding]:
             out.append(Finding("link", STOP, "a link to another place", rel))
             continue
         body = path.read_bytes()
-        if body.startswith(IMAGES):  # by content: a program can be called .png
-            out.append(Finding("image", LOOK, "a picture: look at it", rel))
-            continue
         if len(body) > MAX_BYTES:
             out.append(Finding("too-large", STOP, f"{len(body):,} bytes, too large to read", rel))
             continue
@@ -164,6 +193,9 @@ def scan(folder: Path) -> list[Finding]:
             text = body.decode("utf-8-sig")
         except UnicodeDecodeError:
             text = "\0"
+        if "\0" in text and body.startswith(IMAGES):  # by content: a program can be called .png
+            out.append(Finding("image", LOOK, "a picture: look at it", rel))
+            continue
         if "\0" in text:
             out.append(Finding("not-text", STOP, "not text, so nobody can read it", rel))
             continue

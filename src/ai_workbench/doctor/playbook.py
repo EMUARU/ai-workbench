@@ -13,12 +13,12 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from ai_workbench.doctor.checks import check_gateway, check_secretary
+from ai_workbench.doctor.checks import check_gateway, check_secretary, skill_reviews
 from ai_workbench.doctor.config import DoctorConfig
 from ai_workbench.doctor.model import Status
 from ai_workbench.doctor.state import DoctorState, save_state
 from ai_workbench.doctor.system import System
-from ai_workbench.skills.review import ReviewError, Reviews, bundled
+from ai_workbench.skills.review import bundled
 
 
 @dataclass
@@ -217,17 +217,21 @@ def _start_secretary(ctx: Ctx) -> tuple[bool, str]:
 
 def _move_out_skills(ctx: Ctx) -> tuple[bool, str]:
     """An unread skill becomes a draft; it is used again once it was read (docs/skills.md)."""
-    reviews = Reviews(Path(ctx.cfg.skills_home))
     moved, left = [], []
     try:
-        for root in map(Path, ctx.cfg.skill_dirs):
-            for state, folder in reviews.check([root]) if root.is_dir() else []:
-                if state == "link" or bundled(root):  # moving these would break something else
+        reviews, dirs = skill_reviews(ctx.cfg)
+        for root in filter(Path.is_dir, dirs):
+            fixed = bool(bundled(root))  # taking away what OpenClaw ships would break it
+            for state, folder in reviews.check([root]):
+                if fixed or state not in ("unread", "changed"):
                     left.append(folder.name)
                     continue
-                reviews.move_out(folder)
-                moved.append(folder.name)
-    except (OSError, ReviewError) as exc:
+                try:
+                    reviews.move_out(folder)
+                    moved.append(folder.name)
+                except (OSError, ValueError):  # one that is in use does not protect the others
+                    left.append(folder.name)
+    except (OSError, ValueError) as exc:
         return False, f"移不走（{type(exc).__name__}）"
     text = f"移到待讀區：{'、'.join(moved)}" if moved else "沒有移動"
     return not left, text + (f"；要人看：{'、'.join(left)}" if left else "")
@@ -297,7 +301,7 @@ PLAYBOOK: dict[str, Plan] = {
     "gh_offline": Plan(act_when_degraded=False),
     "secretary_down": Plan([START_SECRETARY], _ask_claude_secretary),
     "secretary_config_bad": Plan([], _ask_claude_secretary),
-    "skill_unread": Plan([MOVE_OUT_SKILLS], _ask_about_skills),
+    "skills_unread": Plan([MOVE_OUT_SKILLS], _ask_about_skills),
     "skills_unreadable": Plan([], _ask_about_skills),
     "disk_low": Plan([CLEANUP], act_when_degraded=True),
     "disk_full": Plan(

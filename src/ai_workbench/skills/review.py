@@ -15,12 +15,24 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from ..filelock import locked
-from .scan import LOOK, MAX_BYTES, NOTE, STOP, Finding, digest, files, is_link, scan
+from .scan import (
+    LOOK,
+    MAX_BYTES,
+    NOTE,
+    OPENCLAWS,
+    STOP,
+    Finding,
+    digest,
+    files,
+    has_skill_file,
+    is_link,
+    scan,
+)
 
 SEVERITY = {STOP: "critical", LOOK: "warn", NOTE: "info"}
 RISKS = ("low", "medium", "high")
 NAME = r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}"
-MAX_TOTAL = 50 * MAX_BYTES
+MAX_TOTAL = 20 * MAX_BYTES
 
 
 class ReviewError(ValueError):
@@ -70,22 +82,38 @@ class Reviews:
         return self.to_read / f"{name}-{sha[:12]}"
 
     def set_aside(self, name: str, source: Path, sha: str) -> Path:
-        if sum(p.lstat().st_size for _, p in files(source)) > MAX_TOTAL:
-            raise ReviewError("the skill is too large to read")
+        """A whole copy to read. It appears under its name only when it is complete."""
         target = self.place(name, sha)
-        shutil.rmtree(target, ignore_errors=True)
-        shutil.copytree(source, target, symlinks=True)
+        if target.is_dir():
+            if digest(target) == sha:
+                return target
+            self._step_aside(target)
+        self.to_read.mkdir(parents=True, exist_ok=True)
+        new = self.to_read / f".{target.name}.{os.getpid()}"
+        shutil.rmtree(new, ignore_errors=True)
+        shutil.copytree(source, new, symlinks=True)
+        if digest(new) != sha:
+            raise ReviewError("the skill changed while it was copied")
+        new.rename(target)
         return target
+
+    def _step_aside(self, target: Path) -> None:
+        """Someone changed the copy that waits: keep it under another name."""
+        n = 1
+        while (other := target.with_name(f"{target.name}-changed-{n}")).exists():
+            n += 1
+        target.rename(other)
 
     def move_out(self, folder: Path) -> Path:
         """Take a skill nobody read out of OpenClaw's sight; nothing is thrown away."""
+        _copyable(folder)
         name = folder.name if re.fullmatch(NAME, folder.name) else "skill"
-        target = self.place(name, digest(folder))
-        self.to_read.mkdir(parents=True, exist_ok=True)
-        if target.exists():  # the same content was moved out before
-            shutil.rmtree(folder)
-        else:
-            shutil.move(folder, target)
+        target = self.set_aside(name, folder, digest(folder))
+        target.with_name(f"{target.name}.from.txt").write_text(str(folder), encoding="utf-8")
+        for file in folder.iterdir():  # first what OpenClaw looks for: it fails before any harm
+            if has_skill_file([file.name]):
+                file.unlink()
+        shutil.rmtree(folder, ignore_errors=True)
         return target
 
     def approve(
@@ -128,13 +156,17 @@ class Reviews:
             source = Path(str(request.get("sourcePath") or ""))
             if not source.is_absolute() or not source.is_dir():
                 return _block("the skill files cannot be found")
-            sha, found = digest(source), scan(source)
+            _copyable(source)
+            if any(rel in OPENCLAWS for rel, _ in files(source)):
+                return _block("it brings a file that only OpenClaw writes on install")
+            sha = digest(source)
+            if self.find(name, sha):
+                return {"protocolVersion": 1, "decision": "allow"}
+            folder = self.set_aside(name, source, sha)
+            found = scan(source)
             found.sort(key=lambda f: (STOP, LOOK, NOTE).index(f.level))  # the worst first
             shown = [_shown(f) for f in found[:20]]
             more = f" {len(found) - 20} more findings: use scan." if len(found) > 20 else ""
-            if self.find(name, sha):
-                return {"protocolVersion": 1, "decision": "allow", "findings": shown}
-            folder = self.set_aside(name, source, sha)
         except ReviewError as error:
             return _block(str(error))
         except OSError:
@@ -157,11 +189,15 @@ class Reviews:
         read = {(r.get("name"), r.get("sha256")) for r in rows}
         known = {name for name, _ in read}
         out = []
-        for folder in (f for root in roots for f in installed(root)):
-            if is_link(folder):
-                out.append(("link", folder))
-            elif (folder.name, digest(folder)) not in read:
-                out.append(("changed" if folder.name in known else "unread", folder))
+        for state, folder in (f for root in roots for f in installed(root)):
+            if state == "skill":
+                try:
+                    if (folder.name, digest(folder)) in read:
+                        continue
+                    state = "changed" if folder.name in known else "unread"
+                except OSError:
+                    state = "unreadable"
+            out.append((state, folder))
         return out
 
     def approve_bundled(self, root: Path) -> int:
@@ -172,7 +208,7 @@ class Reviews:
         rows = self.all()
         read = {(r.get("name"), r.get("sha256")) for r in rows}
         new = 0
-        for folder in installed(root):
+        for folder in (f for state, f in installed(root) if state == "skill"):
             sha = digest(folder)
             if (folder.name, sha) in read:
                 continue
@@ -183,17 +219,37 @@ class Reviews:
         return new
 
 
-def installed(root: Path) -> list[Path]:
-    """The skill folders OpenClaw finds below `root`, at any depth, and links to elsewhere."""
-    out = []
-    for base, folders, names in os.walk(root):
+def installed(root: Path) -> list[tuple[str, Path]]:
+    """What OpenClaw finds below `root`, at any depth: ``skill``, or something to look at.
+
+    ``link`` leads elsewhere, ``loose`` is a SKILL.md in the root itself (it hides all others),
+    ``unreadable`` could not be opened. Like OpenClaw, dot folders (its own history, drafts and
+    half-done installs) and ``node_modules`` are passed over."""
+    out: list[tuple[str, Path]] = []
+    if not root.is_dir():
+        return out
+
+    def note(error: OSError) -> None:
+        out.append(("unreadable", Path(error.filename or root)))
+
+    for base, folders, names in os.walk(root, onerror=note):
         here = Path(base)
-        if "SKILL.md" in names and here != root:
-            out.append(here)
-            folders.clear()  # what is inside belongs to this skill
-            continue
-        out += [here / n for n in folders if is_link(here / n)]
-    return sorted(out)
+        if has_skill_file(names):
+            out.append(("loose" if here == root else "skill", here))
+            if here != root:
+                folders.clear()  # what is inside belongs to this skill
+                continue
+        folders[:] = [n for n in folders if not n.startswith(".") and n != "node_modules"]
+        out += [("link", here / n) for n in folders if is_link(here / n)]
+    return sorted(out, key=lambda row: row[1])
+
+
+def _copyable(folder: Path) -> None:
+    listed = files(folder)
+    if any(is_link(path) for _, path in listed):
+        raise ReviewError("it holds links to other places")
+    if sum(path.stat().st_size for _, path in listed) > MAX_TOTAL:
+        raise ReviewError("it is too large to read")
 
 
 def bundled(root: Path) -> str:

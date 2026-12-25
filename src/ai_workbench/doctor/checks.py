@@ -218,20 +218,39 @@ def check_secretary(sys: System, cfg: DoctorConfig, _: datetime | None) -> Check
     return CheckResult(name, Status.FAIL, "secretary_down", "祕書背景程序沒有在跑")
 
 
+def skill_reviews(cfg: DoctorConfig) -> tuple[Reviews, list[Path]]:
+    """The record and the folders, or an error when moving skills could do harm."""
+    if not isinstance(cfg.skill_dirs, list) or not all(isinstance(d, str) for d in cfg.skill_dirs):
+        raise ReviewError("skill_dirs 要是清單")
+    dirs = [Path(d).expanduser() for d in cfg.skill_dirs]
+    home = Path(cfg.skills_home).expanduser()
+    for path in (*dirs, home):
+        if not path.is_absolute() or path == Path(path.anchor):
+            raise ReviewError(f"要寫完整路徑：{path}")
+    if any(home.is_relative_to(d) for d in dirs):
+        raise ReviewError("skills_home 不能放在技能資料夾裡")
+    reviews = Reviews(home)
+    if not reviews.file.is_file():  # a wrong path or a first run: every skill would look unread
+        raise ReviewError("還沒有審查紀錄，先登記現有的技能")
+    return reviews, dirs
+
+
 def check_skills(sys: System, cfg: DoctorConfig, _: datetime | None) -> CheckResult:
     """Every installed skill is one that was read, unchanged since (docs/skills.md)."""
     name = "skills"
     try:
-        dirs = [Path(d) for d in cfg.skill_dirs]
-        bad = Reviews(Path(cfg.skills_home)).check(dirs)
-    except (OSError, ReviewError) as exc:
-        detail = f"讀不到技能或審查紀錄（{type(exc).__name__}）"
+        reviews, dirs = skill_reviews(cfg)
+        bad = reviews.check(dirs)
+    except (OSError, ValueError) as exc:  # ReviewError is a ValueError
+        detail = str(exc) if isinstance(exc, ReviewError) else type(exc).__name__
+        detail = f"讀不到技能或審查紀錄（{detail}）"
         return CheckResult(name, Status.FAIL, "skills_unreadable", detail)
     if not bad:
         return CheckResult(name, Status.OK)
     words = {"unread": "沒讀過", "changed": "被改過", "link": "是連結"}
+    words |= {"loose": "SKILL.md 放錯層", "unreadable": "打不開"}
     shown = "、".join(f"{folder.name}（{words[state]}）" for state, folder in bad[:5])
-    return CheckResult(name, Status.FAIL, "skill_unread", f"{len(bad)} 個技能要檢查：{shown}")
+    return CheckResult(name, Status.FAIL, "skills_unread", f"{len(bad)} 個技能要檢查：{shown}")
 
 
 def enabled_checks(cfg: DoctorConfig) -> list[Check]:
