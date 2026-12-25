@@ -99,6 +99,7 @@ h2 span { font-weight: 400; font-size: .8125rem; color: var(--sub); }
 .meter i { display: block; height: 100%; border-radius: 4px; background: var(--accent); }
 .meter.low i { background: var(--warn); }
 .quota .value { font-variant-numeric: tabular-nums; font-size: .9375rem; text-align: end; min-width: 4.6em; }
+.quota small { display: block; font-size: .75rem; color: var(--sub); }
 .steps { display: flex; gap: 5px; margin: 8px 0 4px; }
 .steps i { flex: 1; height: 5px; border-radius: 3px; background: var(--track); }
 .steps i.on { background: var(--accent); }

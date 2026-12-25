@@ -5,7 +5,7 @@ import * as m from "../src/ai_workbench/panel/static/model.js";
 
 const at = (s) => new Date(s).getTime();
 const NOW = at("2026-12-25T09:30:00+08:00");
-const win = (o) => ({ window: "weekly", used: 38, low: false, valid_until: "2026-12-25T10:00:00+08:00", last_used: 38, last_at: "2026-12-25T09:00:00+08:00", reset_at: "", ...o });
+const win = (o) => ({ window: "weekly", used: 38, low: false, valid_until: "2026-12-25T10:00:00+08:00", last_used: 38, last_at: "2026-12-25T09:00:00+08:00", last_reset: "", maybe_full: false, reset_at: "", ...o });
 
 function luminance(hex) {
   const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
@@ -52,18 +52,29 @@ test("the last number is dropped once its window has reset", () => {
   const v = m.quotaView(win({ reset_at: "2026-12-25T10:30:00+08:00" }), at("2026-12-25T11:00:00+08:00"), "left");
   assert.equal(v.known, false);
   assert.doesNotMatch(v.note, /62/);
+  const old = win({ used: null, valid_until: "", last_reset: "2026-12-25T10:30:00+08:00" });
+  assert.match(m.quotaView(old, NOW, "left").note, /62/);
+  assert.doesNotMatch(m.quotaView(old, at("2026-12-25T11:00:00+08:00"), "left").note, /62/);
 });
 
 test("the bar shows the tightest known window", () => {
-  const v = { windows: [win(), win({ window: "5h", used: 97, low: true })] };
-  assert.equal(m.tightest(v, NOW).window, "5h");
-  assert.equal(m.tightest({ windows: [win({ used: null, valid_until: "" })] }, NOW), null);
+  const row = (...windows) => m.vendorView({ windows }, NOW, "left");
+  const none = { used: null, valid_until: "" };
+  assert.equal(row(win(), win({ window: "5h", used: 97, low: true })).text, "5 小時剩 3%");
+  assert.equal(row(win()).note, "");
+  assert.equal(row(win(none)).text, "現在不明");
+  // an unread window could be the full one: say so, and say it louder when it looks full
+  assert.equal(row(win(), win({ window: "5h", ...none })).note, "5 小時不明");
+  const full = row(win(), win({ window: "5h", ...none, maybe_full: true }));
+  assert.equal(full.text, "5 小時可能用完了");
+  assert.equal(full.low, true);
 });
 
 test("headline: never 'nothing to do' when something could not be read", () => {
   const s = (needs) => ({ needs });
   assert.equal(m.headline(s({ ok: true, items: [1, 2] })), "有 2 件事等你");
   assert.equal(m.headline(s({ ok: true, items: [] })), "沒有要你決定的事");
+  assert.equal(m.headline(s({ ok: true, items: [1, 2], more: 5 })), "有 7 件事等你");
   assert.match(m.headline(s({ ok: false, items: [] })), /讀不到/);
   assert.match(m.headline(s({ ok: false, items: [1] })), /至少 1 件/);
 });
@@ -84,6 +95,12 @@ test("due words", () => {
 test("links open only web addresses", () => {
   assert.equal(m.webLink("https://github.com/x"), "https://github.com/x");
   for (const bad of ["javascript:alert(1)", "D:\\a\\b.md", "data:text/html,x", "", null]) assert.equal(m.webLink(bad), "");
+});
+
+test("the next moment a number stops being current", () => {
+  const s = (...windows) => ({ quota: { items: [{ windows }] } });
+  assert.equal(m.nextExpiry(s(win(), win({ valid_until: "2026-12-25T09:40:00+08:00" })), NOW), at("2026-12-25T09:40:00+08:00"));
+  assert.equal(m.nextExpiry(s(win()), at("2026-12-25T10:00:00+08:00")), null);
 });
 
 test("sky follows the clock for all 24 hours", () => {

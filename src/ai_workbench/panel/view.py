@@ -8,9 +8,13 @@ showing it as current at that moment, even when the page is an old saved copy.
 
 from __future__ import annotations
 
+import json
+import ntpath
+import posixpath
 import sys
 from collections.abc import Callable
 from datetime import datetime, timedelta
+from pathlib import Path, PureWindowsPath
 from urllib.parse import urlsplit
 
 from ai_workbench import vendors
@@ -22,6 +26,7 @@ from ai_workbench.secretary.config import SecretaryConfig
 from ai_workbench.secretary.prep import DecisionStore
 from ai_workbench.secretary.work import Snapshot, WorkStore
 
+VERSION = 1  # of the snapshot's shape; a phone drops a saved copy of another version
 MAX_ITEMS = 30
 MAX_TEXT = 400
 WINDOW_ORDER = ("5h", "daily", "weekly", "monthly")
@@ -30,6 +35,15 @@ WINDOW_ORDER = ("5h", "daily", "weekly", "monthly")
 def _clip(text: object) -> str:
     flat = " ".join(str(text or "").split())
     return flat if len(flat) <= MAX_TEXT else flat[: MAX_TEXT - 1] + "…"
+
+
+def _there(path: str | Path) -> Path:
+    """``path``, if its folder exists. A file not written yet is empty; a missing folder
+    is a wrong setting, and must not read as "nothing to do"."""
+    path = Path(path)
+    if not path.parent.is_dir():
+        raise FileNotFoundError("folder")
+    return path
 
 
 def _part(read: Callable[[], tuple[bool, list[dict]]]) -> dict:
@@ -47,25 +61,28 @@ def _part(read: Callable[[], tuple[bool, list[dict]]]) -> dict:
 
 
 def _last_number(rows: list[dict], provider: str, window: str, now: datetime) -> tuple:
-    """(used, when) of the last number read in the window that is still running."""
+    """(used, when, its reset) of the last number read in the window still running."""
     for r in reversed(attribution._readings(rows, provider, window)):
         if r.reset_at is not None and r.reset_at <= now:
             break  # it belongs to a window that is over
         if r.t <= now:
-            return r.used, r.t.isoformat()
-    return None, ""
+            return r.used, r.t.isoformat(), r.reset_at.isoformat() if r.reset_at else ""
+    return None, "", ""
 
 
-def _split(rows: list[dict], log: attribution.Log, provider: str, now: datetime) -> dict | None:
+def _split(
+    rows: list[dict], log: attribution.Log, provider: str, now: datetime, shown: float | None
+) -> dict | None:
+    """Who used the week, only when it splits the same number the page shows."""
     sp = attribution.subscription_split(rows, log, provider, "weekly", now)
-    if sp.total is None or not (sp.exact or log.coverage):
+    if shown is None or sp.total != shown or not (sp.exact or log.coverage):
         return None
     parts = {k: round(getattr(sp, k), 1) for k in ("owner", "platform", "unknown")}
     return {**parts, "exact": sp.exact}
 
 
 def _quota(cfg: SecretaryConfig, now: datetime) -> tuple[bool, list[dict]]:
-    rows = usage._rows(cfg.quota_file)
+    rows = usage._rows(_there(cfg.quota_file))
     log = attribution.load_log(cfg.quota_file.with_name(attribution.ACTIVITY_FILE))
     latest = dispatch.latest_quota(rows, now, usage.STALE_HOURS)
     out = []
@@ -82,7 +99,7 @@ def _quota(cfg: SecretaryConfig, now: datetime) -> tuple[bool, list[dict]]:
             if q.used_pct is not None and q.read_at is not None:
                 ends = q.read_at + timedelta(hours=usage.STALE_HOURS)
                 until = min(ends, q.reset_at or ends).isoformat()
-            last, last_at = _last_number(rows, v.id, name, now)
+            last, last_at, last_reset = _last_number(rows, v.id, name, now)
             windows.append(
                 {
                     "window": name,
@@ -92,15 +109,18 @@ def _quota(cfg: SecretaryConfig, now: datetime) -> tuple[bool, list[dict]]:
                     "reset_at": q.reset_at.isoformat() if q.reset_at else "",
                     "last_used": last,
                     "last_at": last_at,
+                    "last_reset": last_reset,
+                    # unknown, but one of the readings in doubt says it is used up
+                    "maybe_full": q.used_up,
                 }
             )
-        weekly_known = any(w["window"] == "weekly" and w["used"] is not None for w in windows)
+        weekly = next((w["used"] for w in windows if w["window"] == "weekly"), None)
         out.append(
             {
                 "id": v.id,
                 "name": v.short.split("（")[0],
                 "windows": windows,
-                "split": _split(rows, log, v.id, now) if weekly_known else None,
+                "split": _split(rows, log, v.id, now, weekly),
             }
         )
     return True, out
@@ -114,23 +134,24 @@ def _clean(snap: Snapshot) -> bool:
 
 
 def _needs(cfg: SecretaryConfig) -> tuple[bool, list[dict]]:
-    ok, out = True, []
-    if cfg.prep_enabled:
-        store = DecisionStore(cfg.decisions_file)
-        for d in store.open():
-            out.append(
-                {
-                    "kind": "decision",
-                    "id": d.id,
-                    "text": _clip(d.question),
-                    "options": [_clip(o) for o in d.options],
-                    "recommend": d.recommend,
-                    "untrusted": d.untrusted,
-                }
-            )
-        ok = store.broken() == 0
+    # Shown whether or not [prep] is on: ``secretary decide add`` works either way.
+    store = DecisionStore(_there(cfg.decisions_file))
+    found = store.all().values()
+    ok = store._broken == 0  # from the same read, so a line being written is not missed
+    out = [
+        {
+            "kind": "decision",
+            "id": d.id,
+            "text": _clip(d.question),
+            "options": [_clip(o) for o in d.options],
+            "recommend": d.recommend,
+            "untrusted": d.untrusted,
+        }
+        for d in found
+        if d.status == "open"
+    ]
     try:
-        snap = WorkStore(cfg.work_file).snapshot()
+        snap = WorkStore(_there(cfg.work_file)).snapshot()
     except Exception as exc:  # noqa: BLE001 - still show the decisions that were read
         print(f"panel: work log unreadable: {type(exc).__name__}", file=sys.stderr, flush=True)
         return False, out
@@ -145,15 +166,24 @@ def _needs(cfg: SecretaryConfig) -> tuple[bool, list[dict]]:
                     "kind": "accept",
                     "id": t.id,
                     "text": _clip(t.goal),
-                    "where": _clip(t.where),
+                    "where": _where(t.where),
                     "checks": checks,
                 }
             )
     return ok and _clean(snap), out
 
 
+def _where(text: str) -> str:
+    """A web address whole, a file by its name only: folders stay on the laptop."""
+    if _web(text):
+        return text
+    if ntpath.isabs(text) or posixpath.isabs(text):
+        return _clip(PureWindowsPath(text).name)  # splits on both kinds of slash
+    return _clip(text)
+
+
 def _work(cfg: SecretaryConfig) -> tuple[bool, list[dict]]:
-    snap = WorkStore(cfg.work_file).snapshot()
+    snap = WorkStore(_there(cfg.work_file)).snapshot()
     going = [
         {
             "id": t.id,
@@ -171,25 +201,46 @@ def _work(cfg: SecretaryConfig) -> tuple[bool, list[dict]]:
 
 
 def _promises(cfg: SecretaryConfig) -> tuple[bool, list[dict]]:
-    return True, [
+    store = CommitmentStore(_there(cfg.commitments_file))
+    known = all(ev.get("op") in ("add", "done", "drop", "snooze") for ev in store._events())
+    return known, [
         {"id": c.id, "text": _clip(c.text), "due": c.due, "platform": c.owner == "platform"}
-        for c in CommitmentStore(cfg.commitments_file).open()
+        for c in store.open()
     ]
 
 
 def _platform(cfg: SecretaryConfig, now: datetime) -> tuple[bool, list[dict]]:
+    folder = Path(cfg.incident_dir)
+    if not cfg.incident_dir or not folder.is_dir():
+        return False, []
+    dated = True  # sources.platform skips an incident whose time it cannot read
+    for path in sorted(folder.glob("*.jsonl"))[-2:]:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                dated &= _aware(json.loads(line).get("started_at"))
     found = sources.platform(RealSystem(), cfg, now)
-    return True, [{"text": _clip(i.title.removeprefix("[平台] "))} for i in found]
+    return dated, [{"text": _clip(i.title.removeprefix("[平台] "))} for i in found]
+
+
+def _aware(text: object) -> bool:
+    try:
+        return datetime.fromisoformat(str(text)).tzinfo is not None
+    except ValueError:
+        return False
 
 
 def _web(url: str) -> str:
-    parts = urlsplit(url)
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return ""
     return url if parts.scheme in ("https", "http") and parts.netloc else ""
 
 
 def snapshot(cfg: SecretaryConfig, now: datetime) -> dict:
     who = persona.from_config(cfg)
     return {
+        "version": VERSION,
         "at": now.isoformat(),
         "chief": who.chief,
         "owner": who.owner,

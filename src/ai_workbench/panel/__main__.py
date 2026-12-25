@@ -27,7 +27,15 @@ def main(argv: list[str] | None = None) -> int:
         Path(args.preview).write_text(preview.page(datetime.now().astimezone()), encoding="utf-8")
         print(f"已寫好 {args.preview}（示範資料）")
         return 0
-    cfg = load_config(args.config)
+    if not args.config:  # with defaults every record is missing, which looks like "all done"
+        print(f"要指定設定檔：--config secretary.toml（或環境變數 {ENV}）", file=sys.stderr)
+        return 1
+    try:
+        cfg = load_config(args.config)
+        server.check(cfg)
+    except (OSError, ValueError) as exc:
+        print(f"設定檔有問題：{exc}", file=sys.stderr)
+        return 1
     try:
         srv = server.make(cfg, cfg.panel_port)
     except OSError as exc:

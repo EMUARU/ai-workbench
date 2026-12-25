@@ -8,6 +8,7 @@ import re
 from datetime import datetime, timedelta
 
 from ai_workbench.panel.server import STATIC
+from ai_workbench.panel.view import VERSION
 
 
 def sample(now: datetime) -> dict:
@@ -26,9 +27,18 @@ def sample(now: datetime) -> dict:
             "reset_at": at(**reset),
             "last_used": used,
             "last_at": read,
+            "last_reset": at(**reset),
+            "maybe_full": False,
         }
 
-    unread = {"used": None, "valid_until": "", "low": False, "reset_at": ""}
+    unread = {
+        "used": None,
+        "valid_until": "",
+        "low": False,
+        "reset_at": "",
+        "last_reset": "",
+        "maybe_full": False,
+    }
     part = {"ok": True, "more": 0}
     needs = [
         {
@@ -94,6 +104,7 @@ def sample(now: datetime) -> dict:
         {"id": "C1-3", "text": "下週一前給你旅行的三個選項", "due": at(days=3), "platform": True},
     ]
     return {
+        "version": VERSION,
         "at": now.isoformat(),
         "chief": "總管",
         "owner": "老闆",

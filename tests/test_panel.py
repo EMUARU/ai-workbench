@@ -33,6 +33,7 @@ OWNER = "owner@example.com"
 
 @pytest.fixture
 def cfg(tmp_path):
+    (tmp_path / "incidents").mkdir()
     return SecretaryConfig(
         commitments_file=str(tmp_path / "commitments.jsonl"),
         decisions_file=str(tmp_path / "decisions.jsonl"),
@@ -118,6 +119,32 @@ def test_low_marks_the_owners_own_stop_line(cfg):
     assert windows(cfg, "chatgpt")["weekly"]["low"] is False  # quota_warn_pct: 80
 
 
+def test_a_window_that_may_be_full_is_passed_on(cfg):
+    """A reading with a wrong time that says 100% must not look like plain "unknown"."""
+    reading(cfg, "claude", "5h", 100, ago=-timedelta(hours=2), reset=timedelta(hours=4))
+    w = windows(cfg, "claude")["5h"]
+    assert w["used"] is None and w["maybe_full"] is True
+
+
+def test_last_number_carries_its_own_reset(cfg):
+    reading(cfg, "claude", "5h", 90, ago=timedelta(hours=2), reset=timedelta(minutes=30))
+    w = windows(cfg, "claude")["5h"]
+    assert w["last_used"] == 90
+    assert datetime.fromisoformat(w["last_reset"]) == NOW + timedelta(minutes=30)
+
+
+def test_split_is_left_out_when_it_is_about_another_number(cfg):
+    reading(cfg, "chatgpt", "weekly", 95, ago=-timedelta(hours=2))
+    reading(cfg, "chatgpt", "weekly", 20)
+    from ai_workbench.router import attribution
+
+    attribution.log_coverage(
+        cfg.quota_file.with_name(attribution.ACTIVITY_FILE), NOW - timedelta(hours=1), NOW
+    )
+    item = view.snapshot(cfg, NOW)["quota"]["items"][0]
+    assert item["windows"][1]["used"] == 20 and item["split"] is None
+
+
 # --- what needs the owner ---------------------------------------------------------------
 
 
@@ -140,6 +167,41 @@ def test_decisions_and_delivered_work_need_the_owner(cfg, tmp_path):
     assert [(n["kind"], n["id"]) for n in needs] == [("decision", d.id), ("accept", t.id)]
     assert needs[0]["options"] == ["換", "不換"] and needs[0]["recommend"] == 1
     assert needs[1]["checks"] == 1 and needs[1]["where"] == "https://example.com/pr/1"
+
+
+def test_decisions_show_even_when_preparing_is_off(cfg):
+    cfg.prep_enabled = False
+    DecisionStore(cfg.decisions_file).add("q", ["a", "b"], 1, NOW)
+    assert len(view.snapshot(cfg, NOW)["needs"]["items"]) == 1
+
+
+def test_a_result_file_is_named_without_its_folder(cfg, tmp_path):
+    from ai_workbench.doctor.system import RealSystem
+    from ai_workbench.secretary import work
+
+    (tmp_path / "report.md").write_text("x", encoding="utf-8")
+    store = WorkStore(cfg.work_file)
+    t = store.add("g", [["python3", "-c", "pass"]], NOW, output="report.md", cwd=str(tmp_path))
+    store.start(t.id, "codex", NOW)
+    store.executed(t.id, NOW)
+    work.verify(store, t.id, RealSystem(), NOW)
+    store.deliver(t.id, "", NOW)
+    snap = view.snapshot(cfg, NOW)
+    assert snap["needs"]["items"][0]["where"] == "report.md"
+    assert str(tmp_path) not in json.dumps(snap)
+
+
+@pytest.mark.parametrize(
+    ("where", "shown"),
+    [
+        (r"D:\work\private\a.md", "a.md"),
+        ("/home/x/a.md", "a.md"),
+        ("聊天裡", "聊天裡"),
+        ("https://example.com/" + "a" * 600, "https://example.com/" + "a" * 600),
+    ],
+)
+def test_where_the_result_is(where, shown):
+    assert view._where(where) == shown
 
 
 def test_a_decision_written_after_reading_the_web_says_so(cfg):
@@ -191,6 +253,27 @@ def test_broken_line_in_the_decision_log_is_said(cfg):
         fh.write("{oops\n")
     needs = view.snapshot(cfg, NOW)["needs"]
     assert needs["ok"] is False and len(needs["items"]) == 1
+
+
+def test_missing_folder_is_not_nothing_to_do(cfg, tmp_path):
+    for name in ("commitments_file", "decisions_file", "work_file", "quota_ledger"):
+        setattr(cfg, name, str(tmp_path / "typo" / "x"))
+    cfg.incident_dir = str(tmp_path / "typo")
+    snap = view.snapshot(cfg, NOW)
+    assert not any(snap[k]["ok"] for k in ("needs", "quota", "work", "promises", "platform"))
+
+
+def test_no_incident_folder_set_is_unknown(cfg):
+    cfg.incident_dir = ""
+    assert view.snapshot(cfg, NOW)["platform"]["ok"] is False
+
+
+def test_lines_the_readers_skip_are_said(cfg):
+    CommitmentStore(cfg.commitments_file)._append({"op": "typo", "id": "C1"})
+    with open(Path(cfg.incident_dir) / "2026-12.jsonl", "w", encoding="utf-8") as fh:
+        fh.write('{"id": "i", "started_at": "yesterday"}\n')
+    snap = view.snapshot(cfg, NOW)
+    assert snap["promises"]["ok"] is False and snap["platform"]["ok"] is False
 
 
 # --- it only looks ----------------------------------------------------------------------
@@ -284,9 +367,32 @@ def test_state_is_never_cached_and_pages_run_only_our_code(site):
 
 
 def test_strangers_get_no_data_from_any_path(site):
-    for path in ("/", "/api/state", "/app.js"):
+    res, body = site("/api/state", Host="x.ts.net")
+    assert res.status == 403 and b"needs" not in body
+
+
+def test_the_empty_page_opens_for_anyone_so_a_refused_phone_can_forget(site, cfg):
+    """The page holds no data. It has to run to delete the copy kept on the phone."""
+    DecisionStore(cfg.decisions_file).add("MARK", ["a", "b"], 1, NOW)
+    for path in server.FILES:
         res, body = site(path, Host="x.ts.net")
-        assert res.status == 403 and b"owner@" not in body
+        assert res.status == 200 and b"MARK" not in body
+
+
+def test_offline_copy_of_the_page_is_named_after_its_content(site, monkeypatch, tmp_path):
+    _, one = site("/sw.js")
+    shutil.copytree(server.STATIC, tmp_path / "static")
+    (tmp_path / "static" / "model.js").write_text("// changed", encoding="utf-8")
+    monkeypatch.setattr(server, "STATIC", tmp_path / "static")
+    _, two = site("/sw.js")
+    assert b"__VERSION__" not in one and one != two
+
+
+def test_a_broken_character_does_not_blank_the_page(site, cfg):
+    with open(cfg.commitments_file, "w", encoding="utf-8") as fh:
+        fh.write('{"op": "add", "id": "C1", "text": "x\\ud83d"}\n')
+    res, body = site("/api/state")
+    assert res.status == 200 and len(json.loads(body)["promises"]["items"]) == 1
 
 
 @pytest.mark.parametrize("method", ["POST", "PUT", "DELETE", "PATCH"])
@@ -333,6 +439,29 @@ def test_settings_section_is_read_and_typos_are_refused(tmp_path):
     path.write_text("[panel]\nport = 9000\n", encoding="utf-8")
     with pytest.raises(ValueError, match=r"panel\.port"):
         load_config(path)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("panel_port", "8765"),
+        ("panel_port", 99999),
+        ("panel_port", True),
+        ("panel_owner_login", ["a"]),
+    ],
+)
+def test_wrong_settings_are_refused_in_words(field, value):
+    cfg = SecretaryConfig()
+    setattr(cfg, field, value)
+    with pytest.raises(ValueError, match=field):
+        server.check(cfg)
+
+
+def test_it_does_not_start_without_settings(monkeypatch, capsys):
+    from ai_workbench.panel.__main__ import main
+
+    monkeypatch.delenv("AI_WORKBENCH_SECRETARY_CONFIG", raising=False)
+    assert main([]) == 1 and "--config" in capsys.readouterr().err
 
 
 def test_chat_link_must_be_a_web_address(cfg):

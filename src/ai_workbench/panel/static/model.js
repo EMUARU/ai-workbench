@@ -68,6 +68,9 @@ export function cleanLook(raw) {
   };
 }
 
+export const WINDOWS = { "5h": "5 小時", daily: "每天", weekly: "每週", monthly: "每月" };
+export const VERSION = 1; // of the data's shape, as in view.py
+
 const MINUTE = 60_000;
 const DAY = 1440 * MINUTE;
 const two = (n) => String(n).padStart(2, "0");
@@ -106,26 +109,41 @@ export function quotaView(w, now, mode) {
       note: w.reset_at ? `${clock(w.reset_at, now)} 重置` : "",
     };
   }
-  const reset = w.reset_at && new Date(w.reset_at).getTime() <= now;
+  const ends = w.last_reset || w.reset_at;
+  const reset = ends && new Date(ends).getTime() <= now;
   const last = typeof w.last_used === "number" && w.last_at && !reset;
   return {
     known: false,
-    low: false,
+    low: w.maybe_full,
     width: 0,
-    text: "現在不明",
+    text: w.maybe_full ? "可能用完了" : "現在不明",
     note: reset ? "已重置，還沒有新讀數" : last ? `上次 ${clock(w.last_at, now)} 讀到${fmt(w.last_used, mode)}` : "還沒有讀數",
   };
 }
 
-/** The known window with the least left, or null. */
-export function tightest(vendor, now) {
-  return vendor.windows.filter((w) => running(w, now)).sort((a, b) => b.used - a.used)[0] ?? null;
+/** One vendor in one line: its tightest known window, and the windows nobody knows. */
+export function vendorView(vendor, now, mode) {
+  const known = vendor.windows.filter((w) => running(w, now)).sort((a, b) => b.used - a.used);
+  const unknown = vendor.windows.filter((w) => !running(w, now));
+  const full = unknown.find((w) => w.maybe_full);
+  const name = (w) => (w.window === "weekly" ? "" : WINDOWS[w.window]);
+  if (full) return { ...quotaView(full, now, mode), text: `${name(full)}可能用完了`, note: "" };
+  if (!known.length) return { known: false, low: false, width: 0, text: "現在不明", note: "" };
+  const v = quotaView(known[0], now, mode);
+  return { ...v, text: name(known[0]) + v.text, note: unknown.length ? `${unknown.map((w) => WINDOWS[w.window]).join("、")}不明` : "" };
+}
+
+/** When the next number on the page stops being current, or null. */
+export function nextExpiry(state, now) {
+  const ends = state.quota.items.flatMap((v) => v.windows).filter((w) => running(w, now)).map((w) => new Date(w.valid_until).getTime());
+  return ends.length ? Math.min(...ends) : null;
 }
 
 export function headline(state) {
-  const { ok, items } = state.needs;
-  if (!ok) return items.length ? `至少 ${items.length} 件事等你，有些讀不到` : "有些紀錄讀不到";
-  return items.length ? `有 ${items.length} 件事等你` : "沒有要你決定的事";
+  const { ok, items, more = 0 } = state.needs;
+  const count = items.length + more;
+  if (!ok) return count ? `至少 ${count} 件事等你，有些讀不到` : "有些紀錄讀不到";
+  return count ? `有 ${count} 件事等你` : "沒有要你決定的事";
 }
 
 export function greeting(hour) {

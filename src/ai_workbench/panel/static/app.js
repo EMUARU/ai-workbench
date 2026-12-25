@@ -1,10 +1,10 @@
-import { DEFAULT_LOOK, PALETTES, QUOTAS, SCHEMES, SECTIONS, SIZES, WORK_STATES, ago, cleanLook, clock, dueWords, greeting, headline, quotaView, sayLine, shiftTimes, sky, tightest, webLink } from "./model.js";
+import { DEFAULT_LOOK, PALETTES, QUOTAS, SCHEMES, SECTIONS, SIZES, VERSION, WINDOWS, WORK_STATES, ago, cleanLook, clock, dueWords, greeting, headline, nextExpiry, quotaView, sayLine, shiftTimes, sky, vendorView, webLink } from "./model.js";
 
 const LOOK_KEY = "panel-look";
 const COPY_KEY = "panel-last";
 const EVERY_MS = 60_000;
 const WAIT_MS = 10_000;
-const WINDOWS = { "5h": "5 小時", daily: "每天", weekly: "每週", monthly: "每月" };
+const OLD_MS = 2 * EVERY_MS; // older than this, the page says so while it asks
 
 const $ = (id) => document.getElementById(id);
 const sampleNode = $("sample"); // only in the preview file
@@ -44,6 +44,8 @@ let look = cleanLook(stored(LOOK_KEY));
 let state = null; // last data shown
 let away = ""; // why the data is not live ("" when it is)
 let loading = false;
+let openVendor = ""; // the vendor whose quota sheet is open
+let expiry = 0; // timer for the next number that stops being current
 
 // --- look ---------------------------------------------------------------------------
 
@@ -114,11 +116,10 @@ const meter = (v) => {
 };
 
 function quotaRow(vendor, now) {
-  const w = tightest(vendor, now);
-  const v = w ? quotaView(w, now, look.quota) : { known: false, low: false, width: 0, text: "現在不明" };
-  return h("button", { class: "quota", id: `quota-${vendor.id}`, onclick: () => quotaSheet(vendor), "aria-label": `${vendor.name} ${w ? WINDOWS[w.window] : ""}${v.text}，看明細` },
+  const v = vendorView(vendor, now, look.quota);
+  return h("button", { class: "quota", id: `quota-${vendor.id}`, onclick: () => quotaSheet(vendor), "aria-label": `${vendor.name} ${v.text} ${v.note}，看明細` },
     h("b", null, vendor.name), meter(v),
-    h("span", { class: v.low ? "value warn" : v.known ? "value" : "value small" }, w && w.window !== "weekly" ? `${WINDOWS[w.window]}${v.text}` : v.text));
+    h("span", { class: v.low ? "value warn" : v.known ? "value" : "value small" }, v.text, v.note && h("small", null, v.note)));
 }
 
 const BUILD = {
@@ -148,10 +149,22 @@ function render() {
   $("headline").textContent = state ? headline(state) : away ? "" : "正在打開…";
   $("chief").textContent = state?.chief ?? "總管";
   $("stamp").textContent = state ? `${clock(state.at, now)} 更新` : "";
-  $("notice").hidden = !away;
-  $("notice").textContent = away && state ? `${away}下面是 ${clock(state.at, now)} 的樣子。` : away;
+  const why = away || (loading && state && now - new Date(state.at).getTime() > OLD_MS ? "正在連筆電。" : "");
+  $("notice").hidden = !why;
+  $("notice").textContent = why && state ? `${why}下面是 ${clock(state.at, now)} 的樣子。` : why;
   $("parts").setAttribute("aria-busy", String(loading && !state));
-  if (!state) return $("parts").replaceChildren();
+  clearTimeout(expiry);
+  if (!state) {
+    if (openVendor || sheet.dataset.kind === "say") sheet.close(); // no data left to talk about
+    return $("parts").replaceChildren();
+  }
+  const next = nextExpiry(state, now);
+  if (next) expiry = setTimeout(render, next - now + 50);
+  if (openVendor) {
+    const vendor = state.quota.items.find((v) => v.id === openVendor);
+    if (vendor) quotaSheet(vendor);
+    else sheet.close();
+  }
   const focus = document.activeElement?.id;
   $("parts").replaceChildren(...look.order.filter((id) => !look.hidden.includes(id)).map((id) => BUILD[id](now)));
   if (focus?.startsWith("quota-")) $(focus)?.focus();
@@ -162,12 +175,19 @@ function render() {
 // --- sheets -------------------------------------------------------------------------
 
 const sheet = $("sheet");
-function openSheet(title, ...body) {
+function openSheet(kind, title, ...body) {
+  sheet.dataset.kind = kind;
+  if (kind !== "quota") openVendor = "";
+  const focus = sheet.open && document.activeElement?.id === "close-sheet";
   sheet.replaceChildren(
-    h("div", { class: "top" }, h("h2", { id: "sheet-title" }, title), h("button", { class: "act", onclick: () => sheet.close() }, "關閉")),
+    h("div", { class: "top" }, h("h2", { id: "sheet-title" }, title), h("button", { class: "act", id: "close-sheet", onclick: () => sheet.close() }, "關閉")),
     ...body.flat().filter(Boolean));
   if (!sheet.open) sheet.showModal();
+  else if (focus) $("close-sheet").focus({ preventScroll: true });
 }
+sheet.addEventListener("close", () => {
+  openVendor = "";
+});
 sheet.addEventListener("click", (e) => {
   if (e.target !== sheet) return; // the backdrop belongs to the dialog itself
   const box = sheet.getBoundingClientRect();
@@ -186,7 +206,7 @@ function sayTo(need, choice) {
       done.textContent = "複製不了，長按上面那句就能選起來。";
     }
   };
-  openSheet("在聊天裡說這句", h("p", { class: "say" }, line), done,
+  openSheet("say", "在聊天裡說這句", h("p", { class: "say" }, line), done,
     h("div", { class: "acts" },
       // A real link, so the phone opens it even when copying takes a moment.
       chat ? h("a", { class: "act main", href: chat, target: "_blank", rel: "noopener noreferrer", onclick: copy }, "複製並打開聊天")
@@ -202,7 +222,8 @@ function quotaSheet(vendor) {
     s.unknown > 0 && ["分不出來", `${s.unknown}%`],
   ].filter(Boolean);
   const live = vendor.windows.some((w) => w.window === "weekly" && quotaView(w, now, "used").known);
-  openSheet(vendor.name,
+  openVendor = vendor.id;
+  openSheet("quota", vendor.name,
     vendor.windows.map((w) => {
       const v = quotaView(w, now, look.quota);
       return h("div", { class: "card block" },
@@ -239,7 +260,7 @@ function lookSheet(focus) {
   };
   const arrow = (id, by, i) => h("button", { class: "round", id: `move-${id}-${by}`, disabled: i + by < 0 || i + by >= look.order.length, "aria-label": `${SECTIONS[id]}往${by < 0 ? "上" : "下"}移`, onclick: () => move(id, by) }, by < 0 ? "↑" : "↓");
   const at = sheet.open ? sheet.scrollTop : 0;
-  openSheet("外觀",
+  openSheet("look", "外觀",
     choices("palette", "配色", Object.fromEntries(Object.entries(PALETTES).map(([id, p]) => [id, p.name])), swatch),
     choices("scheme", "亮或暗", SCHEMES),
     choices("size", "字的大小", SIZES),
@@ -267,6 +288,7 @@ async function load() {
   if (loading) return;
   loading = true;
   $("refresh").classList.add("busy");
+  render(); // the phone may have slept: what is on the screen can be hours old
   try {
     const res = await fetch("api/state", { cache: "no-store", signal: AbortSignal.timeout(WAIT_MS) });
     if (res.status === 403) {
@@ -274,11 +296,16 @@ async function load() {
       store(COPY_KEY, null);
       away = "這個小窗只給主人看。請確認手機的 Tailscale 登入。";
     } else if (!res.ok) {
-      away = "筆電有回應，但現在讀不到資料。";
+      away = "小窗的程式沒有回應。";
     } else {
-      state = await res.json();
-      store(COPY_KEY, state);
-      away = "";
+      const fresh = await res.json();
+      if (fresh.version !== VERSION) {
+        away = "小窗更新過了，關掉再打開一次。";
+      } else {
+        state = fresh;
+        away = "";
+        store(COPY_KEY, state);
+      }
     }
   } catch {
     away = "連不到筆電，它可能睡著了。";
@@ -293,16 +320,39 @@ function start() {
   applyLook();
   if (!sampleNode) {
     const copy = stored(COPY_KEY);
-    if (copy?.needs && copy?.quota && copy?.work && copy?.promises && copy?.platform) state = copy;
+    if (copy?.version === VERSION) state = copy;
   }
-  render();
-  load();
   $("refresh").addEventListener("click", load);
   $("open-look").addEventListener("click", () => lookSheet());
   darkPhone.addEventListener("change", applyLook);
   if (sampleNode) new MutationObserver(applyLook).observe(document.documentElement, { attributeFilter: ["data-theme"] });
   document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && load());
   setInterval(() => document.visibilityState === "visible" && load(), EVERY_MS);
-  if (!sampleNode && "serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+  if (!sampleNode && "serviceWorker" in navigator) keepPage();
+  try {
+    render();
+  } catch {
+    state = null; // a damaged copy: forget it, the laptop has the real one
+    store(COPY_KEY, null);
+  }
+  load();
+}
+
+/** Keeps the page for offline use, and moves to a new version as a whole. */
+async function keepPage() {
+  const had = Boolean(navigator.serviceWorker.controller);
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (!had) return;
+    if (sheet.open) sheet.addEventListener("close", () => location.reload(), { once: true });
+    else location.reload();
+  });
+  try {
+    const reg = await navigator.serviceWorker.register("sw.js");
+    const swap = () => reg.waiting?.postMessage("use-new-version");
+    reg.addEventListener("updatefound", () => reg.installing?.addEventListener("statechange", swap));
+    swap();
+  } catch {
+    /* no offline page, everything else works */
+  }
 }
 start();

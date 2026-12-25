@@ -6,11 +6,15 @@ removes any the visitor sent, and adds nothing for public Funnel traffic or tagg
 the owner's login is let in; one that came through any proxy without it is not; and one
 without proxy headers must be addressed to this machine by its own name.
 
+Only the records are guarded. The page itself holds no data and opens for anyone who
+reaches it, because it has to run to delete the copy a phone kept when access ends.
+
 GET only, a fixed list of files, no directory lookups, nothing to write to.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
 import threading
@@ -48,6 +52,27 @@ LOGIN = "tailscale-user-login"
 KEEP_S = 15.0  # several looks in a row read the records once
 
 
+def check(cfg: SecretaryConfig) -> None:
+    """Raise ValueError, in words, when a ``[panel]`` setting cannot work."""
+    port, login = cfg.panel_port, cfg.panel_owner_login
+    if type(port) is not int or not 1 <= port <= 65535:
+        raise ValueError("panel_port 要是 1 到 65535 的整數")
+    if not isinstance(login, str):
+        raise ValueError("panel_owner_login 要是文字")
+
+
+def _file(path: str) -> bytes:
+    body = (STATIC / FILES[path][0]).read_bytes()
+    if path != "/sw.js":
+        return body
+    # The kept copy of the page is named after its content, so the phone replaces the
+    # whole set when any file changes and never mixes old files with new ones.
+    digest = hashlib.sha256()
+    for name, _ in FILES.values():
+        digest.update((STATIC / name).read_bytes())
+    return body.replace(b"__VERSION__", digest.hexdigest()[:16].encode())
+
+
 def allowed(headers: Mapping[str, str], owner: str) -> bool:
     h = {k.lower(): v for k, v in headers.items()}
     if any(k.startswith(("tailscale-", "x-forwarded-")) or k == "forwarded" for k in h):
@@ -67,11 +92,11 @@ class _Handler(BaseHTTPRequestHandler):
     timeout = 15  # a silent connection does not hold a thread
 
     def do_GET(self) -> None:  # noqa: N802 - name set by http.server
-        if not allowed(self.headers, self.server.owner):
-            self._send(HTTPStatus.FORBIDDEN, "這個小窗只給主人看。".encode())
-            return
         path = self.path.split("?", 1)[0]
         if path == "/api/state":
+            if not allowed(self.headers, self.server.owner):
+                self._send(HTTPStatus.FORBIDDEN, "這個小窗只給主人看。".encode())
+                return
             try:
                 body = self.server.state()
             except Exception as exc:  # noqa: BLE001 - never show the inside
@@ -80,8 +105,7 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             self._send(HTTPStatus.OK, body, "application/json; charset=utf-8")
         elif path in FILES:
-            name, kind = FILES[path]
-            self._send(HTTPStatus.OK, (STATIC / name).read_bytes(), kind, "no-cache")
+            self._send(HTTPStatus.OK, _file(path), FILES[path][1], "no-cache")
         else:
             self._send(HTTPStatus.NOT_FOUND, "沒有這一頁。".encode())
 
@@ -122,12 +146,16 @@ class _Server(ThreadingHTTPServer):
         self._lock = threading.Lock()
         self._kept = (float("-inf"), b"")
 
+    def handle_error(self, request: object, client_address: object) -> None:
+        """One line, no traceback: usually a phone that went to sleep mid-answer."""
+        print(f"panel: {type(sys.exc_info()[1]).__name__}", file=sys.stderr, flush=True)
+
     def state(self) -> bytes:
         with self._lock:
             made, body = self._kept
             if time.monotonic() - made > KEEP_S:
                 data = view.snapshot(self.cfg, self.clock())
-                body = json.dumps(data, ensure_ascii=False).encode()
+                body = json.dumps(data, ensure_ascii=False).encode(errors="replace")
                 self._kept = (time.monotonic(), body)
             return body
 
