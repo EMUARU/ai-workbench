@@ -589,6 +589,7 @@ export function makeChat({ h, stored, store, changed, look, open, choose, sample
   const atEnd = () => innerHeight + scrollY >= document.documentElement.scrollHeight - 90;
   const toEnd = () => scrollTo(0, document.documentElement.scrollHeight);
 
+  let cutOff = false; // older words than those on the screen exist
   let mix = null; // the rows of the space on the screen; null: something changed, make them again
 
   /** Draws the conversation. The reader's place stays, unless they are at the newest words. */
@@ -627,8 +628,11 @@ export function makeChat({ h, stored, store, changed, look, open, choose, sample
       }
       about = card;
     };
-    if (here.some((t) => t.more)) row("more", String(shown), () => h("li", { class: "break" }, shown < SHOWN_MAX ? h("button", { class: "act", onclick: older }, "看更早的") : "更早的在 OpenClaw 裡看"));
-    mix ??= merged(here).map((m, i) => {
+    // All of a space together are one chat: as many rows as one conversation would have.
+    const all = mix ? [] : merged(here);
+    if (!mix) cutOff = all.length > shown || here.some((t) => t.more);
+    if (cutOff) row("more", String(shown), () => h("li", { class: "break" }, shown < SHOWN_MAX ? h("button", { class: "act", onclick: older }, "看更早的") : "更早的在 OpenClaw 裡看"));
+    mix ??= all.slice(-shown).map((m, i) => {
       const pause = m.at && paused(before, m.at);
       before = m.at || before;
       return { m, pause, id: `${m.card}${m.id || `n${i}`}`, was: JSON.stringify(m) };
@@ -671,6 +675,7 @@ export function makeChat({ h, stored, store, changed, look, open, choose, sample
 
   function older() {
     shown = Math.min(SHOWN_MAX, shown + 120);
+    mix = null;
     listen();
   }
 

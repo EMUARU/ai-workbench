@@ -1527,6 +1527,15 @@ const carded = {
     await p.click('#talk button:has-text("這裡更早的還沒顯示")');
     await until(() => l.shown.at(-1) > l.shown[0], "asked for more");
   },
+  "many things talked about are still one chat of a size the phone can draw": async (p, l) => {
+    for (const card of ["C1226-1", "C1226-2"]) {
+      l.about[card] = { ...structuredClone(l.talk), card, title: card, space: "", messages: Array.from({ length: 50 }, (_, i) => ({ ...l.talk.messages[1], id: `${i}`, text: `${card} 第 ${i} 句`, at: new Date(Date.now() - (50 - i) * 60_000).toISOString() })) };
+      l.say("talk", l.about[card]);
+    }
+    await until(async () => (await p.locator("#talk .them").count()) === 60, "the newest 60");
+    await p.click('#talk button:has-text("看更早的")');
+    await until(async () => (await p.locator("#talk .them").count()) === 101, "all");
+  },
   "old words stay old when their card moves to a project": async (p, l) => {
     l.addTo("C1226-1", "them", "說過的舊話");
     await until(async () => (await talk(p)).includes("說過的舊話"), "read");
