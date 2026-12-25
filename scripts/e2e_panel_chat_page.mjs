@@ -370,6 +370,25 @@ Object.assign(cases, {
     await until(() => mine(l, "給新的那段") === 1, "sent later");
     assert.equal(l.sends.at(-1).session, "next");
   },
+  "words from yesterday ask before they go": async (p, l) => {
+    await chat(p);
+    l.mode = "gone";
+    l.cut();
+    await write(p, "昨天的");
+    await p.evaluate(() => {
+      const all = JSON.parse(localStorage.getItem("panel-outbox"));
+      all[0].at -= 13 * 3600_000;
+      localStorage.setItem("panel-outbox", JSON.stringify(all));
+    });
+    l.mode = "ok";
+    await p.reload(); // the address still says #chat
+    await p.waitForSelector("text=寫了超過半天");
+    l.picture();
+    await wait(300);
+    assert.equal(l.sends.length, 0);
+    await p.click("text=再送一次");
+    await until(() => mine(l, "昨天的") === 1, "sent after the tap");
+  },
   "two answers and the phone put away at once: both go": async (p, l) => {
     await until(() => l.streams.size === 1, "listening");
     await wait(100);

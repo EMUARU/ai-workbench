@@ -167,7 +167,10 @@ export function makeChat({ h, stored, store, changed, sample }) {
     clearTimeout(pumpTimer);
     const now = Date.now();
     sync();
-    outbox = askOld(outbox, now);
+    const old = askOld(outbox, now);
+    const asks = old.some((m, i) => m !== outbox[i]);
+    outbox = old;
+    if (asks) keep();
     if (sample) return pretend();
     if (sending || !talk) return;
     const held = outbox.filter((m) => m.state === "wait" && m.hold > now);
@@ -536,7 +539,8 @@ export function makeChat({ h, stored, store, changed, sample }) {
       chief = name;
       box.placeholder = `跟${chief}說…`;
       undoable = undo_;
-      sync(); // an old answer stops counting with time
+      sync();
+      if (!sample) answers = openAnswers(answers, outbox, Date.now()); // old ones stop counting
       if (offered === on) return;
       on = offered;
       if (on) listen();
