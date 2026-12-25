@@ -187,10 +187,10 @@ export function laterTimes(now) {
 }
 
 /** The state as it will be after ``change``, so that a tap shows at once. */
-export function withTask(state, { op, id, text, due, was }) {
+export function withTask(state, { op, id, text, due, was, key, space = "" }) {
   const { promises } = state;
   const put = (items) => ({ ...state, promises: { ...promises, items } });
-  if (op === "add") return put([...promises.items, { id, text, due, platform: false }]);
+  if (op === "add") return put([...promises.items, { id, text, due, platform: false, space, ...(key && { key }) }]);
   if (op === "due") return put(promises.items.map((t) => (t.id === id ? { ...t, due } : t)));
   const rest = promises.items.filter((t) => t.id !== id);
   return put(op === "reopen" ? [...rest, was] : rest);
@@ -277,6 +277,58 @@ export const UNSEEN_MS = 15_000; // taken, nothing going on, and still not in th
 export const STUCK_MS = 2 * MINUTE; // "later" for this long: ask
 const ANSWER_MS = 10 * MINUTE; // then a card that is still there can be answered again
 
+// --- cards: several short conversations, shown as one ------------------------------------
+
+export const CARD = /^(C\d{4}-\d{1,6}|S\d{1,6})$/; // as in cards.py; S: a project's own talk
+const FRESH_MS = 30 * MINUTE; // as long as the line "a pause" in the chat
+
+/** The conversations of one space by time, as one. Each keeps its own order. ``gap``: before
+ *  this row its conversation has more that did not come along, and other words stand above:
+ *  the page has to say so, or a hole looks like silence. */
+export function merged(talks) {
+  const all = talks.map((t) => {
+    let time = 0;
+    return t.messages.map((m) => ({ ...m, card: t.card ?? "", time: (time = Math.max(time, new Date(m.at).getTime() || 0)) }));
+  });
+  const next = all.map(() => 0);
+  const out = [];
+  for (;;) {
+    let who = -1;
+    all.forEach((l, i) => {
+      if (next[i] < l.length && (who < 0 || l[next[i]].time < all[who][next[who]].time)) who = i;
+    });
+    if (who < 0) return out;
+    const m = all[who][next[who]++];
+    if (talks[who].more && next[who] === 1 && out.length) m.gap = true;
+    out.push(m);
+  }
+}
+
+// Words that are in many titles and say nothing about which one is meant.
+const VAGUE = new Set("整理 回覆 檢查 準備 處理 安排 確認 完成 更新 提醒 今天 明天 後天 下週 這週 時間 東西 資料 一下 一件 什麼 怎麼 可以 需要 老闆 總管 我們 the and for with".split(" "));
+
+/** What to recognize a title by: words in Latin letters, and each two Chinese signs. */
+function marks(text) {
+  const out = new Set(text.toLowerCase().match(/[a-z0-9]{3,}/g) ?? []);
+  for (const run of text.match(/\p{Script=Han}{2,}/gu) ?? []) for (let i = 1; i < run.length; i++) out.add(run.slice(i - 1, i + 1));
+  return new Set([...out].filter((w) => !VAGUE.has(w)));
+}
+
+/** Which card a sentence is about: the one it names, the one title that fits best, or what
+ *  the owner was just talking about (``last``: { card, at }). "" is the space itself, also
+ *  when two fit as well. It costs nothing and is shown before the sentence goes out.
+ *  ``all``: those of other spaces too, which only count when named. */
+export function aimOf(text, cards, last, now, all = cards) {
+  const named = all.find((c) => text.toUpperCase().match(/C\d{4}-\d{1,6}/g)?.includes(c.id));
+  if (named) return named.id;
+  const words = marks(text);
+  const fits = cards.map((c) => ({ id: c.id, n: [...marks(c.title)].filter((w) => words.has(w)).length })).sort((a, b) => b.n - a.n);
+  const recent = last && now - last.at < FRESH_MS && cards.some((c) => c.id === last.card) ? last.card : "";
+  if (!fits[0]?.n) return recent;
+  const best = fits.filter((f) => f.n === fits[0].n).map((f) => f.id);
+  return best.length === 1 ? best[0] : best.includes(recent) ? recent : "";
+}
+
 /**
  * What the owner said and the laptop has not shown back yet. ``state``: "wait" (goes out by
  * itself, as often as needed, always with the same id), "sent" (taken, not shown yet),
@@ -295,13 +347,21 @@ export function cleanOutbox(raw) {
     later: Number.isFinite(m.later) ? m.later : 0, // since when the laptop says "later"
     photos: Number.isInteger(m.photos) && m.photos > 0 ? m.photos : 0, // how many; photos.js has them
     twice: m.twice === true, // sent again after it was not seen
+    card: CARD.test(m.card) ? m.card : "", // what it is about; "" is the everyday chat
   }));
 }
 
-/** The next message to hand over, or null. One at a time, so the order stays. */
-export function nextToSend(outbox, now) {
-  const m = outbox.find((x) => x.state === "wait");
-  return m && m.hold <= now ? m : null;
+/** The next message to hand over, or null. One at a time, so the order stays; what one
+ *  conversation has to wait for (``blocked``) does not hold up the others. */
+export function nextToSend(outbox, now, blocked = () => false) {
+  const stuck = new Set();
+  for (const m of outbox) {
+    const about = m.card ?? "";
+    if (m.state !== "wait" || stuck.has(about)) continue;
+    if (m.hold <= now && !blocked(m)) return m;
+    stuck.add(about);
+  }
+  return null;
 }
 
 /** Words written too long ago are not sent behind the owner's back. */
@@ -349,6 +409,8 @@ export const WHY = {
   long: "太長了，分成幾句再送。",
   big: "附件太大了，一次最多 18 MB。",
   bad: "這句有筆電讀不了的字。",
+  nocard: "這件事已經不在清單上，按「改一改」換個地方說。",
+  broken: "清單的檔案現在讀不了，先沒有送。",
 };
 
 export const HEAR_RATE = 8000; // samples a second, as in chat.py

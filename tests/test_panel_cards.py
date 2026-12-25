@@ -79,11 +79,11 @@ def test_only_a_card_can_be_named(gw, cfg, card):
 
 
 def test_unknown_card_switched_off_or_unreadable_list_sends_nothing(gw, cfg, store):
-    with pytest.raises(chat.ChatError, match="gone"):
+    with pytest.raises(chat.ChatError, match="nocard"):
         chat.send(cfg, msg(card="C1225-9"))
     cid = store.add("一件", NOW).id
     off = SecretaryConfig(**{**cfg.__dict__, "panel_cards": False})
-    with pytest.raises(chat.ChatError, match="bad"):
+    with pytest.raises(chat.ChatError, match="nocard"):
         chat.send(off, msg(card=cid))
     store.path.write_text("{", encoding="utf-8")
     with pytest.raises(chat.ChatError, match="broken"):
@@ -122,12 +122,12 @@ def test_the_chat_stays_small_and_a_broken_file_is_made_again(cfg, store):
     ids = [store.add(str(n), NOW).id for n in range(cards.SHOWN + 5)]
     for n, cid in enumerate(ids):
         cards.note(cfg, cid, NOW + timedelta(minutes=n))
-    assert cards.talked(cfg) == ids[::-1][: cards.SHOWN]
+    assert [*cards.talked(cfg)] == ids[::-1][: cards.SHOWN]
     for broken in ("{", "[]", '{"k": {"card": 5}}', '{"k": null}'):
         cards.file(cfg).write_text(broken, encoding="utf-8")
-        assert cards.talked(cfg) == []
+        assert not cards.talked(cfg)
         cards.note(cfg, ids[0], NOW)
-        assert cards.talked(cfg) == [ids[0]]
+        assert [*cards.talked(cfg)] == [ids[0]]
 
 
 def test_without_cards_the_chat_never_looks_for_them(gw, cfg, store):
@@ -171,7 +171,7 @@ def test_a_busy_or_unreadable_file_costs_no_card(cfg, store, monkeypatch):
 
     monkeypatch.setattr(cards.os, "replace", held)
     cards.note(cfg, b, NOW + timedelta(minutes=1))
-    assert cards.talked(cfg) == [b, a]
+    assert [*cards.talked(cfg)] == [b, a]
 
     def refused(*_a, **_k):
         raise PermissionError
@@ -180,7 +180,7 @@ def test_a_busy_or_unreadable_file_costs_no_card(cfg, store, monkeypatch):
     with pytest.raises(PermissionError):
         cards.note(cfg, a, NOW)
     monkeypatch.undo()
-    assert cards.talked(cfg) == [b, a]
+    assert [*cards.talked(cfg)] == [b, a]
 
 
 def test_a_card_that_is_refused_leaves_the_rest_of_the_chat_alone(gw, cfg, store):
@@ -201,6 +201,54 @@ def test_a_card_that_is_refused_leaves_the_rest_of_the_chat_alone(gw, cfg, store
         assert next(it) == ("say", {"run": "q", "add": "嗯", "anew": True})
     finally:
         it.close()
+
+
+def test_a_project_has_a_conversation_of_its_own(gw, cfg, store):
+    sid = store.open_space("搬家").id
+    ids = [store.add(f"事{n}", NOW, space=sid).id for n in range(25)]
+    store.add("別的", NOW)
+    store.done(ids[24], NOW)
+    store.write_page(ids[23], NOW, stands="看了三間")
+    seen = []
+    gw.answers["chat.send"] = lambda p: seen.append(p["sessionKey"]) or {}
+    chat.send(cfg, msg(card=sid))
+    assert seen == ["agent:main:card-s1"]
+    row = sessions(cfg)[seen[0]]
+    assert (row["title"], row["space"], row["space_id"]) == ("搬家", "搬家", sid)
+    lines = row["page"].split("\n")
+    assert lines[0].endswith("（S1）：搬家") and lines[-1] == "（更早的還有 4 件）"
+    assert f"- {ids[23]} 事23。目前：看了三間" in lines and len(lines) == 23
+    assert "別的" not in row["page"]
+    store.close_space(sid)
+    with pytest.raises(chat.ChatError, match="nocard"):
+        chat.send(cfg, msg(card=sid))
+    cards.refresh(cfg)
+    assert sid in cards.talked(cfg)  # what was said there stays in the chat
+
+
+def test_pictures_name_the_card_only_for_a_page_that_asks(gw, cfg, store):
+    cid = store.add("找房子", NOW, space=store.open_space("搬家").id).id
+    cards.note(cfg, cid, NOW)
+    it = chat.follow(cfg)
+    first, second = next(it)[1], next(it)[1]
+    it.close()
+    assert first["cards"] == [cid] and "card" not in first
+    assert (second["card"], second["title"], second["space"]) == (cid, "找房子", "S1")
+    it = chat.follow(cfg, with_cards=False)  # a page kept from before there were cards
+    assert "cards" not in next(it)[1]
+    it.close()
+    keys = [p["key"] for m, p in gw.calls if m == "sessions.messages.subscribe"]
+    assert keys == [MAIN, cards.key(cfg, cid), MAIN]
+
+
+def test_a_new_thing_can_go_into_a_project(cfg, store):
+    sid = store.open_space("搬家").id
+    new = {"op": "add", "text": "找搬家公司", "key": "0f" * 16}
+    cid = tasks.change(cfg, new | {"space": sid}, NOW)["id"]
+    assert store.all()[cid].space == sid
+    for space, why in (("S9", "gone"), (5, "bad")):
+        with pytest.raises(chat.ChatError, match=why):
+            tasks.change(cfg, new | {"space": space, "key": "0e" * 16}, NOW)
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")

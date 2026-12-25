@@ -25,6 +25,7 @@ MAX_LINE = 200  # characters in one line of a page
 MAX_TITLE = 300
 MAX_DECIDED = 8  # the newest ones are on the page, the file keeps them all
 MAX_NAME = 30
+MAX_THINGS = 20  # on the page of a project
 OPS = ("add", "done", "drop", "snooze", "reopen", "page", "move", "space", "close")
 
 
@@ -67,9 +68,7 @@ def one_line(text: str, most: int = MAX_LINE) -> str:
 def page(c: Commitment, space: str = "") -> str:
     """The card as the chief reads it at the start of a conversation about it."""
     who = {"me": "老闆", "platform": "你和團隊"}
-    text = " ".join(c.text.split())  # the chief may have written it down at any length
-    text = text if len(text) <= MAX_TITLE else text[: MAX_TITLE - 1] + "…"
-    lines = [f"這段對話只談這件事（{c.id}）：{text}"]
+    lines = [f"這段對話只談這件事（{c.id}）：{_cut(c.text, MAX_TITLE)}"]
     if space:
         lines.append(f"專案：{space}")
     if c.due:
@@ -84,6 +83,27 @@ def page(c: Commitment, space: str = "") -> str:
         lines.append(f"下一步：{c.next}")
     if c.turn:
         lines.append(f"輪到：{who[c.turn]}")
+    return "\n".join(lines)
+
+
+def _cut(text: str, most: int) -> str:
+    """In one line of at most ``most``: the chief may have written it down at any length."""
+    text = " ".join(text.split())
+    return text if len(text) <= most else text[: most - 1] + "…"
+
+
+def space_page(s: Space, items: list[Commitment]) -> str:
+    """A project's own conversation starts from what is open in it."""
+    lines = [f"這段對話談這個專案（{s.id}）：{s.name}"]
+    mine = [c for c in items if c.space == s.id and c.status == "open"]
+    if mine:
+        lines.append("清單上的事，各有自己的對話：")
+        lines += [
+            f"- {c.id} {_cut(c.text, 60)}" + (f"。目前：{_cut(c.now, 60)}" if c.now else "")
+            for c in mine[-MAX_THINGS:]
+        ]
+        if len(mine) > MAX_THINGS:
+            lines.append(f"（更早的還有 {len(mine) - MAX_THINGS} 件）")
     return "\n".join(lines)
 
 

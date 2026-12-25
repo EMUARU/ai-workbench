@@ -87,7 +87,7 @@ class Phone:
         self.port, self.talk, self.saying, self.said = port, {}, "", []
         self.twice: list[str] = []  # words that stood on the screen two times
         self.conn = http.client.HTTPConnection("127.0.0.1", port, timeout=20)
-        self.conn.request("GET", "/api/chat")
+        self.conn.request("GET", "/api/chat?cards=1")
         self.res = self.conn.getresponse()
         threading.Thread(target=self._listen, daemon=True).start()
         self.until(lambda: self.talk)

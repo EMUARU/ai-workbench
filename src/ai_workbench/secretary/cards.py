@@ -6,6 +6,9 @@ owner's list, names those sessions for the plugins that run inside OpenClaw: the
 start from, the title and the space. It is written right before a message goes out
 (``note``) and after every change of the list (``refresh``), so also a turn that waited
 starts from the page as it is then.
+
+A project has a conversation of its own too, for what is about no single card. It is kept
+the same way, under the project's id.
 """
 
 from __future__ import annotations
@@ -19,10 +22,10 @@ from datetime import datetime
 from pathlib import Path
 
 from ai_workbench import filelock
-from ai_workbench.secretary.commitments import CommitmentStore, page
+from ai_workbench.secretary.commitments import CommitmentStore, Space, page, space_page
 from ai_workbench.secretary.config import SecretaryConfig
 
-ID = re.compile(r"C[0-9]{4}-[0-9]{1,6}")
+ID = re.compile(r"C[0-9]{4}-[0-9]{1,6}|S[0-9]{1,6}")
 SHOWN = 12  # cards whose talk is in the chat, the last ones talked about
 KEPT = 300
 WAIT_S = 4.0
@@ -51,13 +54,18 @@ def _read(path: Path) -> dict[str, dict]:
         return {}
 
 
-def talked(cfg: SecretaryConfig) -> list[str]:
-    """The cards that were talked about, the last one first."""
+def talked(cfg: SecretaryConfig) -> dict[str, dict]:
+    """The cards that were talked about, the last one first, each with its ``title`` and the
+    id of its ``space``."""
     try:
         rows = _read(file(cfg)).values()
     except OSError:
-        return []  # asked again a moment later
-    return [v["card"] for v in sorted(rows, key=lambda v: str(v["talked"]), reverse=True)[:SHOWN]]
+        return {}  # asked again a moment later
+    last = sorted(rows, key=lambda v: str(v["talked"]), reverse=True)[:SHOWN]
+    return {
+        v["card"]: {"title": str(v.get("title", "")), "space": str(v.get("space_id", ""))}
+        for v in last
+    }
 
 
 def _replace(tmp: Path, path: Path) -> None:
@@ -80,19 +88,24 @@ def _write(cfg: SecretaryConfig, card: str = "", now: datetime | None = None) ->
         if not rows and not card:
             return True
         items, spaces = store.read()
-        if card and card not in items:
+        known = items | spaces  # what was said in a closed project stays in the chat
+        if card and (card not in known or known[card].status == "closed"):
             return False
         if card:
             rows[key(cfg, card)] = {"card": card, "talked": now.isoformat(timespec="seconds")}
         newest = sorted(rows.items(), key=lambda kv: str(kv[1]["talked"]))[-KEPT:]
         out = {}
         for session, row in newest:
-            if (c := items.get(row["card"])) is None:
+            if (c := known.get(row["card"])) is None:
                 continue
-            space = spaces[c.space].name if c.space in spaces else ""
+            if isinstance(c, Space):
+                title, space, words = c.name, c, space_page(c, list(items.values()))
+            else:
+                title, space = c.text, spaces.get(c.space)
+                words = page(c, space.name if space else "")
             out[session] = {
-                "card": c.id, "title": c.text, "space": space or EVERYDAY,
-                "page": page(c, space), "talked": row["talked"],
+                "card": c.id, "title": title, "space": space.name if space else EVERYDAY,
+                "space_id": space.id if space else "", "page": words, "talked": row["talked"],
             }  # fmt: skip
         tmp = path.with_name(path.name + ".tmp")
         tmp.write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")

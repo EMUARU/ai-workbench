@@ -324,24 +324,31 @@ def _spared(one: _One) -> Iterator[None]:
         one.stale = False
 
 
-def follow(cfg: SecretaryConfig, shown: int = SHOWN) -> Iterator[tuple[str, dict] | None]:
+def follow(
+    cfg: SecretaryConfig, shown: int = SHOWN, with_cards: bool = True
+) -> Iterator[tuple[str, dict] | None]:
     """("talk", whole picture), ("say", new words) as they come, None as a heartbeat.
 
     ("lost", id): the run of that message ended in an error. The next picture shows
     whether the message itself was kept; the Gateway can take a message and then drop it.
     A dropped id never works again: sending it once more needs a new one.
 
-    Each is about one conversation: the owner's, or with ``card`` in it, that card's.
+    Each is about one conversation: the owner's, or with ``card`` in it, that card's. A
+    picture of a card also has its ``title`` and ``space``, the owner's has ``cards``: those
+    whose pictures belong to this connection. A page from before cards does not ask for them.
     """
     shown = max(1, min(shown, SHOWN_MAX))
     ones: dict[str, _One] = {}
+    with_cards = with_cards and cfg.panel_cards
+    known: dict[str, dict] = {}
     with _gateway(cfg) as gw:
         beat, look = time.monotonic(), 0.0
         while True:
             now = time.monotonic()
             if now >= look:
-                look = now + LOOK_S if cfg.panel_cards else float("inf")
-                for card in ["", *(cards.talked(cfg) if cfg.panel_cards else [])]:
+                look = now + LOOK_S if with_cards else float("inf")
+                known |= cards.talked(cfg) if with_cards else {}
+                for card in ["", *known]:
                     if (key := cards.key(cfg, card)) not in ones:
                         ones[key] = _One(card)
                         with _spared(ones[key]):
@@ -352,7 +359,8 @@ def follow(cfg: SecretaryConfig, shown: int = SHOWN) -> Iterator[tuple[str, dict
                 with _spared(one):
                     history = gw.call("chat.history", {"sessionKey": key, "limit": shown})
                 if history is not None:
-                    yield "talk", one.picture(history)
+                    about = known[one.card] if one.card else {"cards": [*known]}
+                    yield "talk", one.picture(history) | (about if with_cards else {})
             if ready:
                 continue
             if now - beat >= BEAT_S:
@@ -414,8 +422,10 @@ def _about(cfg: SecretaryConfig, body: object, *, note: bool = False) -> str:
     card = body.get("card", "") if isinstance(body, dict) else ""
     if card == "":
         return cfg.panel_chat_session
-    if not cfg.panel_cards or not isinstance(card, str) or not cards.ID.fullmatch(card):
+    if not isinstance(card, str) or not cards.ID.fullmatch(card):
         raise ChatError("bad")
+    if not cfg.panel_cards:  # switched off while the words waited on the phone
+        raise ChatError("nocard")
     if not note:
         return cards.key(cfg, card)
     try:
@@ -423,7 +433,7 @@ def _about(cfg: SecretaryConfig, body: object, *, note: bool = False) -> str:
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
         raise ChatError("broken") from None  # without its page it would not know the matter
     if key is None:
-        raise ChatError("gone")
+        raise ChatError("nocard")
     return key
 
 

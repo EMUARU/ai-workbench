@@ -199,14 +199,15 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _follow(self) -> None:
         """Server-sent events until the phone leaves or the Gateway does."""
-        wanted = parse_qs(urlsplit(self.path).query).get("shown", [""])[0]
+        asked = parse_qs(urlsplit(self.path).query)
+        wanted, with_cards = asked.get("shown", [""])[0], asked.get("cards") == ["1"]
         shown = int(wanted) if wanted.isascii() and wanted.isdigit() and len(wanted) < 5 else 0
         self.close_connection = True
         self.server.hold(self.connection)
         try:
             self._head(HTTPStatus.OK, "text/event-stream; charset=utf-8", "no-store")
             try:
-                for item in chat.follow(self.server.cfg, shown or chat.SHOWN):
+                for item in chat.follow(self.server.cfg, shown or chat.SHOWN, with_cards):
                     if item is None:
                         self._event("beat", {})  # the page can tell a dead line from a quiet one
                     else:
