@@ -98,10 +98,32 @@ def sample(now: datetime) -> dict:
             "since": at(minutes=-5),
         },
     ]
+    none = {"space": "", "decided": [], "now": "", "next": "", "turn": "", "due": ""}
     promises = [
-        {"id": "C1-1", "text": "回覆讀書會時間", "due": at(hours=3), "platform": False},
-        {"id": "C1-2", "text": "整理發票", "due": at(days=2), "platform": False},
-        {"id": "C1-3", "text": "下週一前給你旅行的三個選項", "due": at(days=3), "platform": True},
+        none | {"id": "C0101-1", "text": "回覆讀書會時間", "due": at(hours=3), "platform": False},
+        none | {"id": "C0101-2", "text": "整理發票", "due": at(days=2), "platform": False},
+        none
+        | {
+            "id": "C0101-3",
+            "text": "下週一前給你旅行的三個選項",
+            "due": at(days=3),
+            "platform": True,
+            "space": "S1",
+            "decided": ["12-20 三天兩夜", "12-21 不要自駕"],
+            "now": "找到兩個，還差一個",
+            "next": "比較交通時間",
+            "turn": "platform",
+        },
+        none
+        | {
+            "id": "C0101-4",
+            "text": "挑一間能帶貓的民宿",
+            "platform": False,
+            "space": "S1",
+            "now": "剩兩間可以選",
+            "next": "你選一間",
+            "turn": "me",
+        },
     ]
     return {
         "version": VERSION,
@@ -109,6 +131,8 @@ def sample(now: datetime) -> dict:
         "chief": "總管",
         "owner": "老闆",
         "chat": True,
+        "cards": True,
+        "spaces": {**part, "items": [{"id": "S1", "name": "春天的旅行"}]},
         "voice": False,
         "chat_url": "",
         "needs": {**part, "items": needs},
@@ -127,7 +151,10 @@ def sample_talk(now: datetime) -> dict:
         none = {"sent": "", "photos": 0, "files": 0}
         return none | {"id": f"s{n}", "who": who, "text": text, "at": at}
 
-    return {
+    none = {"waiting": [], "more": False, "busy": False, "run": "", "saying": ""}
+    trip = {"card": "C0101-4", "title": "挑一間能帶貓的民宿", "space": "S1"}
+    bills = {"card": "C0101-2", "title": "整理發票", "space": ""}
+    return none | {
         "session": "sample",
         "messages": [
             row(1, "me", 95, "週報幫我整理一下，這週主要在弄匯出功能"),
@@ -146,11 +173,32 @@ def sample_talk(now: datetime) -> dict:
                 "但會多一頁。要不要放，等你決定。",
             ),
         ],
-        "waiting": [],
-        "more": False,
-        "busy": False,
-        "run": "",
-        "saying": "",
+        "others": [
+            none
+            | bills
+            | {
+                "session": "sample-2",
+                "messages": [
+                    row(5, "me", 50, "發票照片我放在桌面那個資料夾"),
+                    row(6, "them", 49, "看到了，共 14 張，2 張看不清楚。我先把清楚的打進表格。"),
+                ],
+            },
+            none
+            | trip
+            | {
+                "session": "sample-3",
+                "messages": [
+                    row(7, "me", 70, "民宿要能帶貓，離車站近一點"),
+                    row(
+                        8,
+                        "them",
+                        12,
+                        "剩兩間：\n\n- **山腳那間**：8 分鐘\n- **河邊那間**：便宜，但要轉車\n\n"
+                        "我建議山腳那間。",
+                    ),
+                ],
+            },
+        ],
     }
 
 
