@@ -123,7 +123,8 @@ def test_a_window_that_may_be_full_is_passed_on(cfg):
     """A reading with a wrong time that says 100% must not look like plain "unknown"."""
     reading(cfg, "claude", "5h", 100, ago=-timedelta(hours=2), reset=timedelta(hours=4))
     w = windows(cfg, "claude")["5h"]
-    assert w["used"] is None and w["maybe_full"] is True
+    assert w["used"] is None
+    assert datetime.fromisoformat(w["maybe_full_until"]) == NOW + timedelta(hours=4)
 
 
 def test_last_number_carries_its_own_reset(cfg):
@@ -197,6 +198,10 @@ def test_a_result_file_is_named_without_its_folder(cfg, tmp_path):
         (r"D:\work\private\a.md", "a.md"),
         ("/home/x/a.md", "a.md"),
         ("聊天裡", "聊天裡"),
+        (r"結果在 D:\work\private\a.md", "結果在 a.md"),
+        ("file:///D:/work/private/a.md", "a.md"),
+        ("~/private/a.md", "a.md"),
+        ("https://example.com/x 和 /home/x/private/a.md", "https://example.com/x 和 a.md"),
         ("https://example.com/" + "a" * 600, "https://example.com/" + "a" * 600),
     ],
 )
@@ -258,7 +263,7 @@ def test_broken_line_in_the_decision_log_is_said(cfg):
 def test_missing_folder_is_not_nothing_to_do(cfg, tmp_path):
     for name in ("commitments_file", "decisions_file", "work_file", "quota_ledger"):
         setattr(cfg, name, str(tmp_path / "typo" / "x"))
-    cfg.incident_dir = str(tmp_path / "typo")
+    cfg.incident_dir = str(tmp_path / "typo" / "incidents")
     snap = view.snapshot(cfg, NOW)
     assert not any(snap[k]["ok"] for k in ("needs", "quota", "work", "promises", "platform"))
 
@@ -266,6 +271,11 @@ def test_missing_folder_is_not_nothing_to_do(cfg, tmp_path):
 def test_no_incident_folder_set_is_unknown(cfg):
     cfg.incident_dir = ""
     assert view.snapshot(cfg, NOW)["platform"]["ok"] is False
+
+
+def test_no_incident_yet_is_a_healthy_laptop(cfg, tmp_path):
+    cfg.incident_dir = str(tmp_path / "not-made-yet")  # doctor makes it with the first one
+    assert view.snapshot(cfg, NOW)["platform"] == {"ok": True, "items": [], "more": 0}
 
 
 def test_lines_the_readers_skip_are_said(cfg):
@@ -448,6 +458,8 @@ def test_settings_section_is_read_and_typos_are_refused(tmp_path):
         ("panel_port", 99999),
         ("panel_port", True),
         ("panel_owner_login", ["a"]),
+        ("timezone", "Taipei"),
+        ("ntfy_click", 5),
     ],
 )
 def test_wrong_settings_are_refused_in_words(field, value):

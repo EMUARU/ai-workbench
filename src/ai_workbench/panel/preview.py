@@ -28,7 +28,7 @@ def sample(now: datetime) -> dict:
             "last_used": used,
             "last_at": read,
             "last_reset": at(**reset),
-            "maybe_full": False,
+            "maybe_full_until": "",
         }
 
     unread = {
@@ -37,7 +37,7 @@ def sample(now: datetime) -> dict:
         "low": False,
         "reset_at": "",
         "last_reset": "",
-        "maybe_full": False,
+        "maybe_full_until": "",
     }
     part = {"ok": True, "more": 0}
     needs = [

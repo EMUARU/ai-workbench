@@ -25,7 +25,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from ai_workbench.panel import view
 from ai_workbench.secretary.config import SecretaryConfig
@@ -59,6 +59,12 @@ def check(cfg: SecretaryConfig) -> None:
         raise ValueError("panel_port 要是 1 到 65535 的整數")
     if not isinstance(login, str):
         raise ValueError("panel_owner_login 要是文字")
+    if not isinstance(cfg.ntfy_click, str):
+        raise ValueError("ntfy_click 要是文字")
+    try:
+        ZoneInfo(cfg.timezone)
+    except (ZoneInfoNotFoundError, ValueError, TypeError) as exc:
+        raise ValueError("timezone 不認得，例如 Asia/Taipei") from exc
 
 
 def _file(path: str) -> bytes:

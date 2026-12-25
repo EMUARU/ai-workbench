@@ -169,7 +169,7 @@ function render() {
   $("parts").replaceChildren(...look.order.filter((id) => !look.hidden.includes(id)).map((id) => BUILD[id](now)));
   if (focus?.startsWith("quota-")) $(focus)?.focus();
   const { ok, items } = state.platform;
-  $("foot").textContent = sampleNode ? "示範資料，不是你的真實紀錄" : !ok ? "平台狀況讀不到" : items.length ? `平台：${items.map((i) => i.text).join("；")}` : "平台過去一天沒有出狀況";
+  $("foot").textContent = sampleNode ? "示範資料，不是你的真實紀錄" : items.length ? `平台：${items.map((i) => i.text).join("；")}${ok ? "" : "；有些紀錄讀不到"}` : ok ? "平台過去一天沒有出狀況" : "平台狀況讀不到";
 }
 
 // --- sheets -------------------------------------------------------------------------
@@ -285,11 +285,11 @@ async function load() {
     state = shiftTimes(s, Date.now() - new Date(s.at).getTime());
     return render();
   }
-  if (loading) return;
+  if (loading) return render(); // the phone may have slept since that request went out
   loading = true;
   $("refresh").classList.add("busy");
-  render(); // the phone may have slept: what is on the screen can be hours old
   try {
+    render(); // the phone may have slept: what is on the screen can be hours old
     const res = await fetch("api/state", { cache: "no-store", signal: AbortSignal.timeout(WAIT_MS) });
     if (res.status === 403) {
       state = null; // not the owner's sign-in any more: forget the copy too

@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import ntpath
 import posixpath
+import re
 import sys
 from collections.abc import Callable
 from datetime import datetime, timedelta
@@ -29,6 +30,7 @@ from ai_workbench.secretary.work import Snapshot, WorkStore
 VERSION = 1  # of the snapshot's shape; a phone drops a saved copy of another version
 MAX_ITEMS = 30
 MAX_TEXT = 400
+_SLASH = re.compile(r"[\\/]")
 WINDOW_ORDER = ("5h", "daily", "weekly", "monthly")
 
 
@@ -99,6 +101,9 @@ def _quota(cfg: SecretaryConfig, now: datetime) -> tuple[bool, list[dict]]:
             if q.used_pct is not None and q.read_at is not None:
                 ends = q.read_at + timedelta(hours=usage.STALE_HOURS)
                 until = min(ends, q.reset_at or ends).isoformat()
+            full = ""  # unknown, but one of the readings in doubt says it is used up
+            if q.used_up:
+                full = (q.reset_at or now + timedelta(hours=usage.STALE_HOURS)).isoformat()
             last, last_at, last_reset = _last_number(rows, v.id, name, now)
             windows.append(
                 {
@@ -110,8 +115,7 @@ def _quota(cfg: SecretaryConfig, now: datetime) -> tuple[bool, list[dict]]:
                     "last_used": last,
                     "last_at": last_at,
                     "last_reset": last_reset,
-                    # unknown, but one of the readings in doubt says it is used up
-                    "maybe_full": q.used_up,
+                    "maybe_full_until": full,
                 }
             )
         weekly = next((w["used"] for w in windows if w["window"] == "weekly"), None)
@@ -174,12 +178,15 @@ def _needs(cfg: SecretaryConfig) -> tuple[bool, list[dict]]:
 
 
 def _where(text: str) -> str:
-    """A web address whole, a file by its name only: folders stay on the laptop."""
+    """Web addresses whole, files by their name only: folders stay on the laptop."""
     if _web(text):
         return text
     if ntpath.isabs(text) or posixpath.isabs(text):
         return _clip(PureWindowsPath(text).name)  # splits on both kinds of slash
-    return _clip(text)
+    words = (
+        w if _web(w) or not _SLASH.search(w) else PureWindowsPath(w).name for w in text.split()
+    )
+    return _clip(" ".join(words))
 
 
 def _work(cfg: SecretaryConfig) -> tuple[bool, list[dict]]:
@@ -211,8 +218,8 @@ def _promises(cfg: SecretaryConfig) -> tuple[bool, list[dict]]:
 
 def _platform(cfg: SecretaryConfig, now: datetime) -> tuple[bool, list[dict]]:
     folder = Path(cfg.incident_dir)
-    if not cfg.incident_dir or not folder.is_dir():
-        return False, []
+    if not cfg.incident_dir or not folder.parent.is_dir():
+        return False, []  # doctor makes the folder itself with its first incident
     dated = True  # sources.platform skips an incident whose time it cannot read
     for path in sorted(folder.glob("*.jsonl"))[-2:]:
         for line in path.read_text(encoding="utf-8").splitlines():

@@ -98,6 +98,9 @@ const fmt = (used, mode) => (mode === "used" ? `已用 ${Math.round(used)}%` : `
 
 const running = (w, now) => typeof w.used === "number" && Boolean(w.valid_until) && now < new Date(w.valid_until).getTime();
 
+/** Unknown, but a reading in doubt said it was used up, and that window is not over yet. */
+const maybeFull = (w, now) => !running(w, now) && Boolean(w.maybe_full_until) && now < new Date(w.maybe_full_until).getTime();
+
 /** One quota window in words. A number counts as current only before ``valid_until``. */
 export function quotaView(w, now, mode) {
   if (running(w, now)) {
@@ -114,9 +117,9 @@ export function quotaView(w, now, mode) {
   const last = typeof w.last_used === "number" && w.last_at && !reset;
   return {
     known: false,
-    low: w.maybe_full,
+    low: maybeFull(w, now),
     width: 0,
-    text: w.maybe_full ? "可能用完了" : "現在不明",
+    text: maybeFull(w, now) ? "可能用完了" : "現在不明",
     note: reset ? "已重置，還沒有新讀數" : last ? `上次 ${clock(w.last_at, now)} 讀到${fmt(w.last_used, mode)}` : "還沒有讀數",
   };
 }
@@ -125,7 +128,7 @@ export function quotaView(w, now, mode) {
 export function vendorView(vendor, now, mode) {
   const known = vendor.windows.filter((w) => running(w, now)).sort((a, b) => b.used - a.used);
   const unknown = vendor.windows.filter((w) => !running(w, now));
-  const full = unknown.find((w) => w.maybe_full);
+  const full = unknown.find((w) => maybeFull(w, now));
   const name = (w) => (w.window === "weekly" ? "" : WINDOWS[w.window]);
   if (full) return { ...quotaView(full, now, mode), text: `${name(full)}可能用完了`, note: "" };
   if (!known.length) return { known: false, low: false, width: 0, text: "現在不明", note: "" };
@@ -133,9 +136,10 @@ export function vendorView(vendor, now, mode) {
   return { ...v, text: name(known[0]) + v.text, note: unknown.length ? `${unknown.map((w) => WINDOWS[w.window]).join("、")}不明` : "" };
 }
 
-/** When the next number on the page stops being current, or null. */
+/** When the next number (or "may be used up") on the page stops being current, or null. */
 export function nextExpiry(state, now) {
-  const ends = state.quota.items.flatMap((v) => v.windows).filter((w) => running(w, now)).map((w) => new Date(w.valid_until).getTime());
+  const windows = state.quota.items.flatMap((v) => v.windows);
+  const ends = windows.flatMap((w) => (running(w, now) ? [w.valid_until] : maybeFull(w, now) ? [w.maybe_full_until] : [])).map((t) => new Date(t).getTime());
   return ends.length ? Math.min(...ends) : null;
 }
 

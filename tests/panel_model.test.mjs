@@ -5,7 +5,7 @@ import * as m from "../src/ai_workbench/panel/static/model.js";
 
 const at = (s) => new Date(s).getTime();
 const NOW = at("2026-12-25T09:30:00+08:00");
-const win = (o) => ({ window: "weekly", used: 38, low: false, valid_until: "2026-12-25T10:00:00+08:00", last_used: 38, last_at: "2026-12-25T09:00:00+08:00", last_reset: "", maybe_full: false, reset_at: "", ...o });
+const win = (o) => ({ window: "weekly", used: 38, low: false, valid_until: "2026-12-25T10:00:00+08:00", last_used: 38, last_at: "2026-12-25T09:00:00+08:00", last_reset: "", maybe_full_until: "", reset_at: "", ...o });
 
 function luminance(hex) {
   const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
@@ -65,9 +65,13 @@ test("the bar shows the tightest known window", () => {
   assert.equal(row(win(none)).text, "現在不明");
   // an unread window could be the full one: say so, and say it louder when it looks full
   assert.equal(row(win(), win({ window: "5h", ...none })).note, "5 小時不明");
-  const full = row(win(), win({ window: "5h", ...none, maybe_full: true }));
+  const doubt = win({ window: "5h", ...none, maybe_full_until: "2026-12-25T10:30:00+08:00" });
+  const full = row(win(), doubt);
   assert.equal(full.text, "5 小時可能用完了");
   assert.equal(full.low, true);
+  const later = m.vendorView({ windows: [doubt] }, at("2026-12-25T10:30:00+08:00"), "left");
+  assert.equal(later.text, "現在不明");
+  assert.equal(m.nextExpiry({ quota: { items: [{ windows: [doubt] }] } }, NOW), at("2026-12-25T10:30:00+08:00"));
 });
 
 test("headline: never 'nothing to do' when something could not be read", () => {

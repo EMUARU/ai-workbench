@@ -97,6 +97,22 @@ const cases = {
     await stop();
     await up();
   },
+  "waking while an old request still hangs: no old number": async (p) => {
+    await down();
+    const stop = await stand_in(0);
+    await p.click("#refresh");
+    await wait(200);
+    assert.match(await p.innerText("#quota-claude"), /剩 62%/);
+    await p.evaluate(() => {
+      const real = Date.now;
+      Date.now = () => real() + 3 * 3600_000;
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await wait(200);
+    assert.match(await p.innerText("#quota-claude"), /現在不明/);
+    await stop();
+    await up();
+  },
   "laptop asleep: opens at once with the last copy and says so": async (p) => {
     await down();
     const t = Date.now();
