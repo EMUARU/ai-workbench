@@ -4,14 +4,15 @@
 //   - 路由器 = ASUS AX86U <!-- 也叫：wifi、分享器 | 2026-12-26 | 「路由器換成 AX86U」 -->
 //
 // The name before " = " is unique in the file: saving it again replaces the line. What it
-// said before goes to facts-log.jsonl, which OpenClaw's memory search does not read.
+// said before goes to facts-log.jsonl next to it.
 import { randomUUID } from "node:crypto";
-import { appendFile, mkdir, open, readFile, rename, rm, stat } from "node:fs/promises";
+import { appendFile, mkdir, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
-const LINE = /^- (.+?) = (.*?)(?:\s*<!--(.*?)-->)?\s*$/;
-const LOCK_STALE_MS = 10_000;
+const LOCK_STALE_MS = 3_000; // a change takes a few ms
+const LOCK_WAIT_MS = 6_000;
+const BUSY = ["EPERM", "EACCES", "EBUSY"]; // Windows, while another program holds the file
 
 export const fold = (text) => String(text).normalize("NFKC").toLowerCase();
 export const nameKey = (name) => fold(name).replace(/\s+/g, "");
@@ -23,26 +24,43 @@ const clean = (text) =>
     .replace(/\s+/g, " ")
     .trim();
 
+/** "- name = text <!-- note -->" in its parts; undefined for any other line. */
+function split(line) {
+  const at = line.indexOf(" = ");
+  if (!line.startsWith("- ") || at < 3) return undefined;
+  let text = line.slice(at + 3).trimEnd();
+  let note = "";
+  const open = text.endsWith("-->") ? text.lastIndexOf("<!--") : -1;
+  if (open >= 0) {
+    note = text.slice(open + 4, -3);
+    text = text.slice(0, open);
+  }
+  return { name: line.slice(2, at).trim(), text: text.trim(), note };
+}
+
 export function parse(text) {
   const facts = [];
   let topic = "";
   text.split(/\r?\n/).forEach((line, index) => {
     if (line.startsWith("## ")) topic = line.slice(3).trim();
-    const m = LINE.exec(line);
-    if (!m) return;
-    const parts = (m[3] ?? "").split("|").map((p) => p.trim());
+    const found = split(line);
+    if (!found) return;
+    const parts = found.note.split("|").map((p) => p.trim());
     const also = parts.find((p) => p.startsWith("也叫：")) ?? "";
+    const date = parts.find((p) => /^\d{4}-\d{2}-\d{2}$/.test(p)) ?? "";
     facts.push({
       topic,
       line: index,
-      name: m[1].trim(),
-      text: m[2].trim(),
+      name: found.name,
+      text: found.text,
       also: also
         .slice(3)
         .split(/[、,，]/)
         .map((w) => w.trim())
         .filter(Boolean),
-      date: parts.find((p) => /^\d{4}-\d{2}-\d{2}$/.test(p)) ?? "",
+      date,
+      // What the owner wrote into the comment by hand; a save keeps it.
+      notes: parts.filter((p) => p && p !== also && p !== date && !/^「.*」$/.test(p)),
     });
   });
   return facts;
@@ -50,35 +68,57 @@ export function parse(text) {
 
 export async function load(file) {
   try {
-    return await readFile(file, "utf8");
+    return (await readFile(file, "utf8")).replace(/^\ufeff/, "");
   } catch (error) {
     if (error.code === "ENOENT") return "";
     throw error;
   }
 }
 
+const read = (file) =>
+  readFile(file, "utf8").catch((error) => {
+    if (error.code === "ENOENT" || BUSY.includes(error.code)) return undefined;
+    throw error;
+  });
+
+/** Creates the file with these words, or says that it is there already. */
+const claim = (file, words) =>
+  writeFile(file, words, { flag: "wx" }).then(
+    () => true,
+    (error) => {
+      if (error.code === "EEXIST" || BUSY.includes(error.code)) return false;
+      throw error;
+    },
+  );
+const old = (file, ms) =>
+  stat(file).then(
+    (s) => Date.now() - s.mtimeMs > ms,
+    () => false,
+  );
+
+/** One writer at a time, also between the Gateway and cli.mjs. `work` gets a check to call
+ *  right before it writes: a computer that slept in the middle may have lost its turn. */
 async function locked(file, work) {
   const lock = `${file}.lock`;
+  const mine = randomUUID();
+  const until = Date.now() + LOCK_WAIT_MS;
   await mkdir(dirname(file), { recursive: true });
-  for (let tries = 0; ; tries++) {
-    try {
-      await (await open(lock, "wx")).close();
-      break;
-    } catch (error) {
-      // Windows answers EPERM while the other side is deleting the lock.
-      if (!["EEXIST", "EPERM"].includes(error.code) || tries >= 100) throw error;
-      const age = await stat(lock).then(
-        (s) => Date.now() - s.mtimeMs,
-        () => 0,
-      );
-      if (age > LOCK_STALE_MS) await rm(lock, { force: true });
-      await sleep(30);
-    }
+  while (!(await claim(lock, mine))) {
+    if (Date.now() > until) throw new Error("the facts file is locked");
+    // A crash left it. Only one may clear it, and looks again when it is the one.
+    if ((await old(lock, LOCK_STALE_MS)) && (await claim(`${lock}.clear`, mine))) {
+      if (await old(lock, LOCK_STALE_MS)) await rm(lock, { force: true });
+      await rm(`${lock}.clear`, { force: true });
+    } else if (await old(`${lock}.clear`, 60_000)) await rm(`${lock}.clear`, { force: true });
+    await sleep(30);
   }
+  const own = async () => (await read(lock)) === mine;
   try {
-    return await work();
+    return await work(async () => {
+      if (!(await own())) throw new Error("another writer took over");
+    });
   } finally {
-    await rm(lock, { force: true });
+    if (await own()) await rm(lock, { force: true });
   }
 }
 
@@ -91,22 +131,40 @@ async function replace(file, text) {
   } finally {
     await handle.close();
   }
-  try {
-    await rename(temp, file);
-  } catch (error) {
-    await rm(temp, { force: true });
-    throw error;
+  for (let tries = 0; ; tries++) {
+    try {
+      return await rename(temp, file);
+    } catch (error) {
+      if (!BUSY.includes(error.code) || tries >= 20) {
+        await rm(temp, { force: true });
+        throw error;
+      }
+      await sleep(50);
+    }
   }
 }
 
 const logFile = (file) => join(dirname(file), "facts-log.jsonl");
 
 /** The log comes first: a crash in between leaves a line too many there, never a lost value. */
-const log = (file, did, line, was, now) =>
+const log = (file, did, name, was, now) =>
   appendFile(
     logFile(file),
-    `${JSON.stringify({ at: new Date().toISOString(), did, name: parse(line)[0].name, was, now })}\n`,
+    // Starts on a new line, in case a crash cut the last one short.
+    `\n${JSON.stringify({ at: new Date().toISOString(), did, name, was, now })}`,
   );
+
+/** The entries for one name, oldest first. A line cut short is skipped. */
+async function logged(file, name) {
+  const entries = (await load(logFile(file))).split("\n").flatMap((line) => {
+    try {
+      return line ? [JSON.parse(line)] : [];
+    } catch {
+      return [];
+    }
+  });
+  return entries.filter((entry) => nameKey(entry.name) === nameKey(name));
+}
 
 /** Puts a line under its heading, which is made when it is not there yet. */
 function put(lines, topic, line) {
@@ -128,20 +186,24 @@ function put(lines, topic, line) {
  * (with its whole line as `raw`), puts back what should stand, and says what it did.
  */
 function edit(file, name, change) {
-  return locked(file, async () => {
+  return locked(file, async (stillMine) => {
     const before = await load(file);
     const lines = before ? before.split(/\r?\n/) : ["# 事實", ""];
-    const same = parse(before).filter((f) => nameKey(f.name) === nameKey(name));
-    const old = same[0] && { ...same[0], raw: lines[same[0].line] };
+    const same = parse(before)
+      .filter((f) => nameKey(f.name) === nameKey(name))
+      .map((f) => ({ ...f, raw: lines[f.line] }));
+    const [old, ...twice] = same; // written twice by hand: the first one stays
     for (const fact of same.toReversed()) lines.splice(fact.line, 1);
     const did = await change(lines, old);
     if (!did) return undefined;
     if (lines.at(-1) !== "") lines.push("");
-    const at = (f, raw) => raw && { topic: f, line: raw };
+    const at = (topic, line) => line && { topic, line };
+    await stillMine();
+    for (const f of twice) await log(file, "removed", f.name, at(f.topic, f.raw));
     await log(
       file,
       did.what,
-      did.line ?? old.raw,
+      split(did.line ?? old.raw).name,
       at(old?.topic, old?.raw),
       at(did.topic, did.line),
     );
@@ -155,11 +217,14 @@ export function save(file, { name, text, also = [], topic, date, said }) {
   const fact = { name: clean(name).replaceAll(" = ", " "), text: clean(text) };
   if (!fact.name || !fact.text) throw new Error("a fact needs a name and a text");
   return edit(file, fact.name, (lines, old) => {
-    const words = [...new Set([...(old?.also ?? []), ...also].map(clean).filter(Boolean))];
+    const taken = new Set(parse(lines.join("\n")).flatMap((f) => [f.name, ...f.also].map(nameKey)));
+    const more = also.map(clean).filter((w) => w && !taken.has(nameKey(w))); // one word, one fact
+    const words = [...new Set([...(old?.also ?? []), ...more])];
     const note = [
       words.length && `也叫：${words.join("、")}`,
       date,
       said && `「${clean(said).slice(0, 80)}」`,
+      ...(old?.notes ?? []),
     ].filter(Boolean);
     const line = `- ${fact.name} = ${fact.text} <!-- ${note.join(" | ")} -->`;
     const where = topic || old?.topic || "其他";
@@ -183,12 +248,14 @@ export const move = (file, name, topic) =>
 /** Takes back the last change to a fact. Doing it twice brings the change back. */
 export const undo = (file, name) =>
   edit(file, name, async (lines, old) => {
-    const last = (await load(logFile(file)))
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => JSON.parse(line))
-      .findLast((entry) => nameKey(entry.name) === nameKey(name));
-    if (!last || last.now?.line !== old?.raw) return undefined; // changed by hand since then
+    const entries = await logged(file, name);
+    // An entry that starts from what stands now never reached the file: a crash, or a program
+    // that held it. Look at the one before.
+    while (entries.length && entries.at(-1).now?.line !== old?.raw) {
+      if (entries.pop().was?.line !== old?.raw) return undefined; // changed by hand since then
+    }
+    const last = entries.at(-1);
+    if (!last) return undefined;
     if (last.was) put(lines, last.was.topic, last.was.line);
     return { what: "undone", topic: last.was?.topic, line: last.was?.line };
   });

@@ -121,9 +121,10 @@ export function overview(facts, { space, maxNames = 1500 } = {}) {
   const counted = (names) =>
     [...topics].map(([topic, own]) => `${topic}${names(own) ?? `（${own.length}）`}`).join("；");
   const whole = facts.filter(here);
-  if (whole.map(say).join("\n").length <= maxNames) {
+  const size = whole.map(say).join("\n").length;
+  if (size <= maxNames) {
     for (const f of whole) topics.delete(f.topic);
-    return { whole, names: counted(() => undefined) };
+    return { whole, names: counted(() => undefined).slice(0, maxNames - size) };
   }
   const names = counted((own) =>
     here(own[0]) ? `：${own.map((f) => f.name).join("、")}` : undefined,
