@@ -31,7 +31,7 @@ export function makeChat({ h, stored, store, changed, sample }) {
   let answers = {};
   const lost = new Set();
   let sending = "";
-  let leaving = false; // the page is hidden: hand over what waits, then rest
+  let leaving = null; // the page is hidden: the ids it still hands over, and no others
   let sentAt = 0;
   let tries = 0;
   let pumpTimer = 0;
@@ -48,7 +48,7 @@ export function makeChat({ h, stored, store, changed, sample }) {
   function sync() {
     if (sample || !kept) return;
     outbox = cleanOutbox(stored(KEYS.outbox));
-    answers = stored(KEYS.answers) ?? {};
+    answers = openAnswers(stored(KEYS.answers), outbox, Date.now());
   }
   function keep() {
     if (sample) return;
@@ -59,8 +59,9 @@ export function makeChat({ h, stored, store, changed, sample }) {
   }
   function recall() {
     if (sample) return;
-    kept = store(KEYS.outbox, cleanOutbox(stored(KEYS.outbox)));
-    sync();
+    outbox = cleanOutbox(stored(KEYS.outbox));
+    answers = openAnswers(stored(KEYS.answers), outbox, Date.now());
+    keep(); // finds out whether the phone stores at all
     const copy = stored(KEYS.talk);
     if (Array.isArray(copy?.messages) && Array.isArray(copy.waiting)) talk = { ...copy, busy: false, run: "", saying: "" };
     const draft = stored(KEYS.draft);
@@ -92,7 +93,7 @@ export function makeChat({ h, stored, store, changed, sample }) {
   function listen() {
     if (!on || document.visibilityState !== "visible") return;
     if (sample) return picture(sample);
-    leaving = false;
+    leaving = null;
     hush();
     heard = Date.now();
     const mine = (source = new EventSource(`api/chat?shown=${shown}`));
@@ -175,18 +176,18 @@ export function makeChat({ h, stored, store, changed, sample }) {
     if (wake.length && !leaving) pumpTimer = setTimeout(check, Math.min(...wake) - now + 20);
     if (!live && !leaving) return;
     if (!talk.session && taken.length) return; // a new conversation keeps only one of several
-    const m = nextToSend(outbox, now);
+    const m = nextToSend(live ? outbox : outbox.filter((x) => leaving.has(x.id)), now);
     if (!m) return;
     sending = m.id;
     const ready = { ...m, session: m.session ?? talk.session, tried: m.tried || now };
     change(m.id, () => [ready]);
-    const why = await hand("send", { id: m.id, text: m.text, session: ready.session }, leaving && m.text.length < 15_000);
+    const why = await hand("send", { id: m.id, text: m.text, session: ready.session }, Boolean(leaving) && m.text.length < 15_000);
     sending = "";
     if (why === "owner") return changed("owner");
     change(m.id, (x) => [afterTry(x, why, Date.now())]);
     const waits = why === "away" || why === "later";
     tries = waits ? tries + 1 : 0;
-    if (waits && leaving) leaving = false;
+    if (waits && leaving) leaving = null;
     else if (waits) pumpTimer = setTimeout(pump, Math.min(30_000, 500 * 2 ** tries));
     else pump();
     draw();
@@ -222,7 +223,7 @@ export function makeChat({ h, stored, store, changed, sample }) {
     sync();
     outbox = outbox.map((m) => (m.hold > now ? { ...m, hold: 0 } : m));
     keep();
-    leaving = live;
+    leaving = live ? new Set(outbox.filter((m) => m.state === "wait").map((m) => m.id)) : null;
     hush();
     pump();
   }
@@ -522,7 +523,7 @@ export function makeChat({ h, stored, store, changed, sample }) {
   addEventListener("storage", (e) => {
     if (e.key !== null && e.key !== KEYS.outbox && e.key !== KEYS.answers) return;
     sync();
-    pump();
+    if (live) pump(); // a hidden copy only watches
     draw();
   });
   if (!sample) setInterval(() => source && Date.now() - heard > QUIET_MS && listen(), 5000);
@@ -530,18 +531,12 @@ export function makeChat({ h, stored, store, changed, sample }) {
   return {
     answer, answered, forget, news, stop, submit,
     busy: () => Boolean(talk?.busy),
-    /** From the laptop's records: is there chat, and which cards are still open. */
-    state(offered, needs, undo_, name) {
+    /** From the laptop's records: is there chat, and how the chief is called. */
+    state(offered, undo_, name) {
       chief = name;
       box.placeholder = `跟${chief}說…`;
       undoable = undo_;
-      if (needs) { // null: not known
-        sync();
-        const open = openAnswers(answers, needs, outbox, Date.now());
-        const fewer = Object.keys(open).length < Object.keys(answers).length;
-        answers = open;
-        if (fewer) keep();
-      }
+      sync(); // an old answer stops counting with time
       if (offered === on) return;
       on = offered;
       if (on) listen();

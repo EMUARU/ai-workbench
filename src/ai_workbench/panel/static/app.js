@@ -165,7 +165,7 @@ function render() {
   const why = away || (loading && state && now - new Date(state.at).getTime() > OLD_MS ? "正在連筆電。" : "");
   $("notice").hidden = !why;
   $("notice").textContent = why && state ? `${why}下面是 ${clock(state.at, now)} 的樣子。` : why;
-  chat.state(state?.chat === true, state?.needs.ok ? state.needs.items : null, look.undo, state?.chief ?? "總管");
+  chat.state(state?.chat === true, look.undo, state?.chief ?? "總管");
   if (view === "chat" && !state?.chat) show("home");
   $("parts").setAttribute("aria-busy", String(loading && !state));
   clearTimeout(expiry);

@@ -172,12 +172,12 @@ test("order stays, an answer waits for its undo, and old words ask first", () =>
 });
 
 test("a card can be answered again once its answer is old, not before", () => {
-  const answers = { D1: { choice: 1, message: ID, at: NOW }, D2: { choice: 1, message: "x", at: NOW } };
-  const need = [{ id: "D1" }];
-  assert.deepEqual(Object.keys(m.openAnswers(answers, need, [], NOW + 60_000)), ["D1"]);
-  assert.deepEqual(m.openAnswers(answers, need, [], NOW + 3600_000), {});
-  assert.deepEqual(Object.keys(m.openAnswers(answers, need, [msg()], NOW + 3600_000)), ["D1"]);
-  assert.deepEqual(m.openAnswers("x", need, [], NOW), {});
+  const answers = { D1: { choice: 1, message: ID, at: NOW } };
+  assert.deepEqual(m.openAnswers(answers, [], NOW + 60_000), answers);
+  assert.deepEqual(m.openAnswers(answers, [], NOW + 3600_000), {});
+  assert.deepEqual(m.openAnswers(answers, [msg()], NOW + 3600_000), answers); // still on its way
+  assert.deepEqual(m.openAnswers("x", [], NOW), {});
+  assert.deepEqual(m.openAnswers(null, [], NOW), {});
 });
 
 test("words from the web are not repeated in the owner's name", () => {

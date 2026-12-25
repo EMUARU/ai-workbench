@@ -347,6 +347,29 @@ Object.assign(cases, {
     await wait(1500);
     assert.deepEqual(new Set(l.sends.map((s) => s.text)), new Set(["寫在第一個"]));
   },
+  "a hidden old copy only watches: no answer undone, nothing claimed": async (p, l) => {
+    const needs = l.state.needs.items;
+    l.state.needs.items = [];
+    const old = await p.context().newPage();
+    await old.goto(p.home);
+    await until(() => l.streams.size === 2, "both listen");
+    await wait(200);
+    await hidden(old, true); // it has never seen a card, and knows this conversation only
+    l.state.needs.items = needs;
+    await p.click("article .act.main");
+    await until(() => l.sends.length === 1, "sent");
+    await wait(300);
+    assert.match(await p.innerText("article"), /已經告訴總管/);
+    l.picture({ session: "next" });
+    l.mode = "gone";
+    l.cut();
+    await write(p, "給新的那段");
+    await wait(500);
+    assert.ok(await p.isVisible("text=收回來改"));
+    l.mode = "ok";
+    await until(() => mine(l, "給新的那段") === 1, "sent later");
+    assert.equal(l.sends.at(-1).session, "next");
+  },
   "two answers and the phone put away at once: both go": async (p, l) => {
     await until(() => l.streams.size === 1, "listening");
     await wait(100);

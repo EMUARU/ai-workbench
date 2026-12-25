@@ -292,11 +292,11 @@ export function delivered(outbox, talk) {
   return outbox.filter((m) => !seen.has(m.id));
 }
 
-/** Answers given on cards, kept only while the card is still there and the answer is recent. */
-export function openAnswers(answers, needs, outbox, now) {
-  const ids = new Set(needs.map((n) => n.id));
+/** Answers given on cards count while they are on their way or recent. Which cards are open
+ *  is not asked here: another copy of the page may know a card that this one does not. */
+export function openAnswers(answers, outbox, now) {
   const waiting = new Set(outbox.map((m) => m.id));
-  return Object.fromEntries(Object.entries(answers && typeof answers === "object" ? answers : {}).filter(([id, a]) => ids.has(id) && a && (waiting.has(a.message) || now - a.at < ANSWER_MS)));
+  return Object.fromEntries(Object.entries(answers && typeof answers === "object" ? answers : {}).filter(([, a]) => a && (waiting.has(a.message) || now - a.at < ANSWER_MS)));
 }
 
 /** The start of an answer in one line, without its marks. */
