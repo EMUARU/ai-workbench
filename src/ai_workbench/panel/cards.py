@@ -22,6 +22,7 @@ from ai_workbench.secretary.config import SecretaryConfig
 ID = re.compile(r"C\d{4}-\d{1,6}")
 SHOWN = 12  # cards whose talk is in the chat, the last ones talked about
 KEPT = 300
+EVERYDAY = "日常"  # the space of a card that belongs to no project
 WAIT_S = 4.0
 
 
@@ -40,7 +41,7 @@ def key(cfg: SecretaryConfig, card: str) -> str:
 def _read(path: Path) -> dict[str, dict]:
     """Broken or missing is empty: it is made again from the list, card by card."""
     try:
-        found = json.loads(path.read_text(encoding="utf-8"))["sessions"]
+        found = json.loads(path.read_text(encoding="utf-8"))
         return {k: v for k, v in found.items() if ID.fullmatch(v["card"]) and v["talked"]}
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return {}
@@ -66,14 +67,14 @@ def note(cfg: SecretaryConfig, card: str, now: datetime) -> str | None:
         rows[key(cfg, card)] = {
             "card": c.id,
             "title": c.text,
-            "space": {"id": space.id, "name": space.name} if space else None,
+            "space": space.name if space else EVERYDAY,
             "page": page(c, space.name if space else ""),
             "talked": now.isoformat(timespec="seconds"),
         }
         newest = sorted(rows.items(), key=lambda kv: str(kv[1]["talked"]))[-KEPT:]
         tmp = path.with_name(path.name + ".tmp")
         tmp.write_text(
-            json.dumps({"version": 1, "sessions": dict(newest)}, ensure_ascii=False, indent=1),
+            json.dumps(dict(newest), ensure_ascii=False, indent=1),
             encoding="utf-8",
         )
         os.replace(tmp, path)

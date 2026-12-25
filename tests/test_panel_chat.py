@@ -324,6 +324,18 @@ def test_the_end_of_an_answer_reads_the_conversation_again(gw, cfg):
     assert sum(m == "chat.history" for m, _ in gw.calls) == 2
 
 
+def test_busy_with_nothing_being_said_is_looked_at_again(gw, cfg, monkeypatch):
+    """The end can be read a moment before the Gateway calls the run over, with no event
+    after it: the page must not stay busy for ever (#63)."""
+    monkeypatch.setattr(chat, "AGAIN_S", 0.3)
+    busy = iter([True, True, False])
+    gw.answers["chat.history"] = lambda _: {
+        "messages": [],
+        "sessionInfo": {"hasActiveRun": next(busy)},
+    }
+    assert [d["busy"] for _, d in follow(cfg, 3)] == [True, True, False]
+
+
 def test_a_message_that_was_accepted_and_then_dropped_is_said(gw, cfg):
     def history(_):
         gw.event("chat", sessionKey=KEY, state="error", runId="r1", errorMessage="C:/secret")

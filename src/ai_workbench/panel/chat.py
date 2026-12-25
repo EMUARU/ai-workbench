@@ -50,6 +50,7 @@ PHOTO_WAIT_S = 60.0  # the Gateway saves files before it answers
 MAX_SHOWN = 40_000  # characters of one message; longer ones say so
 BEAT_S = 15.0  # an empty line this often: finds out that a phone is gone
 REREAD_S = 0.4  # changes in a row are read once
+AGAIN_S = 3.0  # busy with nothing being said: look again after this
 LOOK_S = 1.0  # how soon a card that is talked about for the first time joins the chat
 # As the Gateway writes keys itself; it folds other spellings, and events would not match.
 _KEY = re.compile(r"agent:([a-z0-9](?:[a-z0-9_-]*[a-z0-9])?):[a-z0-9][a-z0-9:._+@!#/-]*")
@@ -259,34 +260,44 @@ class _One:
     shown_run: str = ""
     shown_text: str = ""
     through: int = -1  # events up to this number on this connection are older than the picture
+    read: float = float("-inf")  # when the picture was made
     stale: bool = True
-    due: float = 0.0
+    due: float = 0.0  # when to read again, if stale
 
     def tag(self, data: dict) -> dict:
         return data | {"card": self.card} if self.card else data
+
+    def again(self) -> None:
+        self.stale, self.due = True, self.read + REREAD_S
 
     def picture(self, history: dict) -> dict:
         run = history.get("inFlightRun")
         if isinstance(run, dict) and type(run.get("textThroughEventSeq")) is int:
             self.through = run["textThroughEventSeq"]
-        self.stale, self.due = False, time.monotonic() + REREAD_S
+        self.stale, self.read = False, time.monotonic()
         picture = talk(history)
         self.shown_run, self.shown_text = picture["run"], picture["saying"]
+        if picture["busy"] and not picture["run"]:
+            # Between the last word and the end, or waiting for its turn. No event is sure to
+            # follow, so look again instead of saying "busy" for ever.
+            self.stale, self.due = True, self.read + AGAIN_S
         return self.tag(picture)
 
     def heard(self, event: dict, payload: dict) -> Iterator[tuple[str, dict]]:
         if event["event"] != "chat":
-            self.stale |= event["event"] != "agent"  # a message saved, a new chat, ...
+            if event["event"] != "agent":  # a message saved, a new chat, ...
+                self.again()
             return
         state, run = payload.get("state"), str(payload.get("runId"))
         if state == "error":
             yield "lost", self.tag({"id": run})
         if state != "delta":
             self.live.pop(run, None)
-            self.stale |= state in ("final", "aborted", "error")
+            if state in ("final", "aborted", "error"):
+                self.again()
             return
         if (whole := _said(payload, self.live.get(run))) is None:
-            self.stale = True  # came in halfway, and nothing says what was before
+            self.again()  # came in halfway, and nothing says what was before
             return
         self.live[run] = whole
         whole, seq = whole[:MAX_SHOWN], event.get("seq")
