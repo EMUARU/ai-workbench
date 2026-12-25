@@ -230,6 +230,9 @@ export function cleanOutbox(raw) {
     why: text(m.why) ? m.why : "",
     session: text(m.session) ? m.session : null,
     tried: Number.isFinite(m.tried) ? m.tried : 0, // when it was first handed over
+    taken: Number.isFinite(m.taken) ? m.taken : 0, // when the laptop said it has it
+    later: Number.isFinite(m.later) ? m.later : 0, // since when the laptop says "later"
+    twice: m.twice === true, // sent again after it was not seen
   }));
 }
 
@@ -246,38 +249,39 @@ export function askOld(outbox, now) {
 
 /** What became of one try: the laptop's answer (or "away" for none) -> the message after. */
 export function afterTry(m, why, now) {
-  if (why === "") return { ...m, state: "sent" };
+  if (why === "") return { ...m, state: "sent", taken: now, later: 0 };
   if (why === "away" || why === "owner") return m;
-  if (why === "later") return now - m.tried > STUCK_MS ? { ...m, state: "ask", why: "stuck" } : m;
+  if (why === "later") return m.later && now - m.later > STUCK_MS ? { ...m, state: "ask", why: "stuck" } : { ...m, later: m.later || now };
   return { ...m, state: "ask", why };
 }
 
 // Known not to be in the conversation, and the Gateway does not take the same id again.
-const DEAD = ["moved", "refused", "cancelled", "lost", "stuck"];
+const DEAD = ["moved", "refused", "cancelled", "lost", "stuck", "gone"];
 
-/** A tap on "send again". A new id only where the old one is known not to have arrived;
- *  otherwise the same id keeps it to one copy. */
+/** A tap on "send again". A new id only where the old one is known not to have arrived
+ *  ("gone": as good as known, and the page says so); otherwise the same id keeps it to one. */
 export function again(m, now, newId) {
   const dead = DEAD.includes(m.why);
-  return { ...m, id: dead ? newId : m.id, session: dead ? null : m.session, state: "wait", why: "", at: now, hold: 0, tried: 0 };
+  return { ...m, id: dead ? newId : m.id, session: dead ? null : m.session, state: "wait", why: "", at: now, hold: 0, tried: 0, taken: 0, later: 0, twice: m.why === "unseen" };
 }
 
 /** Taken by the laptop but not in the conversation: say so instead of hoping. */
 export function missing(outbox, busy, lost, now) {
   return outbox.map((m) => {
     if (m.state !== "ask" && lost.has(m.id)) return { ...m, state: "ask", why: "lost" };
-    return m.state === "sent" && !busy && now - m.tried > UNSEEN_MS ? { ...m, state: "ask", why: "unseen" } : m;
+    return m.state === "sent" && !busy && now - m.taken > UNSEEN_MS ? { ...m, state: "ask", why: m.twice ? "gone" : "unseen" } : m;
   });
 }
 
 export const WHY = {
   old: "寫了超過半天，還要送嗎？",
-  moved: "對話換過了，這句沒送進去。",
+  moved: "對話換過了，這句沒有送進現在這段。",
   cancelled: "排隊時被停掉了，沒送進去。",
   refused: "筆電沒收下這句。",
   lost: "筆電收到後掉了，沒進到對話裡。",
   stuck: "筆電一直忙不過來，還沒收下。",
   unseen: "送出了，但對話裡還沒看到。",
+  gone: "送了兩次，對話裡還是沒有。再送有可能變成兩份。",
   long: "太長了，分成幾句再送。",
   bad: "這句有筆電讀不了的字。",
 };
@@ -326,8 +330,9 @@ export function inline(text) {
       else {
         out.push({ t: "link", text: words, href });
         const host = new URL(href).host;
-        // Words that look like an address but lead elsewhere say where they lead.
-        if (/[./]/.test(words) && !words.includes(host)) out.push({ t: "text", text: `（${host}）` });
+        // Unless the words are the address itself, they say where they lead.
+        const said = webLink(/^https?:\/\//i.test(words) ? words : `https://${words}`);
+        if (!said || new URL(said).host !== host) out.push({ t: "text", text: `（${host}）` });
       }
     }
   }

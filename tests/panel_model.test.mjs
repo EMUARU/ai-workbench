@@ -116,7 +116,7 @@ test("sky follows the clock for all 24 hours", () => {
 // --- chat ---
 
 const ID = "0123456789abcdef0123456789abcdef";
-const msg = (o) => ({ id: ID, text: "嗨", at: NOW, state: "wait", hold: 0, why: "", session: "s", tried: NOW, ...o });
+const msg = (o) => ({ id: ID, text: "嗨", at: NOW, state: "wait", hold: 0, why: "", session: "s", tried: NOW, taken: NOW, later: 0, twice: false, ...o });
 
 test("settings for the chat fall back alone", () => {
   assert.equal(m.cleanLook({ start: "chat", undo: false }).start, "chat");
@@ -139,8 +139,9 @@ test("whatever the laptop says, the id changes only where the old one cannot hav
   }
   assert.deepEqual(changes, { moved: true, refused: true, cancelled: true, long: false, bad: false });
   for (const why of ["away", "later"]) assert.equal(m.afterTry(msg(), why, NOW).state, "wait");
-  const stuck = m.afterTry(msg(), "later", NOW + m.STUCK_MS + 1);
+  const stuck = m.afterTry(m.afterTry(msg({ tried: 1 }), "later", NOW), "later", NOW + m.STUCK_MS + 1);
   assert.equal(stuck.why, "stuck");
+  assert.equal(m.afterTry(msg({ tried: 1 }), "later", NOW).state, "wait"); // counted from the first "later"
   assert.equal(m.afterTry(msg(), "away", NOW + 100 * m.STUCK_MS).state, "wait"); // may have arrived
   for (const why of Object.keys(m.WHY)) assert.equal(m.again(msg({ state: "ask", why }), NOW, "n").state, "wait");
 });
@@ -152,7 +153,11 @@ test("taken but not in the conversation is said, never assumed", () => {
   assert.equal(see({ state: "sent" }, true, [], NOW + m.UNSEEN_MS + 1).state, "sent"); // it may be waiting its turn
   const unseen = see({ state: "sent" }, false, [], NOW + m.UNSEEN_MS + 1);
   assert.equal(unseen.why, "unseen");
-  assert.equal(m.again(unseen, NOW, "n").id, ID); // it may be there after all
+  const second = m.again(unseen, NOW, "n");
+  assert.equal(second.id, ID); // it may be there after all
+  const gone = m.missing([m.afterTry(second, "", NOW)], false, new Set(), NOW + m.UNSEEN_MS + 1)[0];
+  assert.equal(gone.why, "gone"); // the same id would not get any further
+  assert.equal(m.again(gone, NOW, "n").id, "n");
   const talk = { messages: [{ sent: "" }, { sent: ID }], waiting: [] };
   assert.deepEqual(m.delivered([msg()], talk), []);
   assert.equal(m.delivered([msg()], { messages: [], waiting: [] }).length, 1);
@@ -189,6 +194,11 @@ test("the small part of Markdown", () => {
   assert.deepEqual(m.inline("a `b*` **c** https://a.example/x。").map((p) => p.t), ["text", "code", "text", "bold", "text", "link", "text"]);
   assert.deepEqual(m.inline("[x](javascript:alert(1))"), [{ t: "text", text: "[x](javascript:alert(1))" }]);
   assert.equal(m.inline("[bank.example](https://evil.example/)")[1].text, "（evil.example）");
+  const leads = (words, to) => m.inline(`[${words}](${to})`).length === 2;
+  assert.ok(leads("https://account.com/login", "https://t.co/x"));
+  assert.ok(leads("https://bank.com/evil.example", "https://evil.example/"));
+  assert.ok(leads("登入銀行", "https://evil.example/"));
+  assert.ok(!leads("evil.example/a", "https://evil.example/"));
   assert.equal(m.gist("## 好了\n**重點** [看](https://a.example)\n```\nx\n```"), "好了 重點 看");
 });
 

@@ -31,6 +31,8 @@ export function makeChat({ h, stored, store, changed, sample }) {
   let answers = {};
   const lost = new Set();
   let sending = "";
+  let leaving = false; // the page is hidden: hand over what waits, then rest
+  let sentAt = 0;
   let tries = 0;
   let pumpTimer = 0;
   let stopping = "";
@@ -40,15 +42,25 @@ export function makeChat({ h, stored, store, changed, sample }) {
 
   // --- what is kept on the phone ------------------------------------------------------
 
-  const keep = () => {
-    if (sample) return;
-    store(KEYS.outbox, outbox);
-    store(KEYS.answers, answers);
-  };
-  function recall() {
-    if (sample) return;
+  // Another tab or the installed app may be open too. The copy on the phone is the truth:
+  // every change starts from it and is written at once, so none undoes another's.
+  let kept = false; // false: the phone does not store, only this page knows
+  function sync() {
+    if (sample || !kept) return;
     outbox = cleanOutbox(stored(KEYS.outbox));
     answers = stored(KEYS.answers) ?? {};
+  }
+  function keep() {
+    if (sample) return;
+    const write = () => store(KEYS.outbox, outbox) && store(KEYS.answers, answers);
+    if (!write()) store(KEYS.talk, null); // full: what is not sent yet matters more
+    kept = write();
+    if (!kept && outbox.length) tell("手機存不下了，送出前先別關掉小窗。");
+  }
+  function recall() {
+    if (sample) return;
+    kept = store(KEYS.outbox, cleanOutbox(stored(KEYS.outbox)));
+    sync();
     const copy = stored(KEYS.talk);
     if (Array.isArray(copy?.messages) && Array.isArray(copy.waiting)) talk = { ...copy, busy: false, run: "", saying: "" };
     const draft = stored(KEYS.draft);
@@ -63,6 +75,8 @@ export function makeChat({ h, stored, store, changed, sample }) {
     answers = {};
     box.value = "";
     for (const key of Object.values(KEYS)) store(key, null);
+    rows.clear();
+    $("talk").replaceChildren();
     draw();
   }
 
@@ -78,6 +92,7 @@ export function makeChat({ h, stored, store, changed, sample }) {
   function listen() {
     if (!on || document.visibilityState !== "visible") return;
     if (sample) return picture(sample);
+    leaving = false;
     hush();
     heard = Date.now();
     const mine = (source = new EventSource(`api/chat?shown=${shown}`));
@@ -116,9 +131,10 @@ export function makeChat({ h, stored, store, changed, sample }) {
   function picture(t) {
     talk = t;
     if (t.run !== stopping) stopping = "";
+    sync();
     outbox = missing(delivered(outbox, t), t.busy, lost, Date.now());
     keep();
-    if (!sample) store(KEYS.talk, { ...t, messages: t.messages.slice(-KEEP) });
+    if (!sample) store(KEYS.talk, { ...t, messages: t.messages.slice(-KEEP).map((m) => (m.text.length > 4000 ? { ...m, text: m.text.slice(0, 4000), cut: true } : m)) });
     pump();
     draw();
   }
@@ -129,7 +145,8 @@ export function makeChat({ h, stored, store, changed, sample }) {
 
   function put(text, hold = 0) {
     const now = Date.now();
-    const m = { id: newId(), text, at: now, state: "wait", hold: hold && now + hold, why: "", session: null, tried: 0 };
+    const m = { id: newId(), text, at: now, state: "wait", hold: hold && now + hold, why: "", session: null, tried: 0, taken: 0, later: 0, twice: false };
+    sync();
     outbox = [...outbox, m];
     keep();
     pump();
@@ -138,6 +155,7 @@ export function makeChat({ h, stored, store, changed, sample }) {
   }
 
   const change = (id, to) => {
+    sync();
     outbox = outbox.flatMap((m) => (m.id === id ? to(m) : [m]));
     keep();
   };
@@ -147,33 +165,36 @@ export function makeChat({ h, stored, store, changed, sample }) {
   async function pump() {
     clearTimeout(pumpTimer);
     const now = Date.now();
+    sync();
     outbox = askOld(outbox, now);
     if (sample) return pretend();
     if (sending || !talk) return;
     const held = outbox.filter((m) => m.state === "wait" && m.hold > now);
     const taken = outbox.filter((m) => m.state === "sent");
-    const wake = [...held.map((m) => m.hold), ...taken.map((m) => m.tried + UNSEEN_MS + 100)].filter((t) => t > now);
-    if (wake.length) pumpTimer = setTimeout(check, Math.min(...wake) - now + 20);
-    if (!live) return;
+    const wake = [...held.map((m) => m.hold), ...taken.map((m) => m.taken + UNSEEN_MS + 100)].filter((t) => t > now);
+    if (wake.length && !leaving) pumpTimer = setTimeout(check, Math.min(...wake) - now + 20);
+    if (!live && !leaving) return;
     if (!talk.session && taken.length) return; // a new conversation keeps only one of several
     const m = nextToSend(outbox, now);
     if (!m) return;
     sending = m.id;
     const ready = { ...m, session: m.session ?? talk.session, tried: m.tried || now };
     change(m.id, () => [ready]);
-    const why = await hand("send", { id: m.id, text: m.text, session: ready.session });
+    const why = await hand("send", { id: m.id, text: m.text, session: ready.session }, leaving && m.text.length < 15_000);
     sending = "";
     if (why === "owner") return changed("owner");
     change(m.id, (x) => [afterTry(x, why, Date.now())]);
     const waits = why === "away" || why === "later";
     tries = waits ? tries + 1 : 0;
-    if (waits) pumpTimer = setTimeout(pump, Math.min(30_000, 500 * 2 ** tries));
+    if (waits && leaving) leaving = false;
+    else if (waits) pumpTimer = setTimeout(pump, Math.min(30_000, 500 * 2 ** tries));
     else pump();
     draw();
   }
 
   /** Something may be overdue, although the laptop said nothing new. */
   function check() {
+    sync();
     if (live && talk) outbox = missing(outbox, talk.busy, lost, Date.now());
     keep();
     pump();
@@ -184,7 +205,7 @@ export function makeChat({ h, stored, store, changed, sample }) {
     try {
       const res = await fetch(`api/chat/${what}`, {
         method: "POST", headers: { "Content-Type": "application/json", "X-Panel": "1" },
-        body: JSON.stringify(body), keepalive: last, signal: last ? undefined : AbortSignal.timeout(20_000),
+        body: JSON.stringify(body), keepalive: last, signal: AbortSignal.timeout(20_000),
       });
       if (res.status === 403) return "owner";
       const { why } = await res.json();
@@ -194,22 +215,21 @@ export function makeChat({ h, stored, store, changed, sample }) {
     }
   }
 
-  /** The page is going away. An answer that waits for "undo" was meant: send it now. */
+  /** The page is going away. An answer that waits for "undo" was meant: send it now, and
+   *  what else waits after it, for as long as the phone lets a hidden page work. */
   function leave() {
     const now = Date.now();
+    sync();
     outbox = outbox.map((m) => (m.hold > now ? { ...m, hold: 0 } : m));
-    const m = nextToSend(outbox, now);
-    if (!sample && live && talk && m && !sending && (talk.session || !outbox.some((x) => x.state === "sent"))) {
-      const ready = { ...m, session: m.session ?? talk.session, tried: m.tried || now };
-      change(m.id, () => [ready]); // stays "wait": it goes again with the same id
-      if (m.text.length < 15_000) hand("send", { id: m.id, text: m.text, session: ready.session }, true);
-    }
     keep();
+    leaving = live;
     hush();
+    pump();
   }
 
   async function stop() {
-    if (!talk?.busy || stopping) return;
+    // The button turns into "stop" once the words are gone: a double tap is not a wish.
+    if (!talk?.busy || stopping || Date.now() - sentAt < 700) return;
     stopping = talk.run || "?";
     draw();
     if (sample) {
@@ -242,8 +262,17 @@ export function makeChat({ h, stored, store, changed, sample }) {
     const m = outbox.find((x) => x.id === a.message);
     if (!m || m.state === "sent") return { choice: a.choice, text: `已經告訴${chief}，正在處理。` };
     if (m.state === "ask") return { choice: a.choice, text: "沒送出去，到聊天看看。", ask: true };
-    if (m.hold > Date.now()) return { choice: a.choice, text: "馬上送出…", undo: () => drop(m.id) };
-    return { choice: a.choice, text: live ? "正在送…" : "連上筆電就送出。", undo: m.tried ? null : () => drop(m.id) };
+    if (m.hold > Date.now()) return { choice: a.choice, text: "馬上送出…", undo: () => undo(m.id) };
+    return { choice: a.choice, text: live ? "正在送…" : "連上筆電就送出。", undo: m.tried ? null : () => undo(m.id) };
+  }
+
+  /** Takes back what was not handed over yet; false when it is too late. */
+  function undo(id) {
+    sync();
+    const free = outbox.some((m) => m.id === id && !m.tried);
+    if (free) drop(id);
+    else draw();
+    return free;
   }
 
   function drop(id) {
@@ -285,6 +314,7 @@ export function makeChat({ h, stored, store, changed, sample }) {
       changed();
     };
     const edit = go(() => {
+      if (m.state !== "ask" && !undo(m.id)) return;
       box.value = [m.text, box.value].filter(Boolean).join("\n");
       drop(m.id);
       typed();
@@ -317,7 +347,7 @@ export function makeChat({ h, stored, store, changed, sample }) {
   /** Draws the conversation. The reader's place stays, unless they are at the newest words. */
   function draw(follow = false) {
     dock();
-    const news_ = JSON.stringify([news()?.text, talk?.busy, live, outbox.map((m) => [m.id, m.state, m.hold > Date.now()])]);
+    const news_ = JSON.stringify([news()?.text, talk?.busy, live, outbox.map((m) => [m.id, m.state, m.tried > 0, m.hold > Date.now()])]);
     if (news_ !== told) {
       told = news_;
       changed(); // only then: a card must not be replaced under the owner's finger
@@ -426,6 +456,7 @@ export function makeChat({ h, stored, store, changed, sample }) {
     if (!text) return;
     if (text.length > MAX_SEND) return tell(WHY.long);
     box.value = "";
+    sentAt = Date.now();
     typed();
     put(text);
     return true;
@@ -487,17 +518,30 @@ export function makeChat({ h, stored, store, changed, sample }) {
   document.addEventListener("visibilitychange", () => (document.visibilityState === "visible" ? listen() : leave()));
   addEventListener("pagehide", leave);
   addEventListener("online", listen);
+  addEventListener("pageshow", (e) => e.persisted && listen());
+  addEventListener("storage", (e) => {
+    if (e.key !== null && e.key !== KEYS.outbox && e.key !== KEYS.answers) return;
+    sync();
+    pump();
+    draw();
+  });
   if (!sample) setInterval(() => source && Date.now() - heard > QUIET_MS && listen(), 5000);
 
   return {
     answer, answered, forget, news, stop, submit,
     busy: () => Boolean(talk?.busy),
     /** From the laptop's records: is there chat, and which cards are still open. */
-    state(offered, needs, undo, name) {
+    state(offered, needs, undo_, name) {
       chief = name;
       box.placeholder = `跟${chief}說…`;
-      undoable = undo;
-      if (needs) answers = openAnswers(answers, needs, outbox, Date.now()); // null: not known
+      undoable = undo_;
+      if (needs) { // null: not known
+        sync();
+        const open = openAnswers(answers, needs, outbox, Date.now());
+        const fewer = Object.keys(open).length < Object.keys(answers).length;
+        answers = open;
+        if (fewer) keep();
+      }
       if (offered === on) return;
       on = offered;
       if (on) listen();

@@ -36,8 +36,9 @@ function store(key, value) {
   try {
     if (value === null) localStorage.removeItem(key);
     else localStorage.setItem(key, JSON.stringify(value));
+    return true;
   } catch {
-    /* private browsing: the page still works, it just forgets */
+    return false; // private browsing or full: the page still works, it just forgets
   }
 }
 
@@ -169,6 +170,8 @@ function render() {
   $("parts").setAttribute("aria-busy", String(loading && !state));
   clearTimeout(expiry);
   if (!state) {
+    $("peek").hidden = true;
+    $("peek").replaceChildren();
     if (openVendor || sheet.dataset.kind === "say") sheet.close(); // no data left to talk about
     return $("parts").replaceChildren();
   }

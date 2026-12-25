@@ -12,7 +12,7 @@
 [hidden] { display: none !important; }
 body {
   margin: 0 auto; max-width: 560px; min-height: 100dvh;
-  padding: max(10px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) calc(max(24px, env(safe-area-inset-bottom)) + var(--dock, 0px)) max(16px, env(safe-area-inset-left));
+  padding: max(10px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) calc(max(24px, env(safe-area-inset-bottom)) + var(--dock, 0px) + var(--kb, 0px)) max(16px, env(safe-area-inset-left));
   background: var(--bg); color: var(--ink);
   font: 1rem/1.55 var(--font); overflow-wrap: anywhere;
   -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent;
