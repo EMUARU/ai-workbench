@@ -429,6 +429,21 @@ def test_nobody_else_can_send_or_stop(gw, site, path, drop, headers):
     assert gw.calls == []
 
 
+@pytest.mark.parametrize("path", ["/api/chat/send", "/api/state"])
+def test_a_refusal_reaches_a_visitor_whose_body_comes_late(site, path):
+    """Closing before the body has come resets the connection, and the answer is lost (#63)."""
+    head = f"POST {path} HTTP/1.1\r\nHost: evil.example\r\nContent-Length: 60000\r\n\r\n"
+    with socket.create_connection(site.server.server_address[:2], timeout=10) as visitor:
+        visitor.sendall(head.encode())
+        for _ in range(3):
+            time.sleep(0.1)
+            visitor.sendall(b"x" * 20_000)
+        got = b""
+        while piece := visitor.recv(65536):
+            got += piece
+    assert got.split()[1] == (b"403" if "send" in path else b"405") and got.endswith(b"}")
+
+
 def test_another_site_cannot_get_permission_to_ask(site):
     conn = http.client.HTTPConnection("127.0.0.1", site.server.server_address[1], timeout=10)
     conn.request("OPTIONS", "/api/chat/send", headers={"Origin": "https://evil.example"})

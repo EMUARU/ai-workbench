@@ -145,7 +145,12 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(HTTPStatus.NOT_FOUND, "沒有這一頁。".encode())
 
     def do_POST(self) -> None:  # noqa: N802 - name set by http.server
-        self.close_connection = True  # a body that was refused is not read
+        self.close_connection = True
+        # Read before anything is refused: closing with unread bytes resets the connection,
+        # and the answer can be lost with it. A body that is too long stays unread.
+        size = self.headers.get("Content-Length", "")
+        fits = size.isascii() and size.isdigit() and len(size) < 7 and int(size) <= MAX_BODY
+        raw = self.rfile.read(int(size)) if fits else b""
         act = {"/api/chat/send": chat.send, "/api/chat/stop": chat.stop}.get(self.path)
         if act is None or not self.server.cfg.panel_chat:
             self._say(HTTPStatus.METHOD_NOT_ALLOWED, "bad")
@@ -153,10 +158,7 @@ class _Handler(BaseHTTPRequestHandler):
             self._say(HTTPStatus.FORBIDDEN, "owner")
         else:
             try:
-                size = int(self.headers.get("Content-Length", ""))
-                if not 0 < size <= MAX_BODY:
-                    raise ValueError
-                body = json.loads(self.rfile.read(size))
+                body = json.loads(raw)
             except (ValueError, RecursionError):
                 self._say(HTTPStatus.BAD_REQUEST, "bad")
                 return
