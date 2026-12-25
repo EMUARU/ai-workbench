@@ -76,6 +76,49 @@ async function phone() {
 const text = (page) => page.innerText("body");
 
 const cases = {
+  "a thing is added, put off, finished and brought back, and the laptop has it each time": async (p) => {
+    const has = async (id, words) => {
+      const s = await p.evaluate(() => fetch("api/state").then((r) => r.json()));
+      return s.promises.items.some((t) => t.text === words) === id;
+    };
+    await p.click("#add-task");
+    await p.fill("#task-text", "交報告<b>");
+    await p.click("#sheet >> text=加進去");
+    await p.waitForSelector(".task >> text=交報告<b>");
+    assert.ok(await has(true, "交報告<b>"));
+    await p.click(".task .what");
+    await p.click("#sheet >> text=明天");
+    await p.waitForSelector(".task >> text=明天 18:00 前");
+    await p.click(".task .ring");
+    await p.waitForSelector("#undo-task");
+    assert.equal(await p.locator(".task").count(), 0);
+    await wait(300);
+    assert.ok(await has(false, "交報告<b>"));
+    await p.click("#undo-task");
+    await p.waitForSelector(".task >> text=明天 18:00 前");
+    assert.ok(await has(true, "交報告<b>"));
+    await p.click(".task .what");
+    await p.click("#sheet >> text=不做了");
+    await p.waitForSelector("text=拿掉了：交報告<b>");
+  },
+  "with no laptop nothing is lost or pretended": async (p) => {
+    await p.click("#add-task");
+    await p.fill("#task-text", "先記著");
+    await p.click("#sheet >> text=加進去");
+    await p.waitForSelector(".task >> text=先記著");
+    await down();
+    await p.click(".task .ring");
+    await p.waitForSelector("text=連不到筆電，沒有改到");
+    assert.equal(await p.locator(".task").count(), 1);
+    await p.click("#add-task");
+    await p.fill("#task-text", "第二件");
+    await p.click("#sheet >> text=加進去");
+    await p.waitForSelector("#sheet >> text=連不到筆電");
+    assert.equal(await p.inputValue("#task-text"), "第二件");
+    await up();
+    await p.click("#sheet >> text=加進去");
+    await p.waitForSelector(".task >> text=第二件");
+  },
   "data is text, never markup": async (p) => {
     assert.match(await text(p), /<b>MARK<\/b>/);
     assert.equal(await p.locator("main b:text('MARK'), main img").count(), 0);

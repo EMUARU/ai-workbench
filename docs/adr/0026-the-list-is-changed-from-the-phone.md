@@ -1,0 +1,22 @@
+# 0026. The owner's list is changed from the phone, and takes the place of reports
+
+- Status: Accepted (2026-12-26; the owner that day: such reports are not useful, better manage tasks)
+- Amends: [0024](0024-phone-panel-looks-first.md) point 1 (the page never writes)
+
+## Context
+
+Three scheduled jobs write a morning, an evening and a weekly report into the chat. The owner finds them impractical: they have to be read, and nothing in them can be acted on. The panel already shows the same records, but only to look at. ADR 0024 kept it from writing because an answer written to a file would be stored and nobody would act on it. That holds for decisions and accepted work. It does not hold for the owner's own things: finishing or putting one off needs nobody to act.
+
+## Decision
+
+1. **The panel writes the owner's list, and only that**: `commitments.jsonl`, through the store the chief already uses, with add, done, due, drop and reopen. Decisions and finished work are still answered through the conversation (ADR 0025), where the chief acts on them.
+2. **Sorted by whose turn it is**: waiting for the owner (decisions, results, own things due today or late), being done (the team), later.
+3. **A change says how things are to be.** The same request twice ends the same; adding carries the tap's own key. All writers of the file share one lock.
+4. **No queue while offline.** A change that did not arrive is said and shown as not made. A late replay could undo what the chief did meanwhile.
+5. **No model is called** for a change. Handing a thing to the chief puts a sentence in the text box; the owner sends it.
+6. **The reports stop later**, once what they alone bring (mail, calendar, GitHub) arrives as things on the list. Until then they run beside the main conversation.
+
+## Consequences
+
+- The panel's server can now change one file. The same checks as for the chat apply: the owner's Tailscale login, a header other sites cannot add, a `*.ts.net` name.
+- The chief learns of a change when it next reads the list, not at once.

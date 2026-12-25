@@ -33,7 +33,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from ai_workbench.panel import chat, view
+from ai_workbench.panel import chat, tasks, view
 from ai_workbench.panel.gateway import GatewayError
 from ai_workbench.secretary.config import SecretaryConfig
 
@@ -155,6 +155,7 @@ class _Handler(BaseHTTPRequestHandler):
             "/api/chat/send": (chat.send, MAX_FILES_BODY),
             "/api/chat/stop": (chat.stop, MAX_BODY),
             "/api/chat/hear": (chat.hear, MAX_SOUND_BODY),
+            "/api/task": (self.server.task, MAX_BODY),
         }
         act, most = acts.get(self.path, (None, MAX_BODY))
         # Read before anything is refused: closing with unread bytes resets the connection,
@@ -164,7 +165,7 @@ class _Handler(BaseHTTPRequestHandler):
         most = most if mine else MAX_BODY
         fits = size.isascii() and size.isdigit() and len(size) < 9 and int(size) <= most
         raw = self.rfile.read(int(size)) if fits else b""
-        if act is None or not self.server.cfg.panel_chat:
+        if act is None or not (self.server.cfg.panel_chat or self.path == "/api/task"):
             self._say(HTTPStatus.METHOD_NOT_ALLOWED, "bad")
         elif not mine:
             self._say(HTTPStatus.FORBIDDEN, "owner")
@@ -189,7 +190,7 @@ class _Handler(BaseHTTPRequestHandler):
                 print(f"panel: chat: {exc}", file=sys.stderr, flush=True)
                 self._say(HTTPStatus.SERVICE_UNAVAILABLE, "away")
             else:
-                self._say(HTTPStatus.OK, "", **({"text": got["text"]} if "text" in got else {}))
+                self._say(HTTPStatus.OK, "", **{k: got[k] for k in ("text", "id") if k in got})
 
     def _say(self, status: HTTPStatus, why: str, **more: str) -> None:
         self._send(
@@ -282,6 +283,16 @@ class _Server(ThreadingHTTPServer):
         with self._lock:
             if conn in self._open:
                 self._open.remove(conn)
+
+    def task(self, cfg: SecretaryConfig, body: object) -> dict:
+        try:
+            return tasks.change(cfg, body, self.clock())
+        except (OSError, ValueError, TypeError) as exc:  # the list cannot be read or written
+            print(f"panel: tasks: {type(exc).__name__}", file=sys.stderr, flush=True)
+            raise chat.ChatError("broken") from None
+        finally:
+            with self._lock:
+                self._kept = (float("-inf"), b"")  # the next look shows it
 
     def state(self) -> bytes:
         with self._lock:

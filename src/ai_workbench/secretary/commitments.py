@@ -1,7 +1,8 @@
 """Commitments: things the owner or the platform promised, with an optional due time.
 
-Stored as JSON lines (one event per line: add, done, snooze, drop), so the file
-is append-only, merges cleanly in git and keeps history.
+Stored as JSON lines (one event per line: add, done, snooze, drop, reopen), so the file
+is append-only, merges cleanly in git and keeps history. The chief and the phone panel both
+write here, so every write reads, checks and appends under one lock.
 """
 
 from __future__ import annotations
@@ -12,6 +13,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
+
+from ai_workbench import filelock
 
 
 @dataclass
@@ -24,6 +27,7 @@ class Commitment:
     created: str = ""
     status: str = "open"  # open, done, dropped
     closed: str = ""
+    key: str = ""  # of the tap that added it: the same tap twice is one commitment
 
     def due_at(self) -> datetime | None:
         return datetime.fromisoformat(self.due) if self.due else None
@@ -89,6 +93,8 @@ class CommitmentStore:
                     c.status, c.closed = "done", ev.get("at", "")
                 elif op == "drop":
                     c.status, c.closed = "dropped", ev.get("at", "")
+                elif op == "reopen":
+                    c.status, c.closed = "open", ""
                 elif op == "snooze":
                     c.due = ev.get("due", c.due)
         return items
@@ -100,9 +106,23 @@ class CommitmentStore:
         return sorted((c for c in self.all().values() if c.status == "open"), key=order)
 
     def add(
-        self, text: str, now: datetime, due: str = "", owner: str = "me", source: str = ""
+        self,
+        text: str,
+        now: datetime,
+        due: str = "",
+        owner: str = "me",
+        source: str = "",
+        key: str = "",
+    ) -> Commitment:
+        with filelock.locked(self.path):
+            return self._add(text, now, due, owner, source, key)
+
+    def _add(
+        self, text: str, now: datetime, due: str, owner: str, source: str, key: str
     ) -> Commitment:
         existing = self.all()
+        if key and (same := [c for c in existing.values() if c.key == key]):
+            return same[0]
         base = now.strftime("C%m%d")
         n = 1 + sum(1 for k in existing if k.startswith(base))
         c = Commitment(
@@ -112,6 +132,7 @@ class CommitmentStore:
             due=due,
             source=source,
             created=now.isoformat(timespec="minutes"),
+            key=key,
         )
         self._append({"op": "add", **c.__dict__})
         return c
@@ -122,17 +143,20 @@ class CommitmentStore:
             raise KeyError(f"沒有這個承諾：{cid}")
         return c
 
+    def _change(self, cid: str, event: dict) -> Commitment:
+        with filelock.locked(self.path):
+            self._require(cid)
+            self._append({**event, "id": cid})
+            return self.all()[cid]
+
     def done(self, cid: str, now: datetime) -> Commitment:
-        self._require(cid)
-        self._append({"op": "done", "id": cid, "at": now.isoformat(timespec="minutes")})
-        return self.all()[cid]
+        return self._change(cid, {"op": "done", "at": now.isoformat(timespec="minutes")})
 
     def drop(self, cid: str, now: datetime) -> Commitment:
-        self._require(cid)
-        self._append({"op": "drop", "id": cid, "at": now.isoformat(timespec="minutes")})
-        return self.all()[cid]
+        return self._change(cid, {"op": "drop", "at": now.isoformat(timespec="minutes")})
+
+    def reopen(self, cid: str, now: datetime) -> Commitment:
+        return self._change(cid, {"op": "reopen", "at": now.isoformat(timespec="minutes")})
 
     def snooze(self, cid: str, due: str) -> Commitment:
-        self._require(cid)
-        self._append({"op": "snooze", "id": cid, "due": due})
-        return self.all()[cid]
+        return self._change(cid, {"op": "snooze", "due": due})
