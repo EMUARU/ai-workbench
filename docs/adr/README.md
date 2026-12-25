@@ -39,6 +39,7 @@ The current direction is in four records. Read them first; the rest explain how 
 | [0022](0022-measure-readability-and-advise.md) | Measure how often each vendor's quota can be read; with two unreliable vendors the router only advises | Accepted |
 | [0023](0023-cloud-trial-is-a-second-window.md) | The January cloud trial is a second, separate window: no sync, no way back to the laptop, non-private by absence, disposable host | Accepted |
 | [0024](0024-phone-panel-looks-first.md) | The phone panel comes early, and its first version only looks | Accepted (0023 is the cloud trial, in an open PR) |
+| [0025](0025-chat-inside-the-phone-panel.md) | The owner chats inside the phone panel | Accepted; amends 0017 and 0024 |
 
 ## Plans that were dropped
 

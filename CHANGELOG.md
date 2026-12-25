@@ -6,6 +6,7 @@
 
 ### Added
 
+- 小窗可以接上 OpenClaw 的對話（#63，ADR 0025，預設關）：這一步是伺服器端，收、送、停止都經過筆電，token 不到手機；同一句重送只算一次；聽不到其他對話，也不能設成私密對話。新設定 `[paths] openclaw_config`、`[panel] panel_chat`、`panel_chat_session`。新的檢查 `scripts/e2e_panel_chat.py`。
 - 手機小窗（#63、#66，ADR 0024）：`python -m ai_workbench.panel` 在手機上看等你決定的事、額度、進行中的工作和答應的事。只看不改，要回答就複製一句話到聊天。6 組配色、亮暗、字級、區塊順序都能自己調；連不到筆電時顯示上次的樣子並說明。`--preview` 可以先看示範畫面。說明見 `docs/panel.md`。
 - OpenClaw 讀不到 Claude 額度時，祕書改用 Claude Code 官方的 `/usage` 報告補上（#79），不啟動模型。廠商設定多了 `line` 和清單條件路徑，見 `docs/vendors.md`。
 - 額度可讀性檢查（ADR 0022，#79）：`python -m ai_workbench.router.readability` 列出每家最近 3 天讀到幾次額度。兩家以上讀不穩時，平台不自己派雲端工作，只給建議；恢復後自動解除。`[dispatch] advisory` 與 `[readability]` 可調。讀額度的預設間隔從 60 改成 30 分鐘，補上原本約 9% 時間沒有可用讀數的空檔。設定檔自己寫了 `usage_refresh_min = 60` 的要改成 30 或刪掉那一行。帳本多一欄 `refresh`，第一次寫入時自動補上。
