@@ -1,6 +1,6 @@
 // The conversation inside the panel: listening, the outbox, and what is on the screen.
 // Rules without a page are in model.js; what holds and why is in docs/panel.md.
-import { base64, copyOf, makePhotos, shrink } from "./photos.js";
+import { base64, makePhotos, ready } from "./photos.js";
 import { makeReader, makeVoice } from "./voice.js";
 import { cells, saidSince, UNHEARD, HEAR_MAX_S, MAX_ALL, MAX_PHOTOS, MAX_SEND, UNDO_MS, UNSEEN_MS, WHY, afterTry, again, ago, askOld, blocks, cleanOutbox, clock, delivered, gist, inline, missing, nextToSend, openAnswers, paused, sayLine } from "./model.js";
 
@@ -157,8 +157,11 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
     talk = t;
     if (t.run !== stopping) stopping = "";
     sync();
-    outbox = missing(delivered(outbox, t), t.busy, lost, Date.now());
+    const waiting = delivered(outbox, t);
+    const some = waiting.length < outbox.length;
+    outbox = missing(waiting, t.busy, lost, Date.now());
     keep();
+    if (some) tidy();
     if (!sample) store(KEYS.talk, { ...t, messages: t.messages.slice(-KEEP).map((m) => (m.text.length > 4000 ? { ...m, text: m.text.slice(0, 4000), cut: true } : m)) });
     pump();
     draw();
@@ -447,6 +450,7 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
       const back = m.photos ? await photos.get(m.id) : [];
       if (era !== then) return;
       if (back.length + shots.length > MAX_PHOTOS) return tell(`一次最多 ${MAX_PHOTOS} 個附件，先送出或拿掉現在選的。`);
+      if (weight([...back, ...shots]) > MAX_ALL) return tell("加起來超過 18 MB，先送出或拿掉現在選的。");
       if (m.state !== "ask" && !undo(m.id)) return;
       box.value = [m.text, box.value].filter(Boolean).join("\n");
       drop(m.id);
@@ -459,12 +463,14 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
       const then = era;
       const mine = m.photos ? await photos.get(m.id) : [];
       if (era !== then) return;
+      moving.add(id);
       if (mine.length) await photos.put(id, mine); // in case it gets the new id
       change(m.id, (x) => {
         const next = again(x, Date.now(), id);
         for (const a of Object.values(answers)) if (a.message === m.id) a.message = next.id;
         return [next];
       });
+      moving.delete(id);
       lost.delete(m.id);
       keep();
       pump();
@@ -616,6 +622,10 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
 
   // --- photos ---------------------------------------------------------------------------
 
+  const moving = new Set(); // ids whose photos are kept before their message is
+  const tidy = () => sample || photos.tidy(() => new Set([...outbox, ...(stored(KEYS.outbox) ?? [])].map((m) => m.id).concat(stored(KEYS.shots), shotsId, ...moving)));
+  const weight = (some) => some.reduce((n, b) => n + b.size, 0);
+
   function showShots() {
     const list = $("shots");
     list.hidden = !shots.length;
@@ -648,22 +658,23 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
     const small = [];
     let bad = 0;
     let large = 0;
-    let room = MAX_ALL - shots.reduce((n, b) => n + b.size, 0);
     for (const f of some) { // one by one: large photos need memory
-      const photo = f.type.startsWith("image/") && f.type !== "image/svg+xml";
-      const b = await (photo ? shrink(f) : copyOf(f)).catch((e) => (!photo && f.size && e.message === "size" ? "large" : null));
-      if (b === "large" || (b && b.size > room)) large++;
+      const b = await ready(f).catch((e) => (e.message === "large" ? "large" : null));
+      if (b === "large" || (b && weight([...shots, ...small, b]) > MAX_ALL)) large++;
       else if (!b) bad++;
-      else small.push(b), (room -= b.size);
+      else small.push(b);
     }
     adding--;
     if (era !== mine) return "";
-    const fit = small.slice(0, Math.max(0, MAX_PHOTOS - shots.length)); // others may have come meanwhile
+    // Others may have come meanwhile.
+    const light = small.filter((b, i) => weight([...shots, ...small.slice(0, i + 1)]) <= MAX_ALL);
+    large += small.length - light.length;
+    const fit = light.slice(0, Math.max(0, MAX_PHOTOS - shots.length));
     const over = files.length - bad - large - fit.length;
     const word = [...files].every((f) => f.type.startsWith("image/")) ? "張照片" : "個附件";
     dock();
     if (fit.length) await setShots([...shots, ...fit]);
-    return [bad && `${bad} ${word[0]}打不開，沒有加進來。`, large && `${large} 個太大，沒有加進來。一個最多 10 MB，一次共 18 MB。`, over && `一次最多 ${MAX_PHOTOS} ${word}，${over} ${word[0]}沒有加進來。`].filter(Boolean).join("");
+    return [fit.some((b) => b.raw) && "有圖片在這支手機上縮不了，會原樣送，連同拍攝時間和位置。", bad && `${bad} ${word[0]}打不開，沒有加進來。`, large && `${large} 個太大，沒有加進來。一個最多 10 MB，一次共 18 MB。`, over && `一次最多 ${MAX_PHOTOS} ${word}，${over} ${word[0]}沒有加進來。`].filter(Boolean).join("");
   }
 
   const chosen = (files) => add(files).then((note) => note && tell(note));
@@ -694,6 +705,8 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
     // The photos are kept under the id that the message gets now, so nothing has to be
     // copied: in one step it is no draft any more, and waits to be sent.
     const count = shots.length;
+    if (sample) named = shots.filter((b) => b instanceof File).map((b) => b.name);
+    adds(false);
     const id = count && shotsId === stored(KEYS.shots) ? shotsId : newId();
     if (count && id !== shotsId) photos.put(id, shots);
     put(text, 0, id, count);
@@ -702,7 +715,7 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
       shots = [];
       shotsId = "";
       showShots();
-      if (!sample) photos.tidy(() => new Set([...outbox.map((m) => m.id), stored(KEYS.shots)]));
+      tidy();
     }
     box.value = "";
     typed();
@@ -711,6 +724,7 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
 
   // --- the preview: no laptop, one made-up answer -------------------------------------------
 
+  let named = []; // names of the files in the message just written
   function pretend() {
     const now = Date.now();
     const held = outbox.find((m) => m.hold > now);
@@ -719,7 +733,7 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
     if (!m || talk.busy) return;
     const at = () => new Date().toISOString();
     outbox = outbox.filter((x) => x !== m);
-    talk = { ...talk, busy: true, saying: "", messages: [...talk.messages, { id: m.id, sent: m.id, who: "me", text: m.text, photos: m.photos, files: 0, at: at() }] };
+    talk = { ...talk, busy: true, saying: "", messages: [...talk.messages, { id: m.id, sent: m.id, who: "me", text: m.text, photos: m.photos - named.length, files: named.length, names: named, at: at() }] };
     const whole = "這是示範，所以我只會說這句。\n\n裝在筆電上以後，這裡就是**你和總管的同一段對話**，在電腦上說到一半，手機接著說就好。";
     let n = 0;
     const step = () => {
@@ -766,14 +780,21 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
   const adds = (yes) => {
     $("adds").hidden = !yes;
     $("add").setAttribute("aria-expanded", String(yes));
+    if (yes) $("add-photo").focus();
     dock();
   };
   const choose = (kinds) => () => {
     adds(false);
+    $("add").focus();
     $("pick").accept = kinds; // with "image/*" phones offer the camera and the photos
     $("pick").click();
   };
   $("add").addEventListener("click", () => adds($("adds").hidden));
+  $("adds").addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    adds(false);
+    $("add").focus();
+  });
   $("add-photo").addEventListener("click", choose("image/*"));
   $("add-file").addEventListener("click", choose(""));
   $("pick").addEventListener("change", () => {
@@ -783,8 +804,10 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
   });
   box.addEventListener("paste", (e) => {
     const files = [...(e.clipboardData?.files ?? [])];
-    // Copied cells come as words and as a picture of them: the words are meant.
-    if (!files.length || e.clipboardData.getData("text/plain")) return;
+    // Copied cells come as words and as a picture of them: the words are meant. Copied
+    // files may come with their names as words.
+    const words = e.clipboardData?.getData("text/plain").split(/[\r\n]+/).filter(Boolean) ?? [];
+    if (!files.length || words.some((w) => !files.some((f) => w.endsWith(f.name)))) return;
     e.preventDefault();
     chosen(files);
   });
@@ -842,6 +865,7 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
       on = offered;
       if (on) {
         listen();
+        tidy();
         takeShared();
       } else {
         hush();

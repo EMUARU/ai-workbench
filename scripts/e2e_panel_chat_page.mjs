@@ -651,10 +651,54 @@ Object.assign(cases, {
     await until(async () => (await p.locator("#talk .me .file").count()) === 1 && !(await talk(p)).includes("正在送"), "shown");
     assert.deepEqual(await chips("#talk"), ["週報 12%.pdf"]);
     assert.equal(await p.locator("#talk .shots img").count(), 1);
-    await pick(p, [20, 20]);
-    await shots(p, 1);
-    await write(p, "下一張");
-    await until(async () => (await kept(p)) === 2, "only the photos stay on the phone");
+    await until(async () => (await kept(p)) === 1, "only the photo stays on the phone");
+  },
+  "files: chosen twice at once, or taken back, never more than fits": async (p, l) => {
+    const names = () => p.locator("#shots .file").allInnerTexts();
+    const pickTwice = () => p.evaluate(() => {
+      for (const name of ["a.zip", "b.zip"]) {
+        const drop = new DataTransfer();
+        drop.items.add(new File([new Uint8Array(9_500_000)], name));
+        document.querySelector("#say").dispatchEvent(new ClipboardEvent("paste", { clipboardData: drop, bubbles: true, cancelable: true }));
+      }
+    });
+    await pickTwice();
+    await until(async () => /1 個太大/.test(await p.innerText("#line")), "said");
+    assert.equal((await names()).length, 1);
+    await chat(p);
+    l.picture({ busy: true, run: "r1", saying: "還在說" });
+    await write(p, "等著的");
+    await p.waitForSelector("#talk .file");
+    await p.setInputFiles("#pick", { name: "c.zip", mimeType: "application/zip", buffer: Buffer.alloc(9_500_000) });
+    await until(async () => (await names()).length === 1, "another");
+    await p.click("text=收回來改");
+    await until(async () => /超過 18 MB/.test(await p.innerText("#line")), "said too");
+    assert.deepEqual(await names(), ["c.zip"]);
+    assert.equal(await p.locator("#talk .file").count(), 1);
+  },
+  "files: a photo without a type is made smaller, one that cannot be drawn goes as it is, names do not pretend": async (p) => {
+    await p.evaluate(async () => {
+      const c = new OffscreenCanvas(3000, 1000);
+      c.getContext("2d").fillRect(0, 0, 9, 9);
+      const photo = await c.convertToBlob({ type: "image/jpeg" });
+      const drop = new DataTransfer();
+      for (const f of [new File([photo], "IMG_1.jpg"), new File([photo], "1000", { type: "application/octet-stream" }), new File(["II*"], "a.tiff", { type: "image/tiff" }), new File(["x"], "\u202egpj.exe")]) drop.items.add(f);
+      drop.setData("text/plain", "IMG_1.jpg\n1000\na.tiff\n\u202egpj.exe"); // as some file managers copy
+      document.querySelector("#say").dispatchEvent(new ClipboardEvent("paste", { clipboardData: drop, bubbles: true, cancelable: true }));
+    });
+    await until(async () => (await p.locator("#shots li").count()) === 4, "all");
+    assert.equal(await p.locator("#shots img").count(), 2);
+    assert.deepEqual(await p.locator("#shots .file").allInnerTexts(), ["a.tiff", "_gpj.exe"]);
+    assert.match(await p.innerText("#line"), /原樣送，連同拍攝時間和位置/);
+  },
+  "files: the menu works from a keyboard": async (p) => {
+    const at = () => p.evaluate(() => document.activeElement.id);
+    await p.focus("#add");
+    await p.keyboard.press("Enter");
+    assert.equal(await at(), "add-photo");
+    await p.keyboard.press("Escape");
+    assert.equal(await at(), "add");
+    assert.ok(!(await p.isVisible("#adds")));
   },
   "files: too much together is said, a chief's file is named": async (p, l) => {
     const file = (name, size) => ({ name, mimeType: "application/zip", buffer: Buffer.alloc(size, 1) });
@@ -1196,7 +1240,7 @@ const sharing = {
     await wait(1500);
     assert.equal(await p.evaluate(() => window.same), true);
     await p.click("#send");
-    await until(async () => (await p.inputValue("#say")) === "改成長條圖" && !(await p.evaluate(() => window.same)), "then the new version, with the words");
+    await until(async () => (await p.inputValue("#say")) === "改成長條圖" && !(await p.evaluate(() => window.same).catch(() => true)) /* in the middle of it */, "then the new version, with the words");
   },
   "a new version waits until the recording has become words": async (p) => {
     await p.evaluate(() => navigator.serviceWorker.ready.then((r) => r.active.state === "activated" || new Promise((ok) => r.active.addEventListener("statechange", ok, { once: true }))));
@@ -1209,7 +1253,7 @@ const sharing = {
     await wait(1500);
     assert.equal(await p.evaluate(() => window.same), true);
     await p.click("#send");
-    await until(async () => (await p.inputValue("#say")) === "改成長條圖" && !(await p.evaluate(() => window.same)), "then the new version, with the words");
+    await until(async () => (await p.inputValue("#say")) === "改成長條圖" && !(await p.evaluate(() => window.same).catch(() => true)) /* in the middle of it */, "then the new version, with the words");
   },
   "shared from another app: waits in the box, once, and sends nothing": async (p, l) => {
     await p.evaluate(() => navigator.serviceWorker.ready.then((r) => r.active.state === "activated" || new Promise((ok) => r.active.addEventListener("statechange", ok, { once: true }))));

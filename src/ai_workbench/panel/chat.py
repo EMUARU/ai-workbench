@@ -55,7 +55,9 @@ _SWITCHED = re.compile(
 )
 # Not in a file's name: what paths and Windows use, control characters, and marks that make
 # "gpj.exe" look like "exe.jpg".
-_NOT_IN_NAME = re.compile(r'[\\/:*?"<>|\x00-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]')
+_NOT_IN_NAME = re.compile(
+    r'[\\/:*?"<>|\x00-\x1f\x7f-\x9f\u061c\u200b\u200e\u200f\u2028-\u202e\u2066-\u2069\ufeff]'
+)
 _ID = re.compile(r"[0-9a-f]{32}")
 _SESSION = re.compile(r"[A-Za-z0-9_-]{1,80}")
 
@@ -123,15 +125,26 @@ def _files(message: dict, meta: dict) -> tuple[int, int, list[str]]:
     """(photos, other files, their names as far as they are known). What came with a message
     is in ``media``, or in the content."""
     media = [m for m in meta.get("media") or [] if isinstance(m, dict)]
-    kinds = [m.get("kind") for m in media]
-    names = [m.get("fileName") for m in media if m.get("kind") != "image"]
+    # A picture that did not come from the camera button is known by its name, like a file.
+    own = re.compile(r"photo-\d\.jpg|")
+    kinds = [
+        "file"
+        if m.get("kind") == "image" and not own.fullmatch(str(m.get("fileName") or ""))
+        else m.get("kind")
+        for m in media
+    ]
+    names = [m.get("fileName") for m, kind in zip(media, kinds, strict=True) if kind != "image"]
     content = message.get("content")
     if not kinds and isinstance(content, list):
         seen = ("text", "thinking", "toolCall", "toolUse", "tool_use", "toolResult", "tool_result")
         kinds = [c.get("type") for c in content if isinstance(c, dict)]
         kinds = [k for k in kinds if k not in seen]
     photos = kinds.count("image")
-    return photos, len(kinds) - photos, [n[:120] for n in names if isinstance(n, str) and n]
+    return (
+        photos,
+        len(kinds) - photos,
+        [_NOT_IN_NAME.sub("_", n)[:120] for n in names if isinstance(n, str) and n],
+    )
 
 
 def _switched(m: dict) -> bool:
@@ -326,8 +339,10 @@ def _others(raw: object) -> list[dict]:
             raise ChatError("bad") from None
         if not isinstance(name, str) or any("\ud800" <= c <= "\udfff" for c in name):
             raise ChatError("bad")
-        name = _NOT_IN_NAME.sub("_", name).strip(" .")[-120:]
-        if not name or not 0 < size <= MAX_FILE:
+        name = _NOT_IN_NAME.sub("_", name).strip(" .")[-120:] or "檔案"
+        if size > MAX_FILE:
+            raise ChatError("big")
+        if not size:
             raise ChatError("bad")
         out.append({"type": "file", "fileName": name, "content": data})
     return out
@@ -346,8 +361,10 @@ def send(cfg: SecretaryConfig, body: object) -> dict:
     if not isinstance(mid, str) or not _ID.fullmatch(mid):
         raise ChatError("bad")
     files = _photos(body.get("photos", [])) + _others(body.get("files", []))
-    if len(files) > MAX_PHOTOS or sum(len(f["content"]) for f in files) > MAX_ALL * 4 // 3 + 16:
+    if len(files) > MAX_PHOTOS:
         raise ChatError("bad")
+    if sum(len(f["content"]) for f in files) > MAX_ALL * 4 // 3 + 16:
+        raise ChatError("big")
     if not isinstance(text, str) or not (text.strip() or files):
         raise ChatError("bad")
     if any("\ud800" <= c <= "\udfff" for c in text):

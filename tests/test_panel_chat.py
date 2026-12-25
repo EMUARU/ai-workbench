@@ -573,17 +573,36 @@ def test_a_name_is_only_a_name(gw, site, name, becomes):
         {"files": ["x"]},
         {"files": [{"name": "a", "data": "%%"}]},
         {"files": [{"name": 1, "data": AS_TEXT}]},
-        {"files": [as_file(" .. ")]},
         {"files": [as_file("\ud800.txt")]},
         {"files": [as_file(data=b"")]},
-        {"files": [as_file(data=bytes(chat.MAX_FILE + 1))]},
-        {"files": [as_file(data=bytes(chat.MAX_ALL // 2 + 30))] * 2},
         {"files": [as_file()] * 2, "photos": [AS_TEXT] * (chat.MAX_PHOTOS - 1)},
     ],
 )
 def test_files_that_cannot_go_along_are_refused(gw, site, more):
+    _refused(gw, site, more, "bad")
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        [as_file(data=bytes(chat.MAX_FILE + 1))],
+        [as_file(data=bytes(chat.MAX_ALL // 2 + 30))] * 2,
+    ],
+)
+def test_files_that_are_too_large_say_so(gw, site, files):
+    _refused(gw, site, {"files": files}, "big")
+
+
+def test_a_name_that_is_nothing_gets_one_and_hidden_marks_go(gw, site):
+    names = [" .. ", "a\u2028b\u200b.txt"]
+    assert site("/api/chat/send", msg(files=[as_file(n) for n in names])).status == 200
+    sent = gw.calls[-1][1]["attachments"]
+    assert [a["fileName"] for a in sent] == ["檔案", "a_b_.txt"]
+
+
+def _refused(gw, site, more, why):
     res = site("/api/chat/send", msg(**more))
-    assert res.status == 409 and json.loads(res.read()) == {"why": "bad"}
+    assert res.status == 409 and json.loads(res.read()) == {"why": why}
     assert gw.calls == []
 
 
@@ -591,6 +610,13 @@ def test_the_largest_files_fit_through_the_gateway(gw, site):
     files = [as_file(data=bytes(chat.MAX_ALL // 2))] * 2
     assert site("/api/chat/send", msg(text="x" * chat.MAX_SEND, files=files)).status == 200
     assert len(json.dumps(gw.calls[-1][1])) < 25 * 1024 * 1024  # its limit for one message
+
+
+def test_a_body_over_the_limit_is_refused_unread_and_says_why(gw, site):
+    much = {"Content-Length": str(server.MAX_FILES_BODY + 1)}
+    res = site("/api/chat/send", b"", **much)
+    assert res.status == 409 and json.loads(res.read()) == {"why": "big"}
+    assert gw.calls == []
 
 
 def test_files_wait_for_the_end_of_an_answer(gw, site):
@@ -620,6 +646,12 @@ def test_photos_in_the_conversation_are_counted():
     m["__openclaw"]["media"] = media
     (row,) = chat.talk({"messages": [m]})["messages"]
     assert (row["photos"], row["files"], row["names"]) == (1, 1, ["週報.pdf"])
+    media[:] = [
+        {"kind": "image", "fileName": "photo-1.jpg"},
+        {"kind": "image", "fileName": "logo\u202e.svg"},
+    ]
+    (row,) = chat.talk({"messages": [m]})["messages"]
+    assert (row["photos"], row["files"], row["names"]) == (1, 1, ["logo_.svg"])
 
 
 # --- a recording becomes words ------------------------------------------------------------

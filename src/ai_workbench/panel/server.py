@@ -168,6 +168,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._say(HTTPStatus.METHOD_NOT_ALLOWED, "bad")
         elif not mine:
             self._say(HTTPStatus.FORBIDDEN, "owner")
+        elif act is chat.send and not fits and size.isascii() and size.isdigit():
+            self._say(HTTPStatus.CONFLICT, "big")
         else:
             try:
                 body = json.loads(raw)

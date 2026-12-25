@@ -7,6 +7,9 @@ const SHARED = "panel-shared"; // sw.js puts here what another app shared
 const EDGE = 2000; // pixels: more than vision models look at
 const MOST = 1_500_000; // bytes, under MAX_PHOTO in chat.py
 const MAX_FILE = 10_000_000; // bytes, as in chat.py
+const MAX_RAW = 6_000_000; // bytes of a picture that was not made smaller
+const COMMON = /^(jpe?g|png|gif|webp|bmp|avif)$/; // every phone draws these: else it is broken
+const PICTURE = /^(jpe?g|png|gif|webp|bmp|avif|heic|heif|tiff?)$/;
 const RECENT = 24; // messages whose photos stay to look at
 
 export function makePhotos() {
@@ -65,17 +68,17 @@ export function makePhotos() {
   }
 
   /** Forgets what is not needed any more: files that have arrived, which may be large, and
-   *  photos that are not among the newest. */
+   *  photos that are not among the newest. ``needed()`` is asked again before each one goes. */
   async function tidy(needed) {
     try {
       const c = await caches.open(KEPT);
       const all = await c.keys();
       const ids = [...new Set(all.map(idOf))]; // oldest first
+      for (const r of all) if ((await c.match(r))?.headers.has(NAME) && !needed().has(idOf(r))) await c.delete(r);
       const keep = needed();
-      for (const r of all) if (!keep.has(idOf(r)) && (await c.match(r))?.headers.has(NAME)) await c.delete(r);
       for (const id of memory.keys()) if (!keep.has(id)) memory.delete(id); // still in the storage, or too much to hold
       const spare = ids.filter((id) => !keep.has(id));
-      for (const id of spare.slice(0, Math.max(0, spare.length - RECENT))) await drop(id);
+      for (const id of spare.slice(0, Math.max(0, spare.length - RECENT))) if (!needed().has(id)) await drop(id);
     } catch {
       /* nothing was stored */
     }
@@ -154,11 +157,31 @@ export async function shrink(file) {
   }
 }
 
-/** Any other file, copied: what the picker gives may be gone from the phone a minute later. */
-export async function copyOf(file) {
-  if (!file.size || file.size > MAX_FILE) throw new Error("size");
-  return new File([await file.arrayBuffer()], file.name || "檔案");
+/** What the owner chose, ready to be kept: a photo made smaller, or any other file as it is.
+ *  Throws "large", or something else when it cannot be read. */
+export async function ready(file) {
+  const ends = /\.([a-z0-9]+)$/i.exec(file.name ?? "")?.[1].toLowerCase() ?? "";
+  const told = file.type && file.type !== "application/octet-stream"; // some apps do not say what it is
+  const picture = told ? file.type.startsWith("image/") && file.type !== "image/svg+xml" : PICTURE.test(ends) || !ends;
+  if (picture) {
+    try {
+      return await shrink(file);
+    } catch (e) {
+      // Pictures that this phone cannot draw go as they are; the Gateway takes 6 MB of those.
+      const known = COMMON.test(told ? file.type.slice(6) : ends);
+      if (known || ((told || ends) && file.size > MAX_RAW)) throw e;
+    }
+  }
+  if (file.size > MAX_FILE) throw new Error("large");
+  if (!file.size) throw new Error("empty");
+  // Copied: what the picker gives may be gone from the phone a minute later.
+  const same = new File([await file.arrayBuffer()], nameOf(file.name));
+  same.raw = Boolean(picture && (told || ends)); // place and time are still in it
+  return same;
 }
+
+/** As in chat.py: a name says nothing about where the file goes, and does not pretend. */
+const nameOf = (name) => (name ?? "").replace(/[\\/:*?"<>|\u0000-\u001f\u007f-\u009f\u061c\u200b\u200e\u200f\u2028-\u202e\u2066-\u2069\ufeff]/g, "_").replace(/^[ .]+|[ .]+$/g, "") || "檔案";
 
 export async function base64(blob) {
   const bytes = new Uint8Array(await blob.arrayBuffer());
