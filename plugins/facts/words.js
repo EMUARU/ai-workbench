@@ -47,7 +47,7 @@ function parts(text) {
   const rest = fold(text.replace(/[，、。；]/g, " "))
     .replace(/零下 */g, "-")
     .replace(/(\d) +(?=\d)|(\d), +(?=\d{3}(?!\d))/g, "$1$2_")
-    .replace(new RegExp(`([${NUM}]) +(?=[a-z${NUM}點点%])`, "gu"), "$1")
+    .replace(new RegExp(`([${NUM}點点]) +(?=[a-z${NUM}點点%])`, "gu"), "$1")
     .replace(RUN, (run) => {
       if (!HAS_NUM.test(run)) return run;
       numbers.push(run.replace(/^[,:/'’‘·~_]+| |[.,:/'’‘·~+_–—−-]+$/g, ""));
