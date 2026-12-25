@@ -342,8 +342,10 @@ test("several conversations read as one, each in its own order", () => {
   assert.deepEqual(m.merged([a, b]).map((x) => x.id), ["a1", "b1", "a2", "a3", "a4", "b2"]);
   assert.deepEqual(m.merged([a, b]).map((x) => x.card)[1], "C1226-1");
   assert.deepEqual(m.merged([]), []);
-  // The first has older words that did not come along: the other's from that time wait too.
-  assert.deepEqual(m.merged([{ ...a, messages: a.messages.slice(1), more: true }, b]).map((x) => x.id), ["a2", "a3", "a4", "b2"]);
+  // Older words that did not come along are said where they are missing; nothing is hidden.
+  const part = m.merged([{ ...a, messages: a.messages.slice(1), more: true }, b]);
+  assert.deepEqual(part.map((x) => [x.id, x.gap === true]), [["b1", false], ["a2", true], ["a3", false], ["a4", false], ["b2", false]]);
+  assert.ok(!m.merged([{ ...a, more: true }, b])[0].gap); // the button at the top says it
 });
 
 test("what a sentence is about: named, by its words, or what was just talked about", () => {
@@ -351,6 +353,8 @@ test("what a sentence is about: named, by its words, or what was just talked abo
   const last = { card: "C1226-2", at: NOW - 60_000 };
   const to = (text, l = null) => m.aimOf(text, cards, l, NOW);
   assert.equal(to("c1226-3 先不要"), "C1226-3");
+  assert.equal(m.aimOf("C7-1 好", cards, last, NOW, [...cards, { id: "C7-1", title: "x" }]), "C1226-2"); // no such number
+  assert.equal(m.aimOf("C1111-1 好", cards, last, NOW, [...cards, { id: "C1111-1", title: "x" }]), "C1111-1"); // in another space
   assert.equal(to("notion 那邊好了"), "C1226-2");
   assert.equal(to("台中的發票"), "C1226-3"); // two of its words
   assert.equal(to("發票"), ""); // fits two as well: the space's own chat

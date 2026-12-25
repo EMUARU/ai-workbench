@@ -184,6 +184,9 @@ const BUILD = {
     h("button", { class: "act add", id: "add-task", onclick: addSheet, onkeydown: (e) => e.repeat && e.preventDefault() }, "＋ 加一件事"))),
 };
 
+/** A part that could not be read is not an empty one. */
+const listed = (part) => (part && (part.ok || part.items.length) ? part.items : null);
+
 function render() {
   const now = Date.now();
   $("headline").textContent = state ? headline(state, now) : away ? "現在看不到筆電" : "正在打開…";
@@ -193,7 +196,7 @@ function render() {
   const why = away || (loading && state && now - new Date(state.at).getTime() > OLD_MS ? "正在連筆電。" : "");
   $("notice").hidden = !why;
   $("notice").textContent = why && state ? `${why}下面是 ${clock(state.at, now)} 的樣子。` : why;
-  chat.state({ chat: state?.chat === true, voice: state?.voice === true, undo: look.undo, handsfree: look.handsfree, read: look.read, chief: state?.chief ?? "總管", cards: state?.cards === true, things: state?.promises.items ?? [], spaces: state?.spaces?.items ?? [] });
+  chat.state({ chat: state?.chat === true, voice: state?.voice === true, undo: look.undo, handsfree: look.handsfree, read: look.read, chief: state?.chief ?? "總管", cards: state?.cards === true, things: listed(state?.promises), spaces: listed(state?.spaces) });
   if (view === "chat" && !state?.chat) show("home");
   $("parts").setAttribute("aria-busy", String(loading && !state));
   clearTimeout(expiry);
@@ -328,12 +331,12 @@ function aimSheet({ now, space, name, things, words, aim }) {
     aim(id);
   };
   const row = (id, text, note) => h("li", null, h("button", { class: "what", "aria-pressed": String(id === now), onclick: pick(id) }, h("span", null, text), note && h("span", { class: "small" }, note)));
+  const key = [...crypto.getRandomValues(new Uint8Array(16))].map((x) => x.toString(16).padStart(2, "0")).join(""); // one for all tries
   const wrong = h("p", { class: "small warn", role: "status" });
   const fresh = async (e) => {
     const b = e.currentTarget;
     b.disabled = true;
     const text = gist(words, 40);
-    const key = [...crypto.getRandomValues(new Uint8Array(16))].map((x) => x.toString(16).padStart(2, "0")).join("");
     const { why, id } = sampleNode ? { why: "", id: "C0101-1" } : await inLine({ op: "add", key, text, due: "", ...(space && { space }) });
     if (why || !id) {
       b.disabled = false;
@@ -349,7 +352,7 @@ function aimSheet({ now, space, name, things, words, aim }) {
   };
   openSheet("aim", "這句話是說哪件事？",
     h("ul", { class: "card rows pick" }, row(space, name, "不是單一件事"), things.map((t) => row(t.id, t.text, t.now))),
-    h("div", { class: "acts" }, words && h("button", { class: "act", id: "aim-new", onclick: fresh }, "＋ 開成新的一件事")), wrong);
+    h("div", { class: "acts" }, words && h("button", { class: "act", id: "aim-new", onclick: fresh }, "＋ 開成新的一件事")), state.promises.more > 0 && h("p", { class: "small" }, `清單上還有 ${state.promises.more} 件沒列出來。寫編號也可以。`), wrong);
 }
 
 function taskSheet(t) {

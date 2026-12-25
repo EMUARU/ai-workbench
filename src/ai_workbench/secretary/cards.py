@@ -88,8 +88,8 @@ def _write(cfg: SecretaryConfig, card: str = "", now: datetime | None = None) ->
         if not rows and not card:
             return True
         items, spaces = store.read()
-        known = items | {k: s for k, s in spaces.items() if s.status == "open"}
-        if card and card not in known:
+        known = items | spaces  # what was said in a closed project stays in the chat
+        if card and (card not in known or known[card].status == "closed"):
             return False
         if card:
             rows[key(cfg, card)] = {"card": card, "talked": now.isoformat(timespec="seconds")}

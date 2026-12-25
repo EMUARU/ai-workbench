@@ -83,7 +83,7 @@ def test_unknown_card_switched_off_or_unreadable_list_sends_nothing(gw, cfg, sto
         chat.send(cfg, msg(card="C1225-9"))
     cid = store.add("一件", NOW).id
     off = SecretaryConfig(**{**cfg.__dict__, "panel_cards": False})
-    with pytest.raises(chat.ChatError, match="bad"):
+    with pytest.raises(chat.ChatError, match="nocard"):
         chat.send(off, msg(card=cid))
     store.path.write_text("{", encoding="utf-8")
     with pytest.raises(chat.ChatError, match="broken"):
@@ -222,6 +222,8 @@ def test_a_project_has_a_conversation_of_its_own(gw, cfg, store):
     store.close_space(sid)
     with pytest.raises(chat.ChatError, match="nocard"):
         chat.send(cfg, msg(card=sid))
+    cards.refresh(cfg)
+    assert sid in cards.talked(cfg)  # what was said there stays in the chat
 
 
 def test_pictures_name_the_card_only_for_a_page_that_asks(gw, cfg, store):

@@ -4,7 +4,7 @@ import { base64, makePhotos, ready } from "./photos.js";
 import { makeReader, makeVoice } from "./voice.js";
 import { CARD, aimOf, merged, cells, saidSince, UNHEARD, HEAR_MAX_S, MAX_ALL, MAX_PHOTOS, MAX_SEND, UNDO_MS, UNSEEN_MS, WHY, afterTry, again, ago, askOld, blocks, cleanOutbox, clock, delivered, gist, inline, missing, nextToSend, openAnswers, paused, sayLine } from "./model.js";
 
-const KEYS = { outbox: "panel-outbox", draft: "panel-draft", shots: "panel-shots", talk: "panel-talk", answers: "panel-answers", seen: "panel-seen", space: "panel-space" };
+const KEYS = { outbox: "panel-outbox", draft: "panel-draft", shots: "panel-shots", talk: "panel-talk", answers: "panel-answers", aim: "panel-aim", seen: "panel-seen", space: "panel-space" };
 const KEEP = 40; // messages in the copy for offline
 const KEEP_CARD = 12; // of each card
 const HEAVY = 4; // tries with photos that do not get through before the page asks
@@ -34,7 +34,7 @@ export function makeChat({ h, stored, store, changed, look, open, choose, sample
   let dictated = false; // the box holds words that were spoken
   let byVoice = false; // the last message was
   const heardOf = new Map(); // card -> ids of its messages that were read or are old; none: not known yet
-  let hushed = false; // an answer was stopped: what is left of it is not read
+  const hushed = new Set(); // cards whose answer was stopped: what is left of it is not read
   let held = false; // something may wait to be read until the microphone is off
   let talkAt = 0; // from when on the button opens the microphone
   let chief = "總管";
@@ -48,7 +48,8 @@ export function makeChat({ h, stored, store, changed, look, open, choose, sample
   let talk = null; // the everyday conversation
   const cards = new Map(); // card -> its own conversation, as ``talk``
   let carded = false; // the laptop offers cards
-  let things = []; // the owner's list, as far as this page knows it
+  let things = []; // the owner's list, as far as the laptop sends it
+  const known = new Map(); // card -> { text, space }: also those not on that list any more
   let spaces = []; // the open projects
   let space = ""; // the one on the screen: a project's id, or "" for everyday
   let aimed = null; // what the owner chose the next words to be about; null: guess
@@ -59,6 +60,7 @@ export function makeChat({ h, stored, store, changed, look, open, choose, sample
   let leaving = null; // the page is hidden: the ids it still hands over, and no others
   let sentAt = 0;
   let tries = 0;
+  const slow = new Map(); // card -> { n, at }: its conversation takes nothing before ``at``
   let heavy = { id: "", n: 0 }; // tries in a row in which this message's photos did not get through
   let pumpTimer = 0;
   const stopping = new Map(); // card -> the answer that is being stopped
@@ -72,16 +74,15 @@ export function makeChat({ h, stored, store, changed, look, open, choose, sample
   /** The conversation about ``card``; one that was never opened is empty. */
   const of = (card) => (card ? cards.get(card) ?? NONE : talk);
   const every = () => [talk, ...cards.values()].filter(Boolean);
-  const thing = (card) => things.find((t) => t.id === card);
   /** Which space a card is shown in. One of a closed project is not lost: it is in everyday. */
   const homeOf = (card) => {
-    const id = !card || card.startsWith("S") ? card : thing(card)?.space ?? cards.get(card)?.space ?? "";
+    const id = !card || card.startsWith("S") ? card : known.get(card)?.space ?? cards.get(card)?.space ?? "";
     return spaces.some((s) => s.id === id) ? id : "";
   };
   const spaceName = (id) => spaces.find((s) => s.id === id)?.name ?? "日常";
-  const titleOf = (card) => (card && !spaces.some((s) => s.id === card) && (thing(card)?.text ?? cards.get(card)?.title)) || spaceName(homeOf(card));
+  const titleOf = (card) => (card && !spaces.some((s) => s.id === card) && (known.get(card)?.text ?? cards.get(card)?.title)) || spaceName(homeOf(card));
   const inSpace = (id) => every().filter((t) => homeOf(t.card ?? "") === id);
-  const lately = (card) => Math.max(0, ...of(card)?.messages.slice(-3).map((m) => new Date(m.at).getTime() || 0) ?? []);
+  const lately = (card) => Math.max(0, ...of(card)?.messages.filter((m) => m.who !== "note").slice(-3).map((m) => new Date(m.at).getTime() || 0) ?? []);
 
   /** The last words in this space, from either side: { card, at }. A short answer is to them. */
   const lastSaid = () => [...outbox.filter((m) => homeOf(m.card) === space), ...inSpace(space).map((t) => ({ card: t.card ?? "", at: lately(t.card ?? "") }))].reduce((a, b) => (a && a.at > b.at ? a : b), null);
@@ -92,13 +93,20 @@ export function makeChat({ h, stored, store, changed, look, open, choose, sample
   function aim() {
     if (!carded) return "";
     if (aimed !== null) return aimed;
-    const all = things.filter((t) => CARD.test(t.id) && (!inView || homeOf(t.id) === space));
-    return aimOf(box.value, all.map((t) => ({ id: t.id, title: t.text })), answering ?? lastSaid(), Date.now()) || (inView ? space : "");
+    const all = matters();
+    return aimOf(box.value, inView ? all.filter((t) => homeOf(t.id) === space) : all, answering ?? lastSaid(), Date.now(), all) || (inView ? space : "");
   }
 
+  /** What can be talked about: the list, and what was talked about, done or not. */
+  const matters = () => [...new Set([...things.map((t) => t.id), ...cards.keys()])].filter((id) => CARD.test(id) && id.startsWith("C")).map((id) => ({ id, title: titleOf(id) }));
+
+  /** Android closes pages in the background: what was chosen comes back with the draft. */
+  const keepAim = () => sample || store(KEYS.aim, aimed !== null || answering ? { aimed, answering } : null);
+
   function aimAt(card) {
+    if (inView) visit(homeOf(card));
     aimed = card;
-    if (card !== null && inView) visit(homeOf(card));
+    keepAim();
     dock();
     box.focus();
   }
@@ -108,6 +116,8 @@ export function makeChat({ h, stored, store, changed, look, open, choose, sample
     space = id;
     answering = null;
     if (aimed !== null && homeOf(aimed) !== id) aimed = null;
+    mix = null;
+    keepAim();
     if (!sample) store(KEYS.space, id || null);
     draw(true);
     if (inView) toEnd();
@@ -145,6 +155,9 @@ export function makeChat({ h, stored, store, changed, look, open, choose, sample
     }
     const last = stored(KEYS.space);
     if (typeof last === "string") space = last;
+    const to = stored(KEYS.aim);
+    if (CARD.test(to?.aimed) || to?.aimed === "") aimed = to.aimed;
+    if (box.value && typeof to?.answering?.card === "string" && Number.isFinite(to.answering.at)) answering = to.answering;
     const draft = stored(KEYS.draft);
     if (typeof draft === "string") box.value = draft;
   }
@@ -157,7 +170,9 @@ export function makeChat({ h, stored, store, changed, look, open, choose, sample
     on = false;
     talk = null;
     cards.clear();
-    [space, aimed] = ["", null];
+    known.clear();
+    things = [];
+    [space, aimed, answering, mix] = ["", null, null, null];
     outbox = [];
     answers = {};
     box.value = "";
@@ -221,6 +236,7 @@ export function makeChat({ h, stored, store, changed, look, open, choose, sample
 
   function picture(t) {
     const card = t.card ?? "";
+    mix = null;
     if (card) cards.set(card, t);
     else {
       talk = t;
@@ -235,7 +251,7 @@ export function makeChat({ h, stored, store, changed, look, open, choose, sample
     keep();
     if (some) tidy();
     if (!sample && talk) {
-      const small = (x, most) => ({ ...x, messages: x.messages.slice(-most).map((m) => (m.text.length > 4000 ? { ...m, text: m.text.slice(0, 4000), cut: true } : m)) });
+      const small = (x, most) => ({ ...x, more: x.more || x.messages.length > most, messages: x.messages.slice(-most).map((m) => (m.text.length > 4000 ? { ...m, text: m.text.slice(0, 4000), cut: true } : m)) });
       store(KEYS.talk, { ...small(talk, KEEP), others: [...cards.values()].map((x) => small(x, KEEP_CARD)) });
     }
     pump();
@@ -253,7 +269,7 @@ export function makeChat({ h, stored, store, changed, look, open, choose, sample
     if (known && ["opening", "on"].includes(voice.state())) return void (held = true); // the microphone would hear it
     const fresh = known ? saidSince(t.messages, known) : [];
     heardOf.set(t.card ?? "", new Set([...(known ?? []), ...t.messages.map((m) => m.id).filter(Boolean)]));
-    if (hushed && fresh.length) return void (hushed = false);
+    if (fresh.length && hushed.delete(t.card ?? "")) return;
     if (reads === "all" || (reads === "spoken" && byVoice)) for (const m of fresh) reader.read(m.text);
   }
 
@@ -261,7 +277,7 @@ export function makeChat({ h, stored, store, changed, look, open, choose, sample
   function moveOn(spoken) {
     reader.quiet();
     byVoice = spoken;
-    hushed = false;
+    hushed.clear();
   }
 
   /** The page is not looked at any more: what comes until it is again counts as old. */
@@ -306,11 +322,11 @@ export function makeChat({ h, stored, store, changed, look, open, choose, sample
     if (sending || !talk) return;
     const held = outbox.filter((m) => m.state === "wait" && m.hold > now);
     const taken = outbox.filter((m) => m.state === "sent");
-    const wake = [...held.map((m) => m.hold), ...taken.map((m) => m.taken + UNSEEN_MS + 100)].filter((t) => t > now);
+    const wake = [...held.map((m) => m.hold), ...[...slow.values()].map((s) => s.at), ...taken.map((m) => m.taken + UNSEEN_MS + 100)].filter((t) => t > now);
     if (wake.length && !leaving) pumpTimer = setTimeout(check, Math.min(...wake) - now + 20);
     if (!live && !leaving) return;
     // A new conversation keeps only one of several. The next picture of it comes back here.
-    const blocked = (x) => (!of(x.card).session && taken.some((y) => y.card === x.card)) || photosWait(x);
+    const blocked = (x) => (!of(x.card).session && taken.some((y) => y.card === x.card)) || slow.get(x.card)?.at > now || photosWait(x);
     const m = nextToSend(live ? outbox : outbox.filter((x) => leaving.has(x.id)), now, blocked);
     if (!m) return;
     sending = m.id;
@@ -328,8 +344,12 @@ export function makeChat({ h, stored, store, changed, look, open, choose, sample
     heavy = { id: m.id, n: m.photos && why === "away" ? (heavy.id === m.id ? heavy.n : 0) + 1 : 0 };
     if (heavy.n >= HEAVY) [why, heavy.n] = ["slow", 0];
     change(m.id, (x) => [afterTry(x, why, Date.now())]);
-    const waits = ["away", "later", "busy"].includes(why);
+    const waits = why === "away"; // the line; else only this conversation takes nothing now
     tries = waits ? tries + 1 : 0;
+    if (["later", "busy"].includes(why)) {
+      const n = (slow.get(m.card)?.n ?? 0) + 1;
+      slow.set(m.card, { n, at: Date.now() + Math.min(30_000, 500 * 2 ** n) });
+    } else if (!waits) slow.delete(m.card);
     if (waits && leaving) leaving = null;
     else if (waits) pumpTimer = setTimeout(pump, Math.min(30_000, 500 * 2 ** tries));
     else pump();
@@ -416,7 +436,7 @@ export function makeChat({ h, stored, store, changed, look, open, choose, sample
     if (!t?.busy || stopping.has(card) || Date.now() - sentAt < 700) return;
     stopping.set(card, t.run || "?");
     reader.quiet();
-    hushed = true;
+    hushed.add(card);
     draw();
     if (sample) {
       Object.assign(t, { busy: false, run: "", saying: "" });
@@ -426,7 +446,7 @@ export function makeChat({ h, stored, store, changed, look, open, choose, sample
     const why = await hand("stop", { ...(t.run && { run: t.run }), ...(card && { card }) });
     if (why) {
       stopping.delete(card);
-      hushed = false;
+      hushed.delete(card);
       tell("沒停下來，再按一次試試。");
     }
     draw();
@@ -569,6 +589,8 @@ export function makeChat({ h, stored, store, changed, look, open, choose, sample
   const atEnd = () => innerHeight + scrollY >= document.documentElement.scrollHeight - 90;
   const toEnd = () => scrollTo(0, document.documentElement.scrollHeight);
 
+  let mix = null; // the rows of the space on the screen; null: something changed, make them again
+
   /** Draws the conversation. The reader's place stays, unless they are at the newest words. */
   function draw(follow = false) {
     dock();
@@ -606,13 +628,17 @@ export function makeChat({ h, stored, store, changed, look, open, choose, sample
       about = card;
     };
     if (here.some((t) => t.more)) row("more", String(shown), () => h("li", { class: "break" }, shown < SHOWN_MAX ? h("button", { class: "act", onclick: older }, "看更早的") : "更早的在 OpenClaw 裡看"));
-    merged(here).forEach((m, i) => {
-      const id = `${m.card}${m.id || `n${i}`}`;
-      if (m.at && paused(before, m.at)) row(`at ${id}`, clock(m.at, now), () => h("li", { class: "break" }, clock(m.at, now)));
+    mix ??= merged(here).map((m, i) => {
+      const pause = m.at && paused(before, m.at);
       before = m.at || before;
-      turn(id, m.card);
-      row(id, JSON.stringify(m), () => rowOf(m));
+      return { m, pause, id: `${m.card}${m.id || `n${i}`}`, was: JSON.stringify(m) };
     });
+    for (const { m, pause, id, was } of mix) {
+      if (pause) row(`at ${id}`, clock(m.at, now), () => h("li", { class: "break" }, clock(m.at, now)));
+      turn(id, m.card);
+      if (m.gap && shown < SHOWN_MAX) row(`gap ${id}`, "", () => h("li", { class: "break" }, h("button", { class: "act plain", onclick: older }, "這裡更早的還沒顯示")));
+      row(id, was, () => rowOf(m));
+    }
     const mine = aim();
     for (const { card = "", saying, busy: on_, waiting } of here.toSorted((a, b) => (a.card === about) - (b.card === about))) {
       if (on_ || saying) turn(`saying${card}`, card);
@@ -650,27 +676,40 @@ export function makeChat({ h, stored, store, changed, look, open, choose, sample
 
   const when = (m) => new Date(m.at).getTime() || 0;
   const busy = () => every().some((t) => t.busy);
-  const lastWord = (id) => inSpace(id).map((t) => t.messages.findLast((m) => m.who === "them" && m.text.trim())).filter(Boolean).reduce((a, b) => (a && when(a) > when(b) ? a : b), null);
-  /** space -> the last word there that the owner saw. An older version kept only one. */
+  const wordOf = (t) => t.messages.findLast((m) => m.who === "them" && m.text.trim());
+  const newest = (all) => all.filter(Boolean).reduce((a, b) => (a && when(a) > when(b) ? a : b), null);
+  /** card -> the last word about it that the owner saw: { id, at }. By conversation, so that
+   *  a card that moves to a project brings no old words as new ones. An older version kept
+   *  the id of one. */
   const seenIn = () => {
     const seen = stored(KEYS.seen);
-    return typeof seen === "string" ? { "": seen } : seen;
+    return typeof seen === "string" ? { "": { id: seen, at: 0 } } : seen;
   };
-  function read() {
-    const m = lastWord(space);
-    if (inView && m && document.visibilityState === "visible" && seenIn()?.[space] !== m.id) store(KEYS.seen, { ...seenIn(), [space]: m.id });
+  function sawIn(ids) {
+    const seen = seenIn() ?? {};
+    const more = {};
+    for (const t of ids.flatMap(inSpace)) {
+      const m = wordOf(t);
+      if (m && seen[t.card ?? ""]?.id !== m.id) more[t.card ?? ""] = { id: m.id, at: when(m) };
+    }
+    if (Object.keys(more).length) store(KEYS.seen, Object.fromEntries(Object.entries({ ...seen, ...more }).slice(-200)));
   }
-  const unseen = (id) => {
-    const m = lastWord(id);
-    return m && seenIn()?.[id] !== m.id ? m : null;
-  };
+  const read = () => inView && document.visibilityState === "visible" && sawIn([space]);
+  /** The newest word in a space that the owner did not see, or null. */
+  function unseen(id) {
+    const seen = seenIn() ?? {};
+    return newest(inSpace(id).map((t) => {
+      const [m, was] = [wordOf(t), seen[t.card ?? ""]];
+      return m && was?.id !== m.id && !(when(m) && when(m) <= was?.at) ? m : null;
+    }));
+  }
   /** What the chief said since the owner last looked, in a line, or null. */
   function news() {
     if (!on || !talk) return null;
     const all = ["", ...spaces.map((s) => s.id)];
     if (seenIn() === null && !sample) {
       // The first time, old words are not news.
-      if (lastWord("")) store(KEYS.seen, Object.fromEntries(all.map((id) => [id, lastWord(id)?.id ?? ""])));
+      sawIn(all);
       return null;
     }
     const last = all.map((id) => ({ id, m: unseen(id) })).filter((x) => x.m).sort((a, b) => when(b.m) - when(a.m))[0];
@@ -745,6 +784,7 @@ export function makeChat({ h, stored, store, changed, look, open, choose, sample
   function typed() {
     if (!box.value) dictated = false;
     answering = box.value ? answering ?? lastSaid() : null;
+    keepAim();
     if (!sample) store(KEYS.draft, box.value || null);
     dock(); // first: a hidden box has no height to measure
     fit();
@@ -956,7 +996,7 @@ export function makeChat({ h, stored, store, changed, look, open, choose, sample
   $("down").addEventListener("click", toEnd);
   $("aim-to").addEventListener("click", () => {
     const at = inView ? space : homeOf(aim());
-    const some = things.filter((t) => CARD.test(t.id) && homeOf(t.id) === at).sort((a, b) => lately(b.id) - lately(a.id));
+    const some = matters().filter((t) => homeOf(t.id) === at).map((t) => ({ text: t.title, now: things.find((x) => x.id === t.id)?.now, id: t.id })).sort((a, b) => lately(b.id) - lately(a.id));
     choose({ now: aim(), space: at, name: spaceName(at), things: some, words: box.value.trim(), aim: aimAt });
   });
   $("aim-off").addEventListener("click", () => aimAt(inView ? space : homeOf(aim())));
@@ -998,6 +1038,7 @@ export function makeChat({ h, stored, store, changed, look, open, choose, sample
     about(card) {
       visit(homeOf(card));
       aimed = card;
+      keepAim();
       dock();
       box.focus();
     },
@@ -1005,10 +1046,16 @@ export function makeChat({ h, stored, store, changed, look, open, choose, sample
     /** From the laptop's records: is there chat, and how the chief is called. */
     state({ chat: offered, voice: hears, undo: undo_, handsfree: free, read, chief: name, cards: cards_, things: list, spaces: projects }) {
       const was = JSON.stringify([carded, things, spaces]);
-      [carded, things, spaces] = [cards_, list, projects];
-      if (space && !spaces.some((s) => s.id === space) && offered) space = ""; // closed meanwhile
-      if (aimed !== null && aimed !== "" && !thing(aimed) && !spaces.some((s) => s.id === aimed)) aimed = null;
-      if (on && inView && was !== JSON.stringify([carded, things, spaces])) soon(); // names and places may differ
+      // null: could not be read now. What the owner is writing must not move for that, nor
+      // because its card was finished: the laptop still takes words about it.
+      [carded, things, spaces] = [cards_, list ?? things, cards_ ? projects ?? spaces : []];
+      for (const { id, text, space: at } of things) known.set(id, { text, space: at });
+      if (offered && !carded) aimed = null;
+      if (offered && space && !spaces.some((s) => s.id === space)) space = ""; // closed, or cards are off
+      if (was !== JSON.stringify([carded, things, spaces])) {
+        mix = null;
+        if (on && inView) soon(); // names and places may differ
+      }
       chief = name;
       handsfree = free;
       if (read === "off") reader.quiet();

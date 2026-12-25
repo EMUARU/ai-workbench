@@ -123,6 +123,7 @@ class Laptop {
     }
     this.sends.push(body);
     const { mode } = this;
+    if (body.card && body.card === this.full) return why("later");
     if (body.card && mode === "ok") {
       if (!this.about[body.card]?.messages.some((m) => m.sent === body.id)) this.addTo(body.card, "me", body.text, body.id);
       return why("");
@@ -1458,6 +1459,113 @@ const carded = {
     assert.equal(await aimed(p), "歸到：日常");
     await p.click("#send");
     await until(() => mine(l, "印表機修好了") === 1, "sent to the everyday chat");
+  },
+  "the chosen aim stays, whatever the laptop's list looks like meanwhile": async (p, l) => {
+    const to = async (card) => {
+      await until(() => l.sends.at(-1)?.card === card, `sent to ${card}`);
+      await p.waitForFunction(() => !document.querySelector("#say").value);
+    };
+    const again = async () => { await p.click("#refresh"); await wait(400); };
+    const first = structuredClone(l.state.promises.items);
+    const pick = async (words, name) => {
+      await p.fill("#say", words);
+      await p.click("#aim-to");
+      await p.click(`#sheet button:has-text("${name}")`);
+    };
+    await pick("嗯，就這樣", "修好印表機");
+    l.state.promises = { ok: false, items: [], more: 0 }; // not readable for a moment
+    await again();
+    assert.equal(await aimed(p), "歸到：修好印表機");
+    await p.click("#send");
+    await to("C1226-2");
+    l.state.promises = { ok: true, items: structuredClone(first), more: 0 };
+    await again();
+    l.addTo("C1226-1", "them", "做好了，兩張看不清楚");
+    await until(async () => (await talk(p)).includes("兩張看不清楚"), "shown");
+    await p.fill("#say", "第二張改一下");
+    l.state.promises.items = structuredClone(first.slice(1)); // finished while the owner writes
+    await again();
+    assert.equal(await aimed(p), "歸到：整理發票");
+    await p.click("#send");
+    await to("C1226-1");
+    await p.click('#spaces button:has-text("旅行")');
+    await p.fill("#say", "預算三千");
+    l.state.spaces = { ok: false, items: [], more: 0 };
+    await again();
+    assert.equal(await aimed(p), "歸到：旅行");
+    await p.click("#send");
+    await to("S1");
+  },
+  "a new thing beyond what the list shows is still what the words are about": async (p, l) => {
+    const first = structuredClone(l.state.promises.items);
+    await p.fill("#say", "幫我查一下日本的簽證");
+    await p.click("#aim-to");
+    Object.defineProperty(l.state.promises, "items", { get: () => structuredClone(first), enumerable: true });
+    await p.click("#aim-new");
+    await wait(500);
+    assert.ok((await aimed(p)).includes("簽證"));
+    await p.click("#send");
+    await until(() => l.sends[0]?.card === "C1226-4", "said there");
+  },
+  "a number says which one, also of another project; the choice outlives a reload": async (p, l) => {
+    l.addTo("C1226-1", "them", "發票好了");
+    await until(async () => (await aimed(p)) === "歸到：整理發票", "an answer to that");
+    await p.fill("#say", "C1226-3 改成兩晚");
+    assert.equal(await aimed(p), "歸到：訂民宿");
+    await p.fill("#say", "就這樣吧");
+    await p.click("#aim-to");
+    await p.click('#sheet button:has-text("修好印表機")');
+    await p.reload();
+    await p.waitForSelector("#talk .them");
+    assert.deepEqual([await p.inputValue("#say"), await aimed(p)], ["就這樣吧", "歸到：修好印表機"]);
+  },
+  "a long talk about one thing hides nothing else, and says what is missing": async (p, l) => {
+    l.addTo("C1226-1", "them", "查到一半");
+    l.say("talk", Object.assign(l.about["C1226-1"], { more: true }));
+    await p.waitForSelector('#talk button:has-text("這裡更早的還沒顯示")');
+    assert.ok((await talk(p)).includes("好，我會放三塊"));
+    await p.click('#talk button:has-text("這裡更早的還沒顯示")');
+    await until(() => l.shown.at(-1) > l.shown[0], "asked for more");
+  },
+  "old words stay old when their card moves to a project": async (p, l) => {
+    l.addTo("C1226-1", "them", "說過的舊話");
+    await until(async () => (await talk(p)).includes("說過的舊話"), "read");
+    await p.click("#switch");
+    l.state.promises.items[0].space = "S1";
+    await p.click("#refresh");
+    await wait(500);
+    assert.ok(!(await p.isVisible("#peek")));
+  },
+  "one conversation that takes nothing now does not hold up the others": async (p, l) => {
+    l.full = "C1226-1";
+    await write(p, "發票寄了");
+    await until(() => l.sends.length > 0, "tried");
+    await p.click("#aim-off");
+    await write(p, "天氣如何");
+    await until(() => mine(l, "天氣如何") === 1, "not held up", 2000);
+    l.full = "";
+    await until(() => l.about["C1226-1"]?.messages.length === 1, "and the first by itself");
+  },
+  "stopping one answer does not silence another": async (p, l) => {
+    await p.click("#switch");
+    const r = await reader(p);
+    await r.choose("都唸");
+    l.addTo("C1226-1", "me", "甲");
+    l.addTo("C1226-2", "me", "乙");
+    for (const [card, run] of [["C1226-1", "r1"], ["C1226-2", "r2"]]) l.say("talk", Object.assign(l.about[card], { busy: true, run, saying: "嗯" }));
+    await until(async () => (await p.getAttribute("#send", "data-act")) === "stop", "busy");
+    await p.click("#send");
+    await until(() => l.stops.length === 1, "stopped");
+    const other = l.stops[0].card === "C1226-1" ? "C1226-2" : "C1226-1";
+    Object.assign(l.about[other], { busy: false, run: "", saying: "" });
+    l.addTo(other, "them", "另一件的回答");
+    await r.is("另一件的回答");
+  },
+  "cards switched off while a project was on the screen: the chat is as before": async (p, l) => {
+    await p.click('#spaces button:has-text("旅行")');
+    l.state.cards = false;
+    await p.click("#refresh");
+    await until(async () => (await talk(p)).includes("好，我會放三塊"), "the everyday chat");
   },
   "without cards the page asks for nothing and shows nothing of them": async (p, l) => {
     l.state.cards = false;

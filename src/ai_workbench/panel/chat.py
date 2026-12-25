@@ -422,8 +422,10 @@ def _about(cfg: SecretaryConfig, body: object, *, note: bool = False) -> str:
     card = body.get("card", "") if isinstance(body, dict) else ""
     if card == "":
         return cfg.panel_chat_session
-    if not cfg.panel_cards or not isinstance(card, str) or not cards.ID.fullmatch(card):
+    if not isinstance(card, str) or not cards.ID.fullmatch(card):
         raise ChatError("bad")
+    if not cfg.panel_cards:  # switched off while the words waited on the phone
+        raise ChatError("nocard")
     if not note:
         return cards.key(cfg, card)
     try:

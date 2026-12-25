@@ -282,15 +282,14 @@ const ANSWER_MS = 10 * MINUTE; // then a card that is still there can be answere
 export const CARD = /^(C\d{4}-\d{1,6}|S\d{1,6})$/; // as in cards.py; S: a project's own talk
 const FRESH_MS = 30 * MINUTE; // as long as the line "a pause" in the chat
 
-/** The conversations of one space by time, as one. Each keeps its own order. Where one has
- *  more that did not come along, the others' older words wait too: else a hole looks like
- *  silence. */
+/** The conversations of one space by time, as one. Each keeps its own order. ``gap``: before
+ *  this row its conversation has more that did not come along, and other words stand above:
+ *  the page has to say so, or a hole looks like silence. */
 export function merged(talks) {
   const all = talks.map((t) => {
     let time = 0;
     return t.messages.map((m) => ({ ...m, card: t.card ?? "", time: (time = Math.max(time, new Date(m.at).getTime() || 0)) }));
   });
-  const from = Math.max(0, ...talks.map((t, i) => (t.more && all[i][0]?.time) || 0));
   const next = all.map(() => 0);
   const out = [];
   for (;;) {
@@ -300,7 +299,8 @@ export function merged(talks) {
     });
     if (who < 0) return out;
     const m = all[who][next[who]++];
-    if (m.time >= from) out.push(m);
+    if (talks[who].more && next[who] === 1 && out.length) m.gap = true;
+    out.push(m);
   }
 }
 
@@ -316,9 +316,10 @@ function marks(text) {
 
 /** Which card a sentence is about: the one it names, the one title that fits best, or what
  *  the owner was just talking about (``last``: { card, at }). "" is the space itself, also
- *  when two fit as well. It costs nothing and is shown before the sentence goes out. */
-export function aimOf(text, cards, last, now) {
-  const named = cards.find((c) => text.toUpperCase().match(/C\d{4}-\d{1,6}/g)?.includes(c.id));
+ *  when two fit as well. It costs nothing and is shown before the sentence goes out.
+ *  ``all``: those of other spaces too, which only count when named. */
+export function aimOf(text, cards, last, now, all = cards) {
+  const named = all.find((c) => text.toUpperCase().match(/C\d{4}-\d{1,6}/g)?.includes(c.id));
   if (named) return named.id;
   const words = marks(text);
   const fits = cards.map((c) => ({ id: c.id, n: [...marks(c.title)].filter((w) => words.has(w)).length })).sort((a, b) => b.n - a.n);
