@@ -128,6 +128,7 @@ class SecretaryConfig:
     panel_owner_login: str = ""  # Tailscale login that may open it (empty: this machine only)
     panel_chat: bool = False  # chat inside the panel; needs [paths] openclaw_config
     panel_chat_session: str = "agent:main:main"  # the one conversation it shows
+    panel_voice: bool = False  # speak instead of typing; OpenClaw writes the words down
 
     folder: str = ""  # the settings file's folder, set by load_config; not a setting
 
@@ -195,7 +196,7 @@ _SECTIONS = {
     "prep": {"prep_enabled", "prep_hours", "brief_times", "prep_routines", "prep_agent"},
     "backup": {"backup_keep_days", "backup_push"},
     "persona": {"theme", "owner_title", "names"},
-    "panel": {"panel_port", "panel_owner_login", "panel_chat", "panel_chat_session"},
+    "panel": {"panel_port", "panel_owner_login", "panel_chat", "panel_chat_session", "panel_voice"},
 }
 
 

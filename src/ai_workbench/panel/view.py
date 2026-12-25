@@ -262,6 +262,7 @@ def snapshot(cfg: SecretaryConfig, now: datetime) -> dict:
         "owner": who.owner,
         "chat_url": _web(cfg.ntfy_click),
         "chat": cfg.panel_chat,
+        "voice": cfg.panel_chat and cfg.panel_voice,
         "needs": _part(lambda: _needs(cfg)),
         "quota": _part(lambda: _quota(cfg, now)),
         "work": _part(lambda: _work(cfg)),

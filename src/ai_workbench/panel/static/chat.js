@@ -1,7 +1,8 @@
 // The conversation inside the panel: listening, the outbox, and what is on the screen.
 // Rules without a page are in model.js; what holds and why is in docs/panel.md.
 import { base64, makePhotos, shrink } from "./photos.js";
-import { MAX_PHOTOS, MAX_SEND, UNDO_MS, UNSEEN_MS, WHY, afterTry, again, ago, askOld, blocks, cleanOutbox, clock, delivered, gist, inline, missing, nextToSend, openAnswers, paused, sayLine } from "./model.js";
+import { makeVoice } from "./voice.js";
+import { UNHEARD, HEAR_MAX_S, MAX_PHOTOS, MAX_SEND, UNDO_MS, UNSEEN_MS, WHY, afterTry, again, ago, askOld, blocks, cleanOutbox, clock, delivered, gist, inline, missing, nextToSend, openAnswers, paused, sayLine } from "./model.js";
 
 const KEYS = { outbox: "panel-outbox", draft: "panel-draft", shots: "panel-shots", talk: "panel-talk", answers: "panel-answers", seen: "panel-seen" };
 const KEEP = 40; // messages in the copy for offline
@@ -25,6 +26,9 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
   let on = false; // the laptop offers chat
   let inView = false;
   let undoable = true;
+  let mouth = false; // the laptop turns speech into words
+  let handsfree = false;
+  let talkAt = 0; // from when on the button opens the microphone
   let chief = "總管";
   let source = null;
   let live = false; // the picture is from the open connection
@@ -79,6 +83,7 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
   function forget() {
     hush();
     era++;
+    voice.cancel();
     on = false;
     talk = null;
     outbox = [];
@@ -241,9 +246,36 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
     }
   }
 
+  const voice = makeVoice({
+    async hear(sound) {
+      try {
+        const res = await fetch("api/chat/hear", {
+          method: "POST", headers: { "Content-Type": "application/json", "X-Panel": "1" },
+          body: JSON.stringify({ sound: await base64(new Blob([sound])) }), signal: AbortSignal.timeout(150_000),
+        });
+        if (res.status === 403) {
+          changed("owner");
+          return { why: "owner" };
+        }
+        return await res.json();
+      } catch {
+        return { why: "away" };
+      }
+    },
+    done(text, tapped) {
+      const alone = !box.value.trim() && !shots.length; // else something else would go too
+      box.value = [box.value, text].filter(Boolean).join("\n");
+      typed();
+      if (handsfree && tapped && alone) submit();
+    },
+    failed: (why) => tell(UNHEARD[why] ?? UNHEARD.away),
+    changed: () => dock(),
+  });
+
   /** The page is going away. An answer that waits for "undo" was meant: send it now, and
    *  what else waits after it, for as long as the phone lets a hidden page work. */
   function leave() {
+    voice.leave(); // what was said until now counts
     const now = Date.now();
     sync();
     outbox = outbox.map((m) => (m.hold > now ? { ...m, hold: 0 } : m));
@@ -481,10 +513,23 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
     const empty = !box.value.trim() && !shots.length;
     const stops = inView && Boolean(talk?.busy) && empty && !adding;
     const send = $("send");
-    send.dataset.act = stops ? "stop" : "send";
-    send.setAttribute("aria-label", stops ? "停止回覆" : "送出");
+    const ear = voice.state();
+    const act = { opening: "heard", on: "heard", hearing: "heard", kept: "again" }[ear] ?? (stops ? "stop" : empty && mouth && !adding ? "talk" : "send");
+    if (act === "talk" && send.dataset.act !== "talk") {
+      // The button was "send" or "stop" a moment ago: a double tap is no wish to speak.
+      talkAt = Date.now() + 600;
+      setTimeout(dock, 620);
+    }
+    send.dataset.act = act;
+    send.setAttribute("aria-label", { heard: "說完了", again: "再聽一次", stop: "停止回覆", talk: "用說的", send: "送出" }[act]);
+    $("ear").hidden = !ear;
+    $("dock").querySelector(".write").classList.toggle("hears", Boolean(ear));
+    const said_ = { opening: "正在開麥克風…", on: `${duration(voice.seconds())}${voice.seconds() > HEAR_MAX_S - 20 ? `，最多 ${HEAR_MAX_S / 60} 分鐘` : ""}`, hearing: "正在聽寫…", kept: "錄音還在" }[ear] ?? "";
+    if ($("ear-line").textContent !== said_) $("ear-line").textContent = said_;
+    $("ear-level").hidden = ear !== "on";
+    $("ear-level").style.setProperty("--level", Math.min(1, voice.level() * 6).toFixed(2));
     // Without the answer's name, stopping would also throw away what waits behind it.
-    send.disabled = stops ? Boolean(stopping) || (!live && !sample) || (!talk.run && talk.waiting.length > 0) : empty || adding > 0;
+    send.disabled = ear ? ear === "opening" || ear === "hearing" : act === "talk" ? !live || Date.now() < talkAt : stops ? Boolean(stopping) || (!live && !sample) || (!talk.run && talk.waiting.length > 0) : empty || adding > 0;
     const long = box.value.length > MAX_SEND * 0.9 && `${box.value.length} / ${MAX_SEND} 字`;
     const line = said || (adding && "正在準備照片…") || long || (inView && !live && !sample ? (wasLive || fails ? "連不到筆電。話可以先打，連上就送。" : "正在連筆電…") : "");
     $("line").hidden = !line;
@@ -492,6 +537,8 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
     $("down").hidden = !inView || atEnd();
     document.documentElement.style.setProperty("--dock", on ? `${$("dock").offsetHeight}px` : "0px");
   }
+
+  const duration = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 
   function typed() {
     if (!sample) store(KEYS.draft, box.value || null);
@@ -633,6 +680,7 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
     $("send").dataset.act === "send" && $("send").click();
   });
   $("send").addEventListener("pointerdown", (e) => e.preventDefault()); // the keyboard stays
+  $("ear-off").addEventListener("click", () => voice.cancel());
   $("add").addEventListener("click", () => $("pick").click());
   $("pick").addEventListener("change", () => {
     const files = [...$("pick").files];
@@ -671,15 +719,20 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
 
   return {
     answer, answered, forget, news, stop, submit,
+    speak: (act) => ({ talk: voice.start, heard: voice.finish, again: voice.again })[act]?.(),
     busy: () => Boolean(talk?.busy),
+    speaking: () => Boolean(voice.state()),
     /** From the laptop's records: is there chat, and how the chief is called. */
-    state(offered, undo_, name) {
+    state({ chat: offered, voice: hears, undo: undo_, handsfree: free, chief: name }) {
       chief = name;
+      handsfree = free;
+      mouth = hears && Boolean(navigator.mediaDevices && window.MediaRecorder);
       box.placeholder = `跟${chief}說…`;
       undoable = undo_;
       sync();
       if (!sample) answers = openAnswers(answers, outbox, Date.now()); // old ones stop counting
-      if (offered === on) return;
+      if (!offered || !mouth) voice.cancel(); // its buttons are gone
+      if (offered === on) return dock();
       on = offered;
       if (on) {
         listen();

@@ -204,7 +204,13 @@ legend { padding: 0; margin-bottom: 8px; font-weight: 600; }
 #say::placeholder { color: var(--sub); opacity: 1; }
 #send { background: var(--me); color: var(--me-ink); }
 #send:disabled { background: var(--track); color: var(--sub); }
-#send .halt, #send[data-act="stop"] .go { display: none; }
+#send svg { display: none; }
+#send[data-act="send"] .go, #send[data-act="talk"] .mic, #send[data-act="heard"] .yes, #send[data-act="again"] .redo { display: block; }
+.ear { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; min-height: 44px; }
+.ear .grow { flex: 1; font-variant-numeric: tabular-nums; }
+.ear i { flex: none; width: 72px; height: 6px; border-radius: 3px; background: var(--track); overflow: hidden; }
+.ear i::before { content: ""; display: block; height: 100%; border-radius: 3px; background: var(--me); transform-origin: left; transform: scaleX(var(--level, 0)); }
+.write.hears #say, .write.hears #add { display: none; }
 #send[data-act="stop"] .halt { display: block; fill: currentColor; stroke: none; }
 #switch { position: relative; }
 [data-view="home"] .to-home, [data-view="chat"] .to-chat { display: none; }

@@ -10,9 +10,10 @@ Only the records are guarded. The page itself holds no data and opens for anyone
 reaches it, because it has to run to delete the copy a phone kept when access ends.
 
 A fixed list of files, no directory lookups. The records are only read. With
-``panel_chat`` on, two addresses take a POST: say something in the chat, and stop the
-answer (``chat.py``). A web page the owner happens to open must not be able to use them:
-``ours`` asks for a header that only our own page can send.
+``panel_chat`` on, three addresses take a POST: say something in the chat, stop the
+answer, and turn a recording into words (``chat.py``). A web page the owner happens to
+open must not be able to use them: ``ours`` asks for a header that only our own page can
+send.
 """
 
 from __future__ import annotations
@@ -43,6 +44,7 @@ FILES = {
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/chat.js": ("chat.js", "text/javascript; charset=utf-8"),
     "/photos.js": ("photos.js", "text/javascript; charset=utf-8"),
+    "/voice.js": ("voice.js", "text/javascript; charset=utf-8"),
     "/model.js": ("model.js", "text/javascript; charset=utf-8"),
     "/sw.js": ("sw.js", "text/javascript; charset=utf-8"),
     "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
@@ -60,6 +62,7 @@ LOGIN = "tailscale-user-login"
 KEEP_S = 15.0  # several looks in a row read the records once
 MAX_BODY = 100_000  # bytes: chat.MAX_SEND characters fit
 MAX_PHOTO_BODY = MAX_BODY + chat.MAX_PHOTOS * (chat.MAX_PHOTO * 4 // 3 + 100)  # as base64
+MAX_SOUND_BODY = MAX_BODY + chat.MAX_SOUND * 4 // 3
 PIECE = 16_384  # bytes written at a time, so a slow phone only has to keep moving
 MAX_OPEN = 4  # chats held open at once; a new one closes the oldest
 
@@ -148,12 +151,17 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802 - name set by http.server
         self.close_connection = True
-        act = {"/api/chat/send": chat.send, "/api/chat/stop": chat.stop}.get(self.path)
+        acts = {
+            "/api/chat/send": (chat.send, MAX_PHOTO_BODY),
+            "/api/chat/stop": (chat.stop, MAX_BODY),
+            "/api/chat/hear": (chat.hear, MAX_SOUND_BODY),
+        }
+        act, most = acts.get(self.path, (None, MAX_BODY))
         # Read before anything is refused: closing with unread bytes resets the connection,
         # and the answer can be lost with it. A body that is too long stays unread.
         size = self.headers.get("Content-Length", "")
         mine = allowed(self.headers, self.server.owner) and ours(self.headers)
-        most = MAX_PHOTO_BODY if mine and act is chat.send else MAX_BODY
+        most = most if mine else MAX_BODY
         fits = size.isascii() and size.isdigit() and len(size) < 9 and int(size) <= most
         raw = self.rfile.read(int(size)) if fits else b""
         if act is None or not self.server.cfg.panel_chat:
@@ -163,13 +171,14 @@ class _Handler(BaseHTTPRequestHandler):
         else:
             try:
                 body = json.loads(raw)
-                if len(raw) > MAX_BODY and not (isinstance(body, dict) and body.get("photos")):
+                long = len(raw) > MAX_BODY and act is chat.send
+                if long and not (isinstance(body, dict) and body.get("photos")):
                     raise ValueError
             except (ValueError, RecursionError):
                 self._say(HTTPStatus.BAD_REQUEST, "bad")
                 return
             try:
-                act(self.server.cfg, body)
+                got = act(self.server.cfg, body)
             except chat.ChatError as exc:
                 self._say(HTTPStatus.CONFLICT, exc.why)
             except GatewayError as exc:
@@ -177,10 +186,12 @@ class _Handler(BaseHTTPRequestHandler):
                 print(f"panel: chat: {exc}", file=sys.stderr, flush=True)
                 self._say(HTTPStatus.SERVICE_UNAVAILABLE, "away")
             else:
-                self._say(HTTPStatus.OK, "")
+                self._say(HTTPStatus.OK, "", **({"text": got["text"]} if "text" in got else {}))
 
-    def _say(self, status: HTTPStatus, why: str) -> None:
-        self._send(status, json.dumps({"why": why}).encode(), "application/json; charset=utf-8")
+    def _say(self, status: HTTPStatus, why: str, **more: str) -> None:
+        self._send(
+            status, json.dumps({"why": why} | more).encode(), "application/json; charset=utf-8"
+        )
 
     def _follow(self) -> None:
         """Server-sent events until the phone leaves or the Gateway does."""
