@@ -61,7 +61,7 @@ CSP = (
 LOGIN = "tailscale-user-login"
 KEEP_S = 15.0  # several looks in a row read the records once
 MAX_BODY = 100_000  # bytes: chat.MAX_SEND characters fit
-MAX_PHOTO_BODY = MAX_BODY + chat.MAX_PHOTOS * (chat.MAX_PHOTO * 4 // 3 + 100)  # as base64
+MAX_FILES_BODY = MAX_BODY + chat.MAX_ALL * 4 // 3  # as base64
 MAX_SOUND_BODY = MAX_BODY + chat.MAX_SOUND * 4 // 3
 PIECE = 16_384  # bytes written at a time, so a slow phone only has to keep moving
 MAX_OPEN = 4  # chats held open at once; a new one closes the oldest
@@ -152,7 +152,7 @@ class _Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802 - name set by http.server
         self.close_connection = True
         acts = {
-            "/api/chat/send": (chat.send, MAX_PHOTO_BODY),
+            "/api/chat/send": (chat.send, MAX_FILES_BODY),
             "/api/chat/stop": (chat.stop, MAX_BODY),
             "/api/chat/hear": (chat.hear, MAX_SOUND_BODY),
         }
@@ -168,11 +168,14 @@ class _Handler(BaseHTTPRequestHandler):
             self._say(HTTPStatus.METHOD_NOT_ALLOWED, "bad")
         elif not mine:
             self._say(HTTPStatus.FORBIDDEN, "owner")
+        elif act is chat.send and not fits and size.isascii() and size.isdigit():
+            self._say(HTTPStatus.CONFLICT, "big")
         else:
             try:
                 body = json.loads(raw)
                 long = len(raw) > MAX_BODY and act is chat.send
-                if long and not (isinstance(body, dict) and body.get("photos")):
+                some = isinstance(body, dict) and (body.get("photos") or body.get("files"))
+                if long and not some:
                     raise ValueError
             except (ValueError, RecursionError):
                 self._say(HTTPStatus.BAD_REQUEST, "bad")

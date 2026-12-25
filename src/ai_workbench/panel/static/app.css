@@ -196,6 +196,13 @@ legend { padding: 0; margin-bottom: 8px; font-weight: 600; }
 .shots { display: flex; flex-wrap: wrap; gap: 8px; }
 #shots { padding: 0 6px 8px; }
 #shots li { position: relative; }
+.files { display: flex; flex-wrap: wrap; gap: 6px; }
+.files:empty { display: none; }
+.file { display: inline-block; max-width: 100%; padding: 8px 12px; border-radius: 12px; background: var(--track); color: var(--ink); font-size: .875rem; overflow-wrap: anywhere; }
+#shots .file { max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: var(--card); box-shadow: 0 0 0 1.5px var(--track); }
+#adds { justify-content: flex-start; margin: 0; padding: 0 6px 8px; }
+#adds[hidden] { display: none; }
+#adds .act { background: var(--card); box-shadow: 0 0 0 1.5px var(--track); }
 .shots img { display: block; width: 72px; height: 72px; object-fit: cover; border-radius: 14px; background: var(--track); }
 #shots .round { position: absolute; top: -14px; right: -14px; }
 #shots .round span { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; background: var(--ink); color: var(--bg); font-size: .875rem; line-height: 1; }

@@ -214,7 +214,8 @@ export function shiftTimes(value, delta) {
 
 export const UNDO_MS = 4000; // a tapped answer waits this long before it goes out
 export const TOO_OLD_MS = 12 * 60 * MINUTE; // a night's sleep; older words ask first
-export const MAX_PHOTOS = 4; // in one message, as in chat.py
+export const MAX_PHOTOS = 4; // in one message, other files included, as in chat.py
+export const MAX_ALL = 18_000_000; // bytes of a message's files, as in chat.py
 export const MAX_SEND = 20_000; // characters, as in chat.py
 export const UNSEEN_MS = 15_000; // taken, nothing going on, and still not in the conversation
 export const STUCK_MS = 2 * MINUTE; // "later" for this long: ask
@@ -287,9 +288,10 @@ export const WHY = {
   stuck: "筆電一直忙不過來，還沒收下。",
   unseen: "送出了，但對話裡還沒看到。",
   gone: "送了兩次，對話裡還是沒有。再送有可能變成兩份。",
-  lostphoto: "照片已經不在這支手機上，要重新選。",
-  slow: "照片一直送不過去，網路可能太慢。",
+  lostphoto: "附件已經不在這支手機上，要重新選。",
+  slow: "附件一直送不過去，網路可能太慢。",
   long: "太長了，分成幾句再送。",
+  big: "附件太大了，一次最多 18 MB。",
   bad: "這句有筆電讀不了的字。",
 };
 

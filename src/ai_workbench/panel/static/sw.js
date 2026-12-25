@@ -29,7 +29,9 @@ self.addEventListener("fetch", (e) => {
 async function take(request) {
   try {
     const kept = await caches.open("panel-shared");
-    await kept.put(`shared/${Date.now()}-${Math.random()}`, new Response(await request.blob(), { headers: { "Content-Type": request.headers.get("Content-Type") } }));
+    const all = await request.blob();
+    // Far more than can be sent would only fill the phone: without it the page says that it cannot be read.
+    await kept.put(`shared/${Date.now()}-${Math.random()}`, new Response(all.size > 100_000_000 ? "" : all, { headers: { "Content-Type": request.headers.get("Content-Type") } }));
   } catch {
     /* open the chat anyway */
   }

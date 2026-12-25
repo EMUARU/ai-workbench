@@ -46,8 +46,8 @@ class Laptop {
     Object.assign(this.talk, change);
     this.say("talk", this.talk);
   }
-  add(who, text, sent = "", photos = 0) {
-    this.talk.messages.push({ id: `m${this.talk.messages.length}`, sent, who, text, photos, files: 0, at: new Date().toISOString() });
+  add(who, text, sent = "", photos = 0, names = []) {
+    this.talk.messages.push({ id: `m${this.talk.messages.length}`, sent, who, text, photos, files: names.length, names, at: new Date().toISOString() });
     this.picture();
   }
   cut() {
@@ -101,7 +101,7 @@ class Laptop {
     }
     if (mode === "hang") await new Promise((r) => (this.free = r));
     if (mode === "silent") return why(""); // taken, never shown
-    if (!this.talk.messages.some((m) => m.sent === body.id)) this.add("me", body.text, body.id, body.photos?.length ?? 0);
+    if (!this.talk.messages.some((m) => m.sent === body.id)) this.add("me", body.text, body.id, body.photos?.length ?? 0, body.files?.map((f) => f.name));
     if (mode === "no answer") {
       this.mode = "ok";
       return q.socket.destroy(); // arrived, but the phone never hears so
@@ -590,7 +590,7 @@ Object.assign(cases, {
     await p.waitForSelector("#shots img");
     await write(p, "看照片");
     await write(p, "後面這句");
-    await p.waitForSelector("text=總管回完這句，照片就送出");
+    await p.waitForSelector("text=總管回完這句，附件就送出");
     await wait(700);
     assert.equal(l.sends.length, 0);
     l.picture({ busy: false, run: "", saying: "" });
@@ -622,6 +622,96 @@ Object.assign(cases, {
     await until(async () => /1 張打不開/.test(await p.innerText("#line")), "said");
     assert.equal(await p.locator("#shots img").count(), 3);
   },
+  "files: chosen, kept while closed, sent whole with their names, gone from the phone after": async (p, l) => {
+    const put = (...files) => p.setInputFiles("#pick", files.map(([name, buffer, mimeType = "application/pdf"]) => ({ name, mimeType, buffer })));
+    const chips = (where) => p.locator(`${where} .file`).allInnerTexts();
+    await p.click("#add");
+    const [picker] = await Promise.all([p.waitForEvent("filechooser"), p.click("#add-file")]);
+    assert.equal(await p.getAttribute("#pick", "accept"), "");
+    assert.ok(!(await p.isVisible("#adds")));
+    const data = Buffer.from(Array.from({ length: 70_000 }, (_, i) => i % 256));
+    await picker.setFiles([{ name: "週報 12%.pdf", mimeType: "application/pdf", buffer: data }]);
+    await until(async () => (await chips("#shots")).length === 1, "chosen");
+    await pick(p, [40, 30]);
+    await shots(p, 1);
+    await put(["空的.txt", Buffer.alloc(0), "text/plain"], ["太大.zip", Buffer.alloc(10_000_001)]);
+    await until(async () => /1 個打不開.*1 個太大/.test(await p.innerText("#line")), "said");
+    l.mode = "gone";
+    l.cut();
+    await write(p, "看這份");
+    await p.waitForSelector("#talk .file");
+    await p.reload(); // closed while the laptop was away
+    await p.waitForSelector("#talk .file");
+    assert.deepEqual(await chips("#talk"), ["週報 12%.pdf"]);
+    l.mode = "ok";
+    await until(() => l.sends.length === 1, "sent", 20_000);
+    const [sent] = l.sends;
+    assert.deepEqual([sent.text, sent.photos.length, sent.files.map((f) => f.name)], ["看這份", 1, ["週報 12%.pdf"]]);
+    assert.ok(Buffer.from(sent.files[0].data, "base64").equals(data));
+    await until(async () => (await p.locator("#talk .me .file").count()) === 1 && !(await talk(p)).includes("正在送"), "shown");
+    assert.deepEqual(await chips("#talk"), ["週報 12%.pdf"]);
+    assert.equal(await p.locator("#talk .shots img").count(), 1);
+    await until(async () => (await kept(p)) === 1, "only the photo stays on the phone");
+  },
+  "files: chosen twice at once, or taken back, never more than fits": async (p, l) => {
+    const names = () => p.locator("#shots .file").allInnerTexts();
+    const pickTwice = () => p.evaluate(() => {
+      for (const name of ["a.zip", "b.zip"]) {
+        const drop = new DataTransfer();
+        drop.items.add(new File([new Uint8Array(9_500_000)], name));
+        document.querySelector("#say").dispatchEvent(new ClipboardEvent("paste", { clipboardData: drop, bubbles: true, cancelable: true }));
+      }
+    });
+    await pickTwice();
+    await until(async () => /1 個太大/.test(await p.innerText("#line")), "said");
+    assert.equal((await names()).length, 1);
+    await chat(p);
+    l.picture({ busy: true, run: "r1", saying: "還在說" });
+    await write(p, "等著的");
+    await p.waitForSelector("#talk .file");
+    await p.setInputFiles("#pick", { name: "c.zip", mimeType: "application/zip", buffer: Buffer.alloc(9_500_000) });
+    await until(async () => (await names()).length === 1, "another");
+    await p.click("text=收回來改");
+    await until(async () => /超過 18 MB/.test(await p.innerText("#line")), "said too");
+    assert.deepEqual(await names(), ["c.zip"]);
+    assert.equal(await p.locator("#talk .file").count(), 1);
+  },
+  "files: a photo without a type is made smaller, one that cannot be drawn goes as it is, names do not pretend": async (p) => {
+    await p.evaluate(async () => {
+      const c = new OffscreenCanvas(3000, 1000);
+      c.getContext("2d").fillRect(0, 0, 9, 9);
+      const photo = await c.convertToBlob({ type: "image/jpeg" });
+      const drop = new DataTransfer();
+      for (const f of [new File([photo], "IMG_1.jpg"), new File([photo], "IMG.1234", { type: "binary/octet-stream" }), new File(["II*"], "a.tiff", { type: "image/tiff" }), new File(["x"], "\u202egpj.exe")]) drop.items.add(f);
+      drop.setData("text/plain", "IMG_1.jpg\nIMG.1234\na.tiff\n\u202egpj.exe"); // as some file managers copy
+      document.querySelector("#say").dispatchEvent(new ClipboardEvent("paste", { clipboardData: drop, bubbles: true, cancelable: true }));
+    });
+    await until(async () => (await p.locator("#shots li").count()) === 4, "all");
+    assert.equal(await p.locator("#shots img").count(), 2);
+    assert.deepEqual(await p.locator("#shots .file").allInnerTexts(), ["a.tiff", "_gpj.exe"]);
+    assert.match(await p.innerText("#line"), /原樣送，連同拍攝時間和位置/);
+  },
+  "files: the menu works from a keyboard": async (p) => {
+    const at = () => p.evaluate(() => document.activeElement.id);
+    await p.focus("#add");
+    await p.keyboard.press("Enter");
+    assert.equal(await at(), "add-photo");
+    await p.keyboard.press("Escape");
+    assert.equal(await at(), "add");
+    assert.ok(!(await p.isVisible("#adds")));
+  },
+  "files: too much together is said, a chief's file is named": async (p, l) => {
+    const file = (name, size) => ({ name, mimeType: "application/zip", buffer: Buffer.alloc(size, 1) });
+    await p.setInputFiles("#pick", [file("a.zip", 9_500_000), file("b.zip", 9_500_000)]);
+    await until(async () => /1 個太大.*一次共 18 MB/.test(await p.innerText("#line")), "said");
+    assert.deepEqual(await p.locator("#shots .file").allInnerTexts(), ["a.zip"]);
+    await p.click('[aria-label="拿掉 a.zip"]');
+    assert.ok(!(await p.isVisible("#shots")));
+    await chat(p);
+    l.add("them", "做好了", "", 0, ["報告.docx"]);
+    await p.waitForSelector("#talk .them .file");
+    assert.match(await talk(p), /報告\.docx[^]*還打不開/);
+  },
   "photos that the browser threw away are asked for, never sent as half a message": async (p, l) => {
     await chat(p);
     l.mode = "gone";
@@ -633,7 +723,7 @@ Object.assign(cases, {
     await p.evaluate(() => caches.delete("panel-photos"));
     l.mode = "ok";
     await p.reload();
-    await p.waitForSelector("text=照片已經不在這支手機上");
+    await p.waitForSelector("text=附件已經不在這支手機上");
     assert.equal(l.sends.length, 0);
   },
 });
@@ -679,7 +769,7 @@ Object.assign(cases, {
     await shots(p, 1);
     await write(p, "祕密的話");
     pick(p, [3000, 3000], [3000, 3000]).catch(() => {});
-    await p.waitForFunction(() => /準備照片/.test(document.querySelector("#line").textContent), null, { polling: 5 });
+    await p.waitForFunction(() => /準備附件/.test(document.querySelector("#line").textContent), null, { polling: 5 });
     l.mode = "owner";
     await p.evaluate(() => document.querySelector("#refresh").click());
     await until(async () => /只給主人看/.test(await p.innerText("body")), "says so");
@@ -713,7 +803,7 @@ Object.assign(cases, {
   "closed while shared photos are prepared: they are still there": async (p) => {
     await share(p, "看", [[4000, 4000], [4000, 4000]]);
     await p.reload();
-    await p.waitForFunction(() => /準備照片/.test(document.querySelector("#line").textContent), null, { polling: 5 });
+    await p.waitForFunction(() => /準備附件/.test(document.querySelector("#line").textContent), null, { polling: 5 });
     await p.reload();
     await shots(p, 2);
     assert.equal(await p.inputValue("#say"), "看"); // not twice
@@ -744,7 +834,7 @@ Object.assign(cases, {
     await shots(p, 1);
     await write(p, "照片");
     await write(p, "後面的字");
-    await p.waitForSelector("text=照片一直送不過去");
+    await p.waitForSelector("text=附件一直送不過去");
     await until(() => l.sends.length === 1, "the words");
     assert.equal(l.sends[0].text, "後面的字");
   },
@@ -810,7 +900,7 @@ Object.assign(cases, {
     await pick(p, [40, 30]);
     await shots(p, 1);
     await p.click("#send");
-    await p.waitForSelector("text=照片一直送不過去");
+    await p.waitForSelector("text=附件一直送不過去");
     await wait(1500);
     assert.ok(tries <= 8, String(tries)); // the browser itself may repeat a broken request
   },
@@ -846,7 +936,7 @@ Object.assign(cases, {
   "a second share during the first, and photos added while others are prepared": async (p) => {
     await share(p, "第一", [[3000, 3000]]);
     await p.reload();
-    await p.waitForFunction(() => /準備照片/.test(document.querySelector("#line").textContent), null, { polling: 5 });
+    await p.waitForFunction(() => /準備附件/.test(document.querySelector("#line").textContent), null, { polling: 5 });
     await share(p, "第二", [[40, 30]]);
     await shots(p, 2);
     assert.equal(await p.inputValue("#say"), "第一\n第二");
@@ -1150,7 +1240,7 @@ const sharing = {
     await wait(1500);
     assert.equal(await p.evaluate(() => window.same), true);
     await p.click("#send");
-    await until(async () => (await p.inputValue("#say")) === "改成長條圖" && !(await p.evaluate(() => window.same)), "then the new version, with the words");
+    await until(async () => (await p.inputValue("#say")) === "改成長條圖" && !(await p.evaluate(() => window.same).catch(() => true)) /* in the middle of it */, "then the new version, with the words");
   },
   "a new version waits until the recording has become words": async (p) => {
     await p.evaluate(() => navigator.serviceWorker.ready.then((r) => r.active.state === "activated" || new Promise((ok) => r.active.addEventListener("statechange", ok, { once: true }))));
@@ -1163,7 +1253,7 @@ const sharing = {
     await wait(1500);
     assert.equal(await p.evaluate(() => window.same), true);
     await p.click("#send");
-    await until(async () => (await p.inputValue("#say")) === "改成長條圖" && !(await p.evaluate(() => window.same)), "then the new version, with the words");
+    await until(async () => (await p.inputValue("#say")) === "改成長條圖" && !(await p.evaluate(() => window.same).catch(() => true)) /* in the middle of it */, "then the new version, with the words");
   },
   "shared from another app: waits in the box, once, and sends nothing": async (p, l) => {
     await p.evaluate(() => navigator.serviceWorker.ready.then((r) => r.active.state === "activated" || new Promise((ok) => r.active.addEventListener("statechange", ok, { once: true }))));

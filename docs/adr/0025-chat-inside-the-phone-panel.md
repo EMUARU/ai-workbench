@@ -16,7 +16,7 @@ The panel shows what waits for the owner, but answering means copying a sentence
 | Available to the owner | US waiting list | yes, price reported differently by the two sources | yes | yes, no extra cost |
 | **Works while the laptop is off** | **yes** | with Hermes Cloud | no | no (cloud trial, ADR 0023) |
 | **Voice** | **voice messages** | **live voice, Siri** | no | speech becomes text to send, answers can be read aloud; no live talk |
-| **Share a photo or link into it** | not mentioned | **yes** | no | photos; links and photos from other apps on Android only |
+| **Share a photo or link into it** | not mentioned | **yes** | no | photos and files; from other apps on Android only |
 
 The bottom three rows are where the others are ahead. Photos, sharing, dictation and reading answers aloud were added on 2026-12-26.
 

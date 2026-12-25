@@ -30,8 +30,10 @@ TOKEN_ENV = "OPENCLAW_GATEWAY_TOKEN"  # noqa: S105 - the variable's name
 SHOWN = 60  # messages when the chat opens
 SHOWN_MAX = 500
 MAX_SEND = 20_000  # characters
-MAX_PHOTOS = 4  # in one message
+MAX_PHOTOS = 4  # in one message, other files included
 MAX_PHOTO = 2_000_000  # bytes of one photo; the page makes them smaller before sending
+MAX_FILE = 10_000_000  # bytes of one other file; OpenClaw reads PDFs up to 10 MB
+MAX_ALL = 18_000_000  # bytes of a message's files: the Gateway takes 25 MiB, as base64
 MAX_SOUND = 180 * 8000  # bytes: three minutes, one byte a sample
 SOUND_PIECE = 32_000
 # The recognizers under ``tools.media``: they hear the whole recording, then answer. One that
@@ -40,7 +42,7 @@ FILES_EAR = "media-understanding"
 WARMING = ("TALK_SESSION_CAPACITY", "talk-catalog-warming")
 DRAIN_S = 15.0  # OpenClaw waits up to 5 s for last words
 HEAR_WAIT_S = 120.0  # a recognizer on this machine may take as long as the recording
-PHOTO_WAIT_S = 60.0  # the Gateway saves photos before it answers
+PHOTO_WAIT_S = 60.0  # the Gateway saves files before it answers
 MAX_SHOWN = 40_000  # characters of one message; longer ones say so
 BEAT_S = 15.0  # an empty line this often: finds out that a phone is gone
 REREAD_S = 0.4  # changes in a row are read once
@@ -50,6 +52,11 @@ _SWITCHED = re.compile(
     r"Model switched from \S+ to \S+(?: \([\w -]+\))?\."
     r"|This turn was routed back to `[^`]+` instead of using the configured backup `[^`]+`\."
     r"|Selected model \S+ restored \(was \S+\)\."
+)
+# Not in a file's name: what paths and Windows use, control characters, and marks that make
+# "gpj.exe" look like "exe.jpg".
+_NOT_IN_NAME = re.compile(
+    r'[\\/:*?"<>|\x00-\x1f\x7f-\x9f\u061c\u200b\u200e\u200f\u2028-\u202e\u2066-\u2069\ufeff]'
 )
 _ID = re.compile(r"[0-9a-f]{32}")
 _SESSION = re.compile(r"[A-Za-z0-9_-]{1,80}")
@@ -114,16 +121,30 @@ def _text(message: dict) -> str:
     return "\n\n".join(t for t in texts if isinstance(t, str) and t.strip())
 
 
-def _files(message: dict, meta: dict) -> tuple[int, int]:
-    """(photos, other files). What came with a message is in ``media``, or in the content."""
-    kinds = [m.get("kind") for m in meta.get("media") or [] if isinstance(m, dict)]
+def _files(message: dict, meta: dict) -> tuple[int, int, list[str]]:
+    """(photos, other files, their names as far as they are known). What came with a message
+    is in ``media``, or in the content."""
+    media = [m for m in meta.get("media") or [] if isinstance(m, dict)]
+    # A picture that did not come from the camera button is known by its name, like a file.
+    own = re.compile(r"photo-\d\.jpg|")
+    kinds = [
+        "file"
+        if m.get("kind") == "image" and not own.fullmatch(str(m.get("fileName") or ""))
+        else m.get("kind")
+        for m in media
+    ]
+    names = [m.get("fileName") for m, kind in zip(media, kinds, strict=True) if kind != "image"]
     content = message.get("content")
     if not kinds and isinstance(content, list):
         seen = ("text", "thinking", "toolCall", "toolUse", "tool_use", "toolResult", "tool_result")
         kinds = [c.get("type") for c in content if isinstance(c, dict)]
         kinds = [k for k in kinds if k not in seen]
     photos = kinds.count("image")
-    return photos, len(kinds) - photos
+    return (
+        photos,
+        len(kinds) - photos,
+        [_NOT_IN_NAME.sub("_", n)[:120] for n in names if isinstance(n, str) and n],
+    )
 
 
 def _switched(m: dict) -> bool:
@@ -148,7 +169,7 @@ def _row(m: object) -> dict | None:
         return None
     if _switched(m):
         return None
-    text, (photos, files) = _text(m), _files(m, meta)
+    text, (photos, files, names) = _text(m), _files(m, meta)
     failed = m.get("stopReason") == "error"
     if not (line or text.strip() or photos or files or failed):
         return None
@@ -167,6 +188,7 @@ def _row(m: object) -> dict | None:
         "cut": len(text) > MAX_SHOWN or meta.get("truncated") is True,
         "photos": photos,
         "files": files,
+        "names": names,
         "failed": failed,
         "at": datetime.fromtimestamp(at / 1000, UTC).isoformat()
         if isinstance(at, int | float) and 0 < at < 4e12
@@ -303,6 +325,29 @@ def _photos(raw: object) -> list[dict]:
     return out
 
 
+def _others(raw: object) -> list[dict]:
+    """Files that are no photos, as they are. The name says what kind it is; the Gateway
+    looks into the file itself too, and saves it under a name of its own."""
+    if not isinstance(raw, list) or len(raw) > MAX_PHOTOS:
+        raise ChatError("bad")
+    out = []
+    for f in raw:
+        name, data = (f.get("name"), f.get("data")) if isinstance(f, dict) else (None, None)
+        try:
+            size = len(base64.b64decode(data, validate=True)) if isinstance(data, str) else 0
+        except ValueError:
+            raise ChatError("bad") from None
+        if not isinstance(name, str) or any("\ud800" <= c <= "\udfff" for c in name):
+            raise ChatError("bad")
+        name = _NOT_IN_NAME.sub("_", name).strip(" .")[-120:] or "檔案"
+        if size > MAX_FILE:
+            raise ChatError("big")
+        if not size:
+            raise ChatError("bad")
+        out.append({"type": "file", "fileName": name, "content": data})
+    return out
+
+
 def send(cfg: SecretaryConfig, body: object) -> dict:
     """Hand one message to the conversation. Raises ChatError with the reason.
 
@@ -315,8 +360,12 @@ def send(cfg: SecretaryConfig, body: object) -> dict:
     mid, text, session = body.get("id"), body.get("text"), body.get("session", "")
     if not isinstance(mid, str) or not _ID.fullmatch(mid):
         raise ChatError("bad")
-    photos = _photos(body.get("photos", []))
-    if not isinstance(text, str) or not (text.strip() or photos):
+    files = _photos(body.get("photos", [])) + _others(body.get("files", []))
+    if len(files) > MAX_PHOTOS:
+        raise ChatError("bad")
+    if sum(len(f["content"]) for f in files) > MAX_ALL * 4 // 3 + 16:
+        raise ChatError("big")
+    if not isinstance(text, str) or not (text.strip() or files):
         raise ChatError("bad")
     if any("\ud800" <= c <= "\udfff" for c in text):
         raise ChatError("bad")  # half a character: cannot be sent as text
@@ -327,12 +376,12 @@ def send(cfg: SecretaryConfig, body: object) -> dict:
     params = {"sessionKey": cfg.panel_chat_session, "message": text, "idempotencyKey": mid}
     if session:
         params["expectedSessionId"] = session
-    if photos:
-        params["attachments"] = photos
-    with _gateway(cfg, wait_s=PHOTO_WAIT_S if photos else 10.0) as gw:
+    if files:
+        params["attachments"] = files
+    with _gateway(cfg, wait_s=PHOTO_WAIT_S if files else 10.0) as gw:
         try:
-            if photos:
-                # OpenClaw shows the model only the file names of photos that wait behind an
+            if files:
+                # OpenClaw shows the model only the names of files that wait behind an
                 # answer (seen with 2026.12.10). The page tries again when it has ended.
                 now = talk(
                     gw.call("chat.history", {"sessionKey": params["sessionKey"], "limit": 1})

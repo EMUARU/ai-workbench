@@ -45,12 +45,14 @@ LOOK = ["等我", "看一下", "紀錄。"]
 class Slow(BaseHTTPRequestHandler):
     calls = 0
     words, gap_s = WORDS, 0.3
+    heard = ""  # the last question, whole
     photos = 0  # in the last question, with what came before it
     look = False  # say something, use a tool, then answer
 
     def do_POST(self):  # noqa: N802
         type(self).calls += 1
         asked = json.loads(self.rfile.read(int(self.headers.get("content-length", 0))))
+        type(self).heard = json.dumps(asked, ensure_ascii=False)
         type(self).photos = json.dumps(asked).count("data:image/jpeg")
         look = self.look and asked["messages"][-1].get("role") != "tool"
         self.send_response(200)
@@ -129,7 +131,7 @@ class Phone:
         return False
 
     def post(self, path: str, body: dict) -> tuple[int, str]:
-        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=20)
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=60)
         head = {"X-Panel": "1", "Content-Type": "application/json"}
         conn.request("POST", f"/api/chat/{path}", json.dumps(body), head)
         res = conn.getresponse()
@@ -143,7 +145,7 @@ def message(text: str, session: str) -> dict:
     return {"id": uuid.uuid4().hex, "text": text, "session": session}
 
 
-def checks(port: int, cfg: SecretaryConfig, reset):
+def checks(port: int, cfg: SecretaryConfig, reset, home: Path):
     """Yields (what must hold, whether it did, detail)."""
     p = Phone(port)
     one = message("第一句", p.talk["session"])
@@ -235,6 +237,24 @@ def checks(port: int, cfg: SecretaryConfig, reset):
     found = f"{replies}, {list(rows().values())}, the model saw {Slow.photos}"
     yield "photos arrive once, not during an answer, and the model sees them", ok, found
 
+    whole = bytes(range(256)) * (chat.MAX_ALL // 2 // 256)
+    files = [
+        {"name": n, "data": base64.b64encode(whole).decode()} for n in ("週報 12%.bin", "b.bin")
+    ]
+    before, start = Slow.calls, time.monotonic()
+    got = q.post("send", message("看檔案", q.talk["session"]) | {"files": files})
+    took = time.monotonic() - start
+    q.until(lambda: Slow.calls == before + 1 and not q.talk["busy"])
+    names = [m["names"] for m in q.talk["messages"] if m["files"]]
+    kept = {f.read_bytes() for f in home.rglob("*.bin")}
+    ok = got == (200, "") and names == [["週報 12%.bin", "b.bin"]] and kept == {whole}
+    told = Slow.heard.count("media/inbound/") + Slow.heard.count("media://inbound/")
+    yield (
+        "18 MB of files arrive whole, the model is told where",
+        ok and told >= 2,
+        (f"{got}, {took:.1f} s, {names}, told {told} times"),
+    )
+
     before = Slow.calls
     tone = bytes(int(127 + 60 * math.sin(i / 3)) for i in range(8000 * 40))
     got = chat.hear(cfg, {"sound": base64.b64encode(tone).decode()})
@@ -308,7 +328,7 @@ def main() -> int:
             def reset() -> None:  # what "new chat" does in OpenClaw's own page
                 lab.rpc("sessions.reset", {"key": cfg.panel_chat_session, "reason": "new"})
 
-            for name, ok, detail in checks(site.server_address[1], cfg, reset):
+            for name, ok, detail in checks(site.server_address[1], cfg, reset, Path(tmp)):
                 failed += not ok
                 print(f"{'ok  ' if ok else 'FAIL'} {name}: {detail}", flush=True)
         finally:
