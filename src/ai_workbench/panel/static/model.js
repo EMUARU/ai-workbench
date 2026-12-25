@@ -41,7 +41,7 @@ export const SIZES = { small: "小", normal: "標準", large: "大" };
 export const QUOTAS = { left: "還剩多少", used: "用了多少" };
 export const STARTS = { home: "小窗", chat: "聊天" };
 export const READS = { off: "不唸", spoken: "我用說的才唸", all: "都唸" };
-export const SECTIONS = { needs: "等你決定", quota: "額度", work: "進行中", promises: "答應的事" };
+export const SECTIONS = { needs: "等你", work: "正在做", promises: "之後", quota: "額度" };
 
 export const DEFAULT_LOOK = {
   palette: "cream",
@@ -52,7 +52,7 @@ export const DEFAULT_LOOK = {
   undo: true,
   read: "off",
   handsfree: false, // what was said goes out without a look at the words
-  order: ["needs", "quota", "work", "promises"],
+  order: ["needs", "work", "promises", "quota"],
   hidden: [],
 };
 
@@ -151,12 +151,53 @@ export function nextExpiry(state, now) {
   return ends.length ? Math.min(...ends) : null;
 }
 
-export function headline(state) {
-  const { ok, items, more = 0 } = state.needs;
-  const count = items.length + more;
+export function headline(state, now) {
+  const { items, more = 0 } = state.needs;
+  const ok = state.needs.ok && state.promises?.ok !== false;
+  const count = items.length + more + tasksOf(state, now).now.length;
   if (!ok) return count ? `至少 ${count} 件事等你，有些讀不到` : "有些紀錄讀不到";
-  return count ? `有 ${count} 件事等你` : "沒有要你決定的事";
+  return count ? `有 ${count} 件事等你` : "現在沒有事等你";
 }
+
+/** The list, by whose turn it is: the owner's own that are due today or late, what the team
+ *  promised, and the rest of the owner's own. */
+export function tasksOf(state, now) {
+  const items = state.promises?.items ?? [];
+  const tonight = new Date(now).setHours(24, 0, 0, 0);
+  const mine = items.filter((t) => !t.platform);
+  const today = (t) => Boolean(t.due) && new Date(t.due).getTime() < tonight;
+  return { now: mine.filter(today), team: items.filter((t) => t.platform), later: mine.filter((t) => !today(t)) };
+}
+
+/** Times to put a thing off to, in the phone's own time: the end of a working day. */
+export function laterTimes(now) {
+  const today = new Date(now);
+  const week = today.getDay(); // 0 is Sunday
+  const at = (n) => new Date(today.getFullYear(), today.getMonth(), today.getDate() + n, 18).toISOString();
+  return [
+    today.getHours() < 17 && ["今天", at(0)],
+    ["明天", at(1)],
+    week >= 1 && week <= 4 && ["星期六", at(6 - week)],
+    ["下星期一", at(week === 0 ? 1 : 8 - week)],
+  ].filter(Boolean).filter(([, t], i, all) => all.findIndex(([, u]) => u === t) === i);
+}
+
+/** The state as it will be after ``change``, so that a tap shows at once. */
+export function withTask(state, { op, id, text, due }) {
+  const { promises } = state;
+  const put = (items) => ({ ...state, promises: { ...promises, items } });
+  if (op === "add") return put([...promises.items, { id, text, due, platform: false }]);
+  if (op === "due") return put(promises.items.map((t) => (t.id === id ? { ...t, due } : t)));
+  return put(promises.items.filter((t) => t.id !== id)); // done or dropped; reopened: the laptop knows it
+}
+
+export const UNCHANGED = {
+  away: "連不到筆電，沒有改到。",
+  gone: "清單裡已經沒有這件事。",
+  long: "太長了，寫短一點。",
+  broken: "清單的檔案現在讀寫不了，沒有改到。",
+  bad: "筆電看不懂這個內容，沒有改到。",
+};
 
 /** What goes on, in one line under the headline. What could not be read is not counted here:
  *  its own part says so. */

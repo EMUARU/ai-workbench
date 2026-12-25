@@ -34,7 +34,7 @@ test("saved settings: bad or old values fall back one by one", () => {
   assert.equal(got.palette, "matcha");
   assert.equal(got.scheme, m.DEFAULT_LOOK.scheme);
   assert.equal(got.size, m.DEFAULT_LOOK.size);
-  assert.deepEqual(got.order, ["work", "needs", "quota", "promises"]); // nothing lost, nothing twice
+  assert.deepEqual(got.order, ["work", "needs", "promises", "quota"]); // nothing lost, nothing twice
   assert.deepEqual(got.hidden, ["quota"]); // what needs the owner cannot be hidden
   assert.equal(m.cleanLook({ palette: "constructor" }).palette, m.DEFAULT_LOOK.palette);
 });
@@ -77,10 +77,34 @@ test("the bar shows the tightest known window", () => {
 test("headline: never 'nothing to do' when something could not be read", () => {
   const s = (needs) => ({ needs });
   assert.equal(m.headline(s({ ok: true, items: [1, 2] })), "有 2 件事等你");
-  assert.equal(m.headline(s({ ok: true, items: [] })), "沒有要你決定的事");
+  assert.equal(m.headline(s({ ok: true, items: [] })), "現在沒有事等你");
+  assert.match(m.headline({ needs: { ok: true, items: [] }, promises: { ok: false, items: [] } }), /讀不到/);
   assert.equal(m.headline(s({ ok: true, items: [1, 2], more: 5 })), "有 7 件事等你");
   assert.match(m.headline(s({ ok: false, items: [] })), /讀不到/);
   assert.match(m.headline(s({ ok: false, items: [1] })), /至少 1 件/);
+});
+
+test("the list by whose turn it is: due today or late waits for the owner, #63", () => {
+  const now = new Date(2026, 11, 25, 10).getTime();
+  const t = (id, due, platform = false) => ({ id, due: due && due.toISOString(), platform });
+  const items = [t("late", new Date(2026, 11, 24)), t("today", new Date(2026, 11, 25, 23, 59)), t("next", new Date(2026, 11, 26)), t("some day", ""), t("team", new Date(2026, 11, 24), true)];
+  const state = { needs: { ok: true, items: [] }, promises: { ok: true, items } };
+  const ids = Object.fromEntries(Object.entries(m.tasksOf(state, now)).map(([k, v]) => [k, v.map((x) => x.id)]));
+  assert.deepEqual(ids, { now: ["late", "today"], team: ["team"], later: ["next", "some day"] });
+  assert.equal(m.headline(state, now), "有 2 件事等你");
+  assert.deepEqual(m.withTask(state, { op: "done", id: "late" }).promises.items.map((x) => x.id), ["today", "next", "some day", "team"]);
+  assert.equal(m.withTask(state, { op: "due", id: "late", due: "" }).promises.items[0].due, "");
+  assert.equal(state.promises.items.length, 5); // the old one stays, to go back to
+});
+
+test("times to put off to are ahead, different, and at the end of a working day", () => {
+  for (let day = 20; day < 28; day++) for (const hour of [0, 9, 16, 17, 23]) {
+    const now = new Date(2026, 11, day, hour, 30).getTime();
+    const times = m.laterTimes(now).map(([word, at]) => [word, new Date(at)]);
+    assert.ok(times.every(([, t]) => t.getTime() > now && t.getHours() === 18), String(times));
+    assert.equal(new Set(times.map(([, t]) => t.getTime())).size, times.length);
+    for (const [word, t] of times) if (word === "星期六") assert.equal(t.getDay(), 6); else if (word === "下星期一") assert.equal(t.getDay(), 1);
+  }
 });
 
 test("what to say in the chat names the exact id and choice", () => {
