@@ -301,7 +301,8 @@ export function openAnswers(answers, outbox, now) {
 
 /** The start of an answer in one line, without its marks. */
 export function gist(text, max = 90) {
-  const line = text.replace(/```[^]*?(```|$)/g, " ").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/^[\s>#|*+-]+|[`*]/gm, "").replace(/\s+/g, " ").trim();
+  // One line needs only the start; a long answer full of "[" would take half a second.
+  const line = text.slice(0, 2000).replace(/```[^]*?(```|$)/g, " ").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/^[\s>#|*+-]+|[`*]/gm, "").replace(/\s+/g, " ").trim();
   const all = [...line];
   return all.length > max ? `${all.slice(0, max).join("")}…` : line;
 }
