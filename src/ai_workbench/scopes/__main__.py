@@ -47,13 +47,13 @@ def _first_json(text: str) -> dict | None:
 
 
 def _live_config(openclaw: str) -> dict:
-    """``openclaw config get`` for the three sections the audit reads.
+    """``openclaw config get`` for the four sections the audit reads.
 
     A section that is simply not set comes back as ``{"ok": false, ...}``; that is
     treated as empty. Any other failure raises, so the audit never passes on no data.
     """
     cfg = {}
-    for key in ("agents", "tools", "memory"):
+    for key in ("agents", "tools", "memory", "plugins"):
         res = subprocess.run(  # noqa: S603 - fixed argv, no shell
             [openclaw, "config", "get", key, "--json"],
             capture_output=True,

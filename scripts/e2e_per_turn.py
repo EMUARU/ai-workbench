@@ -98,6 +98,8 @@ class Lab:
             "OPENCLAW_CONFIG_PATH": str(self.config),
             # The real sign-ins, caches and locks are out of reach.
             **{k: str(root / "home") for k in ("HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA")},
+            "DO_NOT_TRACK": "1",
+            "OPENCLAW_NO_AUTO_UPDATE": "1",
             "PATH": str(Path(node).parent) + os.pathsep + os.environ["PATH"],
         }
         (root / "home").mkdir()

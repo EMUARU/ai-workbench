@@ -29,7 +29,8 @@
 | 分派規則 | `src/ai_workbench/router/` | 依新鮮的額度讀數決定交給哪一家；讀數不明就不自動派；強模型配速並保留給主人 | 指令列可用；每輪對話的 OpenClaw hook 排在 2–3 月 |
 | 額度與花費帳本 | `router/usage.py`、`router/attribution.py` | 整體用量；分開主人自己用的和平台用的；讀不到的直接說讀不到 | 可用；Muse 讀取被拒 |
 | 交付證據 | `router/outcomes.py`、`evals/` | 記錄每件派出的工作結果（通過／重做／升級），重做率高的類型直接交給強模型；評測題格式 | 部分：結果目前手動記錄；以測試判定交付的任務紀錄還沒做（#59，1 月） |
-| 私密／一般分開 | `src/ai_workbench/scopes/` | 兩個 OpenClaw 代理、各自記憶；稽核七條外洩路徑 | 筆電上線、稽核 0 錯誤；隔離驗收（#48）未做 |
+| 私密／一般分開 | `src/ai_workbench/scopes/` | 兩個 OpenClaw 代理、各自記憶；稽核八條外洩路徑 | 筆電上線、稽核 0 錯誤；隔離驗收（#48）未做 |
+| 記憶：一件事一行 | `plugins/facts/` | 主人說過的事一條一行，每則訊息只帶相關的幾條（[facts.md](facts.md)、ADR 0028） | 雲端用真的 OpenClaw 和假模型驗過；筆電未裝 |
 | 祕書 | `src/ai_workbench/secretary/` | 早報、沒新事不花額度、追蹤承諾、預先授權規則、ntfy 推播 | 筆電運行中 |
 | 手機小窗 | `src/ai_workbench/panel/` | 手機上看等你決定的事、額度、工作進度、承諾；只看不改（[ADR 0024](adr/0024-phone-panel-looks-first.md)） | 完成，還沒裝到筆電 |
 | 自我修復 | `src/ai_workbench/doctor/` | 每 5 分鐘健康檢查、分級修復、只把做不到的那一步交給主人 | 筆電運行中 |
