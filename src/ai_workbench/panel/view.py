@@ -216,9 +216,17 @@ def _work(cfg: SecretaryConfig) -> tuple[bool, list[dict]]:
 
 def _promises(cfg: SecretaryConfig) -> tuple[bool, list[dict]]:
     store = CommitmentStore(_there(cfg.commitments_file))
-    known = all(ev.get("op") in ("add", "done", "drop", "snooze") for ev in store._events())
+    known = all(
+        ev.get("op") in ("add", "done", "drop", "snooze", "reopen") for ev in store._events()
+    )
     return known, [
-        {"id": c.id, "text": _clip(c.text), "due": c.due, "platform": c.owner == "platform"}
+        {
+            "id": c.id,
+            "text": _clip(c.text),
+            "due": c.due,
+            "platform": c.owner == "platform",
+            "key": c.key,
+        }
         for c in store.open()
     ]
 
