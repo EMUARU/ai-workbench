@@ -1,0 +1,66 @@
+{
+  "id": "facts",
+  "name": "Facts",
+  "description": "One line per fact, one place per fact; each turn gets only the few that matter",
+  "activation": { "onStartup": true },
+  "contracts": { "tools": ["facts"], "conversationAccess": ["read"] },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["agents"],
+    "properties": {
+      "agents": {
+        "type": "object",
+        "description": "Agent id -> its facts. An agent that is not listed gets no facts and no tool.",
+        "additionalProperties": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["file"],
+          "properties": {
+            "file": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Full path of its facts.md"
+            },
+            "alsoRead": {
+              "type": "array",
+              "items": { "type": "string", "minLength": 1 },
+              "description": "Other facts files it may read, never write"
+            },
+            "private": {
+              "type": "boolean",
+              "description": "true: private facts may be saved here without asking first"
+            }
+          }
+        }
+      },
+      "sessionsFile": {
+        "type": "string",
+        "description": "JSON file: conversation key -> { title, space }. space is a project's name, or 日常"
+      },
+      "links": {
+        "type": "object",
+        "additionalProperties": { "type": "array", "items": { "type": "string" } },
+        "description": "Project -> other projects whose facts it may read"
+      },
+      "maxFacts": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 20,
+        "description": "Per turn (default 5)"
+      },
+      "maxChars": {
+        "type": "integer",
+        "minimum": 100,
+        "maximum": 4000,
+        "description": "Per turn, all facts together (default 600)"
+      },
+      "maxNames": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 6000,
+        "description": "Characters a conversation may start with: all facts if they fit, else their names (default 1500)"
+      }
+    }
+  }
+}

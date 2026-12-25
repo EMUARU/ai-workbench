@@ -191,6 +191,23 @@ def audit(
             )
         )
 
+    # The facts plugin (docs/facts.md) reads files without the agent's file tools.
+    entry = _get(cfg, "plugins", "entries", "facts", default={}) or {}
+    listed = _get(entry, "config", "agents", default={}) if entry.get("enabled") else {}
+    for name, own in (listed or {}).items():
+        reads = [own.get("file", ""), *(own.get("alsoRead") or [])]
+        if name != private:
+            for path in reads:
+                parts = resolve(path, "")
+                if parts is None or _overlap(parts, p_root):
+                    out.append(Finding("error", "facts", f"{name} reads facts at {path}"))
+            if own.get("private"):
+                out.append(Finding("error", "facts", f"{name} saves private facts without asking"))
+        else:
+            parts = resolve(reads[0], "")
+            if parts is None or not _inside(parts, p_root):
+                out.append(Finding("error", "facts", f"private facts are saved at {reads[0]}"))
+
     if local_only:
         model = p.get("model") or {}
         primary = model if isinstance(model, str) else model.get("primary", "")

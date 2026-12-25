@@ -40,6 +40,7 @@ python -m ai_workbench.scopes audit --openclaw D:\AI_Workbench\runtime\node\open
 | `sessions` | 預設 `tools.sessions.visibility = "all"` 且代理互通開著：一般對話能用 `sessions_history`／`sessions_search` 讀私密對話紀錄 | `gateway/config-tools/sessions-and-subagents.md`：「Cross-agent access is on by default」 |
 | `files` | 一般代理的檔案工具能開工作區外的檔案 | `tools.fs.workspaceOnly` |
 | `private-writes` | 私密代理的檔案工具能寫到自己工作區外，例如把私密內容存進一般的 `MEMORY.md`，一般代理就讀得到（反方向的洩漏，2026-12-19 補上） | `tools.fs.workspaceOnly` |
+| `facts` | 事實外掛（[facts.md](facts.md)）讓一般代理讀到私密的事實檔，或把私密的事實存到私密工作區外 | 外掛自己讀檔，不經過代理的檔案工具 |
 | `commands`（警告） | 一般代理能跑指令，指令能讀任何檔案 | 同一個 Windows 使用者下沒有作業系統層級的隔離 |
 | `model`、`embeddings`（只在 `--local-only`） | 私密代理用雲端模型，或向量用預設的 OpenAI | `concepts/memory-search.md`：未設定時向量送 OpenAI |
 

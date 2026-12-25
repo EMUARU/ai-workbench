@@ -24,6 +24,9 @@ MEMORY.md
 SOUL.md
 IDENTITY.md
 DREAMS.md
+facts.md
+!docs/facts.md
+facts-log.jsonl
 memory/
 openclaw-workspace/
 .openclaw/
