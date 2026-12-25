@@ -177,6 +177,7 @@ export function dueWords(due, now) {
 }
 
 export function webLink(text) {
+  if (/\s/.test(text ?? "")) return ""; // an address with words around it is not a link
   try {
     const u = new URL(text);
     return u.protocol === "https:" || u.protocol === "http:" ? u.href : "";

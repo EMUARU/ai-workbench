@@ -98,7 +98,7 @@ test("due words", () => {
 
 test("links open only web addresses", () => {
   assert.equal(m.webLink("https://github.com/x"), "https://github.com/x");
-  for (const bad of ["javascript:alert(1)", "D:\\a\\b.md", "data:text/html,x", "", null]) assert.equal(m.webLink(bad), "");
+  for (const bad of ["javascript:alert(1)", "D:\\a\\b.md", "data:text/html,x", "https://a.example/x 和 a.md", "", null]) assert.equal(m.webLink(bad), "");
 });
 
 test("the next moment a number stops being current", () => {

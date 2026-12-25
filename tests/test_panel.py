@@ -198,10 +198,15 @@ def test_a_result_file_is_named_without_its_folder(cfg, tmp_path):
         (r"D:\work\private\a.md", "a.md"),
         ("/home/x/a.md", "a.md"),
         ("聊天裡", "聊天裡"),
-        (r"結果在 D:\work\private\a.md", "結果在 a.md"),
-        ("file:///D:/work/private/a.md", "a.md"),
-        ("~/private/a.md", "a.md"),
-        ("https://example.com/x 和 /home/x/private/a.md", "https://example.com/x 和 a.md"),
+        (r"結果在 D:\work\private\a.md", "筆電上"),
+        ("file:///D:/work/private/a.md", "筆電上"),
+        ("~/private/a.md", "筆電上"),
+        ("https://example.com/x 和 /home/x/private/a.md", "筆電上"),
+        ("https://example.com/x，檔案在/home/x/private/a.md", "筆電上"),
+        (r"結果在 D:\My Documents\secret client\a.md", "筆電上"),
+        ("A/B 測試報告", "A/B 測試報告"),
+        ("branch claude/foo", "branch claude/foo"),
+        ("見https://example.com/x/y", "見https://example.com/x/y"),
         ("https://example.com/" + "a" * 600, "https://example.com/" + "a" * 600),
     ],
 )
@@ -275,7 +280,11 @@ def test_no_incident_folder_set_is_unknown(cfg):
 
 def test_no_incident_yet_is_a_healthy_laptop(cfg, tmp_path):
     cfg.incident_dir = str(tmp_path / "not-made-yet")  # doctor makes it with the first one
-    assert view.snapshot(cfg, NOW)["platform"] == {"ok": True, "items": [], "more": 0}
+    assert view.snapshot(cfg, NOW)["platform"] == {
+        "ok": True,
+        "items": [{"text": "還沒有故障紀錄"}],
+        "more": 0,
+    }
 
 
 def test_lines_the_readers_skip_are_said(cfg):

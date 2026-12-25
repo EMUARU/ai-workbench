@@ -30,7 +30,8 @@ from ai_workbench.secretary.work import Snapshot, WorkStore
 VERSION = 1  # of the snapshot's shape; a phone drops a saved copy of another version
 MAX_ITEMS = 30
 MAX_TEXT = 400
-_SLASH = re.compile(r"[\\/]")
+_URL = re.compile(r"https?://[!-~]+")  # stops at a space or a Chinese character
+_PATH = re.compile(r"[A-Za-z]:[\\/]|\\\\|~[\\/]|file:|(?:^|[^A-Za-z0-9])/[A-Za-z0-9_.]", re.I)
 WINDOW_ORDER = ("5h", "daily", "weekly", "monthly")
 
 
@@ -178,15 +179,14 @@ def _needs(cfg: SecretaryConfig) -> tuple[bool, list[dict]]:
 
 
 def _where(text: str) -> str:
-    """Web addresses whole, files by their name only: folders stay on the laptop."""
-    if _web(text):
-        return text
+    """Where a result is, without the laptop's folders: a web address whole, a file by its
+    name, other words as they are. Words with a full path inside are not taken apart (a
+    path may hold spaces, so where it ends is a guess): they become "on the laptop"."""
     if ntpath.isabs(text) or posixpath.isabs(text):
         return _clip(PureWindowsPath(text).name)  # splits on both kinds of slash
-    words = (
-        w if _web(w) or not _SLASH.search(w) else PureWindowsPath(w).name for w in text.split()
-    )
-    return _clip(" ".join(words))
+    if _URL.fullmatch(text):
+        return text  # not clipped: half an address opens nothing
+    return "筆電上" if _PATH.search(_URL.sub(" ", text)) else _clip(text)
 
 
 def _work(cfg: SecretaryConfig) -> tuple[bool, list[dict]]:
@@ -219,7 +219,9 @@ def _promises(cfg: SecretaryConfig) -> tuple[bool, list[dict]]:
 def _platform(cfg: SecretaryConfig, now: datetime) -> tuple[bool, list[dict]]:
     folder = Path(cfg.incident_dir)
     if not cfg.incident_dir or not folder.parent.is_dir():
-        return False, []  # doctor makes the folder itself with its first incident
+        return False, []
+    if not folder.is_dir():  # doctor makes it with the first incident; or it is a typo
+        return True, [{"text": "還沒有故障紀錄"}]
     dated = True  # sources.platform skips an incident whose time it cannot read
     for path in sorted(folder.glob("*.jsonl"))[-2:]:
         for line in path.read_text(encoding="utf-8").splitlines():
