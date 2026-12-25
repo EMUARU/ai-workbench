@@ -111,6 +111,8 @@ def steps(v: Version, on: set[str]):
         yield replace(v, outside=False, scanned=False, tried=False)
     if v.others:
         yield replace(v, others=v.others - 1)  # another one leaves the shelf
+    if v.others + (v.stage == "active") < CAP or "cap" not in on and v.others <= CAP:
+        yield replace(v, others=v.others + 1)  # another one arrives
     may = (
         v.stage != "active"
         and (v.scanned or "scan" not in on)
@@ -163,8 +165,18 @@ def test_thirty_days_is_too_short_for_monthly_work(every_days, flat, ours):
 
 
 def test_replay_rarely_refuses_a_good_change():
-    refused = 1 - (1 - 0.1**2) ** 6
-    assert refused == pytest.approx(0.059, abs=0.001)
+    refused = 1 - (1 - 0.1**2) ** 5
+    assert refused == pytest.approx(0.049, abs=0.001)
+    # An edit that changes nothing: the old version fails again, the new one passes twice.
+    assert max(p**2 * (1 - p) for p in (i / 300 for i in range(301))) <= 4 / 27 + 1e-12
     slips_through = 1 - 0.8**2  # a case that fell to 20%
     assert slips_through == pytest.approx(0.36)
     assert 52 * 9 / 256 < 1.9  # useless skills let in per year, at one trial a week
+
+
+@pytest.mark.parametrize(("calls", "warm", "cold"), [(20, 5_700, 21_400), (5, 20_000, 82_500)])
+def test_when_a_subagent_pays_for_itself(calls, warm, cold):
+    fixed, result, cached, output = 34_750, 1_000, 0.1, 5
+    for price, threshold in ((cached, warm), (1, cold)):
+        read = result + (price * fixed + (output + 1) * result) / (cached * calls)
+        assert read == pytest.approx(threshold, rel=0.01)

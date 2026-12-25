@@ -33,16 +33,18 @@ The platform can now add skills, plugins, MCP servers, hooks and subagents from 
 
 2. **A skill starts from a need, not from a catalogue.** The trigger is the same kind of work three times, or one failure that a procedure would have prevented. Then, in this order: what we have, what OpenClaw ships, a public one, our own. From a public skill we **take the idea and write our own text**. A copied file is the exception: official publisher, fixed version, every file read, no hidden or binary files.
 
-3. **A skill stays only if it proves itself.** Four real tasks, each once with and once without it, judged by a check written beforehand. It stays when it passes at least three more than without. A skill that does nothing gets through at most 3.5% of the time. One trial a week at most, dispatched by the router like other platform work. Skills that only save tokens must keep every pass and use fewer tokens in total. When a skill leaves again: 0030.
+3. **A skill stays only if it proves itself.** Four real tasks, each once with and once without it, judged by a check written beforehand. It stays when it passes at least three more than without. A skill that does nothing gets through at most 3.5% of the time. One trial a week at most, dispatched by the router like other platform work. A skill that is only meant to save tokens is declared so beforehand, and must use at least 20% less on all four tasks and lose no pass; one that does nothing gets through at most 1 time in 16. When a skill leaves again: 0030.
 
 4. **Four gates, because each one alone can be walked around.**
 
    | Gate | Stops | Does not stop |
    | --- | --- | --- |
-   | `security.installPolicy` calls our scan | An unapproved install or update | A file written straight into the folder |
+   | `security.installPolicy` compares with the hash in the registry, then runs our scan | An install or update whose content was not approved | A file written straight into the folder |
    | Allowlist per agent | A new name in the folder | A file that takes an approved name; a learned skill |
    | Hash of every approved skill, compared by the doctor | Nothing; it notices any changed or extra file, learned ones too | |
    | Skill Workshop on `propose` | Lessons learned in the background taking effect unread | A skill the agent saves during a turn |
+
+   The doctor looks in every folder OpenClaw reads for that agent (listed in the proof), the learned-skills folder too. Coding agents that run outside OpenClaw do not pass these gates; they see only what is in the repository, which is reviewed.
 
    Skills the platform learns are drafts and pass decision 3 like any other ([0030](0030-skills-that-learn.md)). Risk levels and who approves stay as in [skills/README.md](../../skills/README.md).
 
@@ -64,14 +66,14 @@ The platform can now add skills, plugins, MCP servers, hooks and subagents from 
 | Next | Install policy, hashes in the registry, the doctor's comparison, finding skills | the memory and skills work already under way |
 | Then, on the laptop, with a backup | Workshop to `propose`, the allowlist, measuring the tools really sent | laptop |
 | January | First trial of decision 3: one skill for work the owner really repeats | team |
-| Every month | Switch off what was not used; one line to the owner | chief |
+| Every month | Switch off what is due by the rule in 0030; one line to the owner | chief |
 
 `skills/team-mode` predates 0018 and is rewritten with #80; until then it stays off the allowlist.
 
 ## Stop rules
 
 - Three trials in a row without a skill that stays: stop looking for skills and only write them after a failure.
-- Any skill found that nobody approved: the agent's skills are switched off until it is explained.
+- A skill file that nobody approved is moved out of the folder, and the doctor checks that the agent no longer sees it. If the agent saved it itself during a turn, it becomes a draft and work goes on. If its origin is unknown or it comes back, no skill is used until that is explained. An allowlist or a disabled plugin is not enough: a learned skill passes both.
 - A runtime ships signed, pinned skills with an audit we can read: use that and drop our own gate.
 
 ## Consequences

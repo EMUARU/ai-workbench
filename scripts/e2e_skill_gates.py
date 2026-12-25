@@ -34,6 +34,10 @@ def checks(lab: Lab):
     def info(name: str) -> dict:
         return json.loads(lab.cli("skills", "info", name, "--agent", "main", "--json"))
 
+    def seen(name: str) -> bool:
+        listed = json.loads(lab.cli("skills", "check", "--agent", "main", "--json"))
+        return name in json.dumps(listed)
+
     before = info(APPROVED)
     yield "an approved skill is seen", before["modelVisible"] and before["bundled"]
     add(workspace, "new-name")
@@ -46,6 +50,13 @@ def checks(lab: Lab):
     )
     add(learned, "learned")
     yield "a learned skill is seen though it is not on the list", info("learned")["modelVisible"]
+
+    config = json.loads(lab.config.read_text(encoding="utf-8"))
+    config["plugins"] = {"entries": {"skill-workshop": {"enabled": False}}}
+    lab.config.write_text(json.dumps(config), encoding="utf-8")
+    yield "and still with the plugin disabled", info("learned")["modelVisible"]
+    (learned / "learned").rename(lab.root / "moved-out")
+    yield "a learned skill that is moved out is gone", not seen("learned")
 
     source = lab.root / "source"
     add(source, "refused")
