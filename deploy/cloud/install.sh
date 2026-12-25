@@ -36,8 +36,9 @@ ufw allow in on tailscale0 >/dev/null
 [ -e /var/lib/aiw-joined ] || ufw limit 22/tcp >/dev/null
 ufw --force enable >/dev/null
 
-if [ -z "${AIW_NO_SWAP:-}" ] && [ ! -e /swapfile ]; then
+if [ -z "${AIW_NO_SWAP:-}" ] && ! grep -q "^/swapfile " /etc/fstab; then  # fstab 最後才寫，寫了才算做完
   log "2 GB 交換空間"
+  swapoff /swapfile 2>/dev/null || true
   fallocate -l 2G /swapfile
   chmod 600 /swapfile
   mkswap /swapfile >/dev/null
@@ -64,9 +65,10 @@ if [ "$(/opt/node/bin/node -v 2>/dev/null)" != "v$NODE_VERSION" ]; then
   curl -fsSL -o "$tmp/node.tar.xz" \
     "https://nodejs.org/dist/v$NODE_VERSION/node-v$NODE_VERSION-linux-x64.tar.xz"
   echo "$NODE_SHA256  $tmp/node.tar.xz" | sha256sum -c --quiet
-  rm -rf /opt/node
-  mkdir /opt/node
-  tar -xJf "$tmp/node.tar.xz" -C /opt/node --strip-components 1 --no-same-owner
+  rm -rf /opt/node /opt/node.new
+  mkdir /opt/node.new
+  tar -xJf "$tmp/node.tar.xz" -C /opt/node.new --strip-components 1 --no-same-owner
+  mv /opt/node.new /opt/node  # 整包解完才換上，中途斷掉重跑會重裝
   rm -rf "$tmp"
 fi
 
@@ -82,7 +84,7 @@ if ! command -v tailscale >/dev/null; then
 fi
 
 log "祕書"
-[ -x /opt/aiw-venv/bin/python ] || python3 -m venv /opt/aiw-venv
+[ -x /opt/aiw-venv/bin/pip ] || python3 -m venv /opt/aiw-venv
 /opt/aiw-venv/bin/pip install --quiet "$AIW_REPO"
 install -m 755 "$here/units/secretary.sh" /usr/local/bin/secretary
 as_user mkdir -p data/config data/secretary data/work-backups .config/systemd/user

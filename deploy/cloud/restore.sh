@@ -16,6 +16,7 @@ old=$AIW_HOME/before-restore-$(date +%Y%m%d-%H%M%S)
 units=(aiw-health.timer aiw-backup.timer aiw-health.service aiw-backup.service
   aiw-secretary.service openclaw-gateway.service)
 swapping=
+stopped=
 work=
 
 die() { echo "$1，什麼都沒改" >&2; exit 1; }
@@ -45,8 +46,9 @@ finish() {
       exit 1
     }
     as_user rmdir "$old" || true
-    systemctl restart --no-block aiw-join.service
   fi
+  # 換好之後才被打斷（例如 SSH 斷線）也一樣：服務停過就要再啟動
+  [ -z "$stopped" ] || systemctl restart --no-block aiw-join.service
   [ -z "$work" ] || as_user rm -rf "$work"
   exit "$code"
 }
@@ -82,6 +84,7 @@ lines=$work/data/secretary/work-export.jsonl
 
 as_user mkdir "$old" || die "建不了 $old"
 swapping=1  # 從這裡開始，中途停下來都由 finish 換回去、重新啟動服務
+stopped=1
 systemctl stop aiw-join.service
 as_user systemctl --user stop "${units[@]}" 2>/dev/null || true  # 新主機上可能還沒有這些服務
 for unit in "${units[@]}"; do
@@ -99,3 +102,4 @@ as_user /opt/aiw-venv/bin/python "$here/compare_records.py" "$old/data" "$AIW_HO
   log "舊的紀錄讀不出來，請對照手機推播和聊天"
 quiet as_user openclaw doctor --non-interactive || log "openclaw doctor 有話要說，請看 openclaw doctor"
 systemctl restart aiw-join.service
+stopped=

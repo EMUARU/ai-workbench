@@ -39,7 +39,15 @@
 
 ```bash
 python deploy/cloud/render.py --ref <main 上審過的完整 commit> > user-data.yaml   # 含推播頻道，不進公開 repo
-ssh-keygen -t ed25519 -f ~/.ssh/aiw_cloud                                           # 在筆電，公鑰給主人
+ssh-keygen -t ed25519 -f ~/.ssh/aiw_cloud                                           # 在筆電，密碼留空，公鑰給主人
+```
+
+筆電的 `~/.ssh/config` 加這段，之後的 `ssh`、`scp` 和自動抓備份才會用這把金鑰：
+
+```text
+Host aiw-cloud
+  IdentityFile ~/.ssh/aiw_cloud
+  IdentitiesOnly yes
 ```
 
 主機好了之後，從筆電：
@@ -47,7 +55,7 @@ ssh-keygen -t ed25519 -f ~/.ssh/aiw_cloud                                       
 1. `ssh root@aiw-cloud` 連得到；公開 IP 的 22 埠連不到。
 2. 在雲端 `curl -m 5 http://<筆電的 Tailscale IP>:18789/` 和筆電的 `https://…ts.net/` 都要**連不到**。連得到就是第 1 步的規則沒生效，先停下來修。
 3. `openclaw security audit` 沒有嚴重問題；`free -m` 記一次閒置、一次聊天中的記憶體。
-4. 筆電抓備份：`scripts\windows\pull-cloud-backup.ps1 -Install`，看到「已有最新的備份」。
+4. 先做第一包備份：`ssh aiw@aiw-cloud /opt/ai-workbench/deploy/cloud/backup.sh`。再讓筆電每天抓：`scripts\windows\pull-cloud-backup.ps1 -Install`，看到「已有最新的備份」。
 5. 筆電關機，手機問一件事、交辦一件事，再打開筆電，確認兩邊的 `secretary work list` 沒有重複。
 
 ## 平常
@@ -64,7 +72,7 @@ ssh-keygen -t ed25519 -f ~/.ssh/aiw_cloud                                       
 
 ## 還原
 
-同一台，或用**同一段文字**重開一台新的（推播頻道才會一樣；先刪掉舊的，**不要讓兩台用同一份備份同時跑**）：
+同一台，或用**同一段文字**重開一台新的（推播頻道才會一樣；**不要讓兩台用同一份備份同時跑**）。重開新的之前，在 DigitalOcean 刪掉舊主機、在 Tailscale 後台刪掉舊的 `aiw-cloud`（不然新的會拿到別的名字），筆電跑 `ssh-keygen -R aiw-cloud`。然後：
 
 ```bash
 scp -r <筆電上的 aiw-日期-時間> aiw@aiw-cloud:
@@ -100,6 +108,6 @@ ssh root@aiw-cloud /opt/ai-workbench/deploy/cloud/restore.sh /home/aiw/<aiw-日�
 - **備份與還原**：壞掉的備份會被拒絕；還原後對話設定、筆記、承諾、工作、三個排程都在。Codex 外掛不在備份裡，還原後約 3 分鐘內自己重裝。
 - **記憶體**（一次量測）：閒置時所有程式合計 1.26 GB，裝了 Codex 外掛是 1.43 GB。2 GB 主機加 2 GB swap 放得下，但不寬裕。
 
-**還沒驗證**（等主機開了才能做）：真的 DigitalOcean 與 cloud-init、真的 Tailscale 登入與規則、手機收到推播、從機房 IP 登入 ChatGPT、實際對話時的記憶體。對話時若記憶體不夠，下一級是 4 GB，含備份 US$28.80／月，超過核准的 US$22，要先問主人。Windows 的備份抓取程式也還沒在筆電跑過。
+**還沒驗證**（等主機開了才能做）：真的 DigitalOcean 與 cloud-init、真的 Tailscale 登入與規則、手機收到推播、從機房 IP 登入 ChatGPT、實際對話時的記憶體。對話時若記憶體不夠，下一級是 4 GB，含備份 US$28.80／月，超過核准的 US$22，要先問主人。筆電的備份抓取程式在 PowerShell 5.1 用假的連線測過，還沒連過真的主機。
 
 來源（2026-12-22 查）：[DigitalOcean 價格](https://www.digitalocean.com/pricing/droplets)、[計費方式](https://docs.digitalocean.com/products/droplets/details/pricing/)、[備份價格](https://docs.digitalocean.com/products/backups/details/pricing/)、[稅](https://docs.digitalocean.com/platform/billing/taxes/)；OpenClaw 2026.12.10 內附文件 `install/digitalocean.md`、`vps.md`、`gateway/tailscale.md`、`install/backups.md`。

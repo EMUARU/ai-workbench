@@ -32,6 +32,7 @@ This is a claim about two hosts, not about running a task exactly once. It does 
 
 - The owner has two chat histories for a month. Asking the cloud about a laptop task gets "I cannot see that here".
 - The ChatGPT quota is shared. The laptop reads it; the cloud does not, so with the laptop off nobody warns at 80%.
+- The agent runs as `aiw`, without sudo, but `aiw` is the Tailscale operator so that OpenClaw can manage its own address. An operator can change how the host joins Tailscale, which may be enough to take over the whole host. So `aiw` limits accidents, not a determined attacker. What protects the owner is that the host cannot reach the laptop and holds no private data.
 - If the trial succeeds and the cloud becomes the main window, moving the record needs its own design.
 
 ## Alternatives rejected

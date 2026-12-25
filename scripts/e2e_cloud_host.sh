@@ -26,6 +26,7 @@ in_box() { docker exec "$box" bash -c "$1"; }
 ok() { echo "ok   $1"; }
 must() { if in_box "$2" >/dev/null 2>&1; then ok "$1"; else echo "FAIL $1"; in_box 'journalctl -u aiw-join -n 30 --no-pager' || true; exit 1; fi; }
 
+in_box 'for i in $(seq 60); do systemctl list-units >/dev/null 2>&1 && exit; sleep 1; done; exit 1'  # 等 systemd 準備好
 docker exec -i $box bash -c "umask 022; mkdir -p /opt/ai-workbench /etc/ai-workbench /fake"
 tar -C "$root" -c deploy src pyproject.toml README.md LICENSE config | docker exec -i $box tar -xm -C /opt/ai-workbench --no-same-owner
 [ -z "${E2E_CA:-}" ] || docker exec -i $box tee /fake/ca.crt <"$E2E_CA" >/dev/null
@@ -131,13 +132,16 @@ must "不會用 root 的身分讀備份指到的檔案" "$refused"
 # 讓最後一步的搬移失敗：兩個資料夾都要換回原樣
 in_box "printf '%s\n' '#!/bin/sh' 'case \"\$*\" in */data\ /home/aiw/data) [ -e /home/aiw/.no-mv ] && rm /home/aiw/.no-mv && exit 1;; esac' 'exec /usr/bin/mv \"\$@\"' >/usr/local/bin/mv; chmod 755 /usr/local/bin/mv; $u touch /home/aiw/.no-mv /home/aiw/data/舊的"
 must "搬到一半失敗會換回原樣" "! $restore $last && [ ! -e /home/aiw/.no-mv ] && [ \"\$(cat /home/aiw/.openclaw/openclaw.json)\" = 壞掉 ] && [ -e /home/aiw/data/舊的 ] && ! ls -d /home/aiw/before-restore-* /home/aiw/restore-*"
-in_box "rm /usr/local/bin/mv; $restore $last"
+# 真的還原一次，並在換好之後、服務重新啟動之前打斷它（像 SSH 斷線）：下面的檢查要照樣全過
+in_box "rm /usr/local/bin/mv; printf '%s\n' '#!/bin/sh' '[ \"\$1\" != doctor ] || { touch /home/aiw/.at-doctor; sleep 5; }' 'exec /opt/openclaw/bin/openclaw \"\$@\"' >/opt/node/bin/openclaw; chmod 755 /opt/node/bin/openclaw"
+must "換好之後被打斷，會用失敗結束" "$restore $last & p=\$!; until [ -e /home/aiw/.at-doctor ]; do sleep 1; done; kill -HUP \$p; ! wait \$p"
+in_box 'rm /opt/node/bin/openclaw /home/aiw/.at-doctor'
 must "還原後 Gateway 起得來" "$ready; curl -fs http://127.0.0.1:18789/readyz"
 must "記事回來了" 'grep -q 雲端筆記 /home/aiw/.openclaw/workspace/note.txt'
 must "承諾和工作回來了" "$u secretary commit list | grep -q 雲端承諾 && $u secretary work list | grep -q 雲端工作"
 must "設定回來了" "[ \$($key) = $token ]"
 must "還原後三個排程還是各一個" "[ \$($u openclaw automations list --all --json | grep -c '\"name\": \"祕書') = 3 ]"
-must "還原後祕書在跑" "$u systemctl --user is-active aiw-secretary"
+must "還原後祕書、健康檢查、備份都在跑" "for i in \$(seq 60); do [ \$(systemctl show -P ActiveState aiw-join) = inactive ] && break; sleep 5; done; for s in aiw-secretary.service aiw-health.timer aiw-backup.timer; do $u systemctl --user is-active \$s || exit 1; done"
 
 sleep 60
 echo "閒置 1 分鐘後的記憶體（MiB，上限 2048）："
