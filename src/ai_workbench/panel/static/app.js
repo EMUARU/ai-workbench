@@ -383,7 +383,6 @@ function start() {
   $("peek").addEventListener("click", () => goTo("chat"));
   $("send").addEventListener("click", () => {
     const { act } = $("send").dataset;
-    chat.wake();
     if (act === "stop") chat.stop();
     else if (act !== "send") chat.speak(act);
     else if (chat.submit()) goTo("chat");
@@ -412,7 +411,7 @@ async function keepPage() {
   const had = Boolean(navigator.serviceWorker.controller);
   const swapped = () => {
     if (!had) return;
-    if (chat.speaking()) return void setTimeout(swapped, 1000); // a recording would be lost
+    if (chat.speaking()) return void setTimeout(swapped, 1000); // a recording, or the rest of an answer, would be lost
     const busy = sheet.open ? [sheet, "close"] : document.activeElement === $("say") ? [$("say"), "blur"] : null;
     if (busy) busy[0].addEventListener(busy[1], swapped, { once: true });
     else location.reload();

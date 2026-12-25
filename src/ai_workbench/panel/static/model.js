@@ -351,35 +351,47 @@ export function aloud(text) {
     .replace(/(^[ \t]*\|.*(\n|$))+/gm, "表格在畫面上。\n")
     .replace(/\[([^\]\n]{1,300})\]\([^)\s]{1,2000}\)/g, "$1")
     .replace(/https?:\/\/[^\s<>"'）」』】，。、；！？]+/g, "連結")
-    .replace(/^[ \t]*([#>*+-]+[ \t]+)+|[`*]/gm, "");
+    .replace(/^[ \t]*([#>*+-]+[ \t]+)+|`/gm, "")
+    .replace(/\*\*([^*\n]+)\*\*/g, "$1")
+    .replace(/(^|[^\w*])\*([^*\s][^*\n]*)\*(?![\w*])/gm, "$1$2");
   const pieces = [];
   let left = ALOUD;
-  let rest = text.length > 4000;
-  for (const part of words.match(/[^。！？；!?\n]+[。！？；!?]*/g) ?? []) {
-    const all = [...part.trim()];
+  // A sentence ends at a mark, a line, or a dot before a space: "3.5" is one number.
+  for (const part of words.match(/(?:[^。！？；!?\n.]|\.(?!\s|$))+[。！？；!?.]*/g) ?? []) {
     if (!/[\p{L}\p{N}]/u.test(part)) continue;
-    if (all.length > left) {
-      rest = true;
-      break;
+    for (const piece of breaths(part.trim())) {
+      left -= [...piece].length;
+      if (left < 0) return [...pieces, "後面在畫面上。"];
+      pieces.push(piece);
     }
-    left -= all.length;
-    for (let i = 0; i < all.length; i += BREATH) pieces.push(all.slice(i, i + BREATH).join(""));
   }
-  if (rest) pieces.push("後面在畫面上。");
-  return pieces;
+  return text.length > 4000 ? [...pieces, "後面在畫面上。"] : pieces;
 }
 
-/** The voice for Chinese that speaks on the phone itself, or null: others send the words away. */
+/** A sentence in pieces of one breath, cut after a comma or a space where there is one. */
+function breaths(sentence) {
+  const out = [];
+  let all = [...sentence];
+  while (all.length > BREATH) {
+    const at = all.slice(0, BREATH).findLastIndex((c) => /[，、：,\s]/.test(c)) + 1 || BREATH;
+    out.push(all.slice(0, at).join("").trim());
+    all = all.slice(at);
+  }
+  return [...out, all.join("").trim()].filter(Boolean);
+}
+
+/** The voice for Chinese that speaks on the phone itself, or null: others send the words
+ *  away. Taiwan's first; Cantonese only if there is nothing else. */
 export function voiceOf(voices) {
-  const mine = voices.filter((v) => v.localService && /^(zh|cmn)/i.test(v.lang));
-  return mine.find((v) => /TW|Hant/i.test(v.lang)) ?? mine[0] ?? null;
+  const rank = ({ lang }) => (/TW/i.test(lang) ? 0 : /HK|MO|yue/i.test(lang) ? 2 : 1);
+  return voices.filter((v) => v.localService && /^(zh|cmn)/i.test(v.lang)).sort((a, b) => rank(a) - rank(b))[0] ?? null;
 }
 
-/** What was said after the message ``last``. Older words that load later are not new, and
- *  without a known place nothing is. */
-export function saidAfter(messages, last) {
-  const at = messages.findLastIndex((m) => m.id && m.id === last);
-  return at < 0 ? [] : messages.slice(at + 1).filter((m) => m.who === "them" && m.text.trim());
+/** What the other side said that is not in ``known`` (ids). Older words that load later stand
+ *  before all that is known, so they are not new; with nothing known in sight, nothing is. */
+export function saidSince(messages, known) {
+  const at = messages.findIndex((m) => known.has(m.id));
+  return at < 0 ? [] : messages.slice(at).filter((m) => m.who === "them" && m.id && !known.has(m.id) && m.text.trim());
 }
 
 /** A line with the time where the conversation paused for half an hour. */

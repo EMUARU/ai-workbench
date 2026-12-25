@@ -145,51 +145,94 @@ export function makeVoice({ hear, done, failed, changed }) {
   };
 }
 
-/** Reads answers with the phone's own voice. ``changed`` is called when it starts and ends. */
-export function makeReader({ changed }) {
+const UNREAD = {
+  none: "這支手機沒有自己的中文聲音，不能唸。",
+  tap: "碰一下畫面就開始唸。",
+  stuck: "剛才沒唸出來。碰一下畫面，下一句再試。",
+};
+
+/** Reads answers with the phone's own voice, one piece at a time. ``changed`` is called when
+ *  it starts and ends, ``failed`` with what to tell the owner. */
+export function makeReader({ changed, failed }) {
   const mouth = window.speechSynthesis;
   mouth?.getVoices(); // asks for the list: some phones hand it over only a moment later
-  let waiting = 0; // pieces not finished yet
-  let turn = 0;
+  let todo = []; // pieces, the first one is being read
+  let now = null; // the utterance: some phones forget one that nobody holds, and never end it
+  let allowed = false; // phones let a page speak only once it was tapped
+  let timer = 0;
+  let looked = 0;
 
-  function quiet() {
-    if (!waiting) return;
-    turn++;
-    waiting = 0;
-    mouth.cancel();
-    changed();
+  function hush() {
+    clearTimeout(timer);
+    if (now) {
+      now = null; // first: what it reports from here on does not count
+      mouth.cancel();
+    }
   }
 
-  /** False: this phone has no Chinese voice of its own. */
-  function read(text) {
-    const voice = mouth && voiceOf(mouth.getVoices());
-    if (!voice) return false;
-    const mine = turn;
-    for (const piece of aloud(text)) {
-      const u = new SpeechSynthesisUtterance(piece);
-      u.voice = voice;
-      u.lang = voice.lang;
-      u.onend = u.onerror = () => {
-        if (mine !== turn) return;
-        waiting--;
-        if (!waiting) changed();
-      };
-      waiting++;
-      mouth.speak(u);
-    }
-    changed();
-    return true;
+  function quiet() {
+    const was = todo.length;
+    todo = [];
+    hush();
+    if (was) changed();
+  }
+
+  function fail(why) {
+    if (why === "stuck") allowed = false;
+    quiet();
+    failed(UNREAD[why]);
+  }
+
+  function say(text, voice, ended) {
+    hush();
+    const u = (now = new SpeechSynthesisUtterance(text));
+    u.voice = voice;
+    u.lang = voice.lang;
+    u.onend = () => u === now && ended();
+    u.onerror = (e) => u === now && (e.error === "not-allowed" ? fail("stuck") : ended());
+    mouth.speak(u);
+    return u;
+  }
+
+  function next() {
+    clearTimeout(timer);
+    if (!todo.length || !allowed) return;
+    const voices = mouth.getVoices();
+    if (!voices.length && looked++ < 12) return void (timer = setTimeout(next, 250));
+    const voice = voiceOf(voices);
+    if (!voice) return fail("none");
+    const text = todo[0];
+    say(text, voice, () => {
+      now = null;
+      todo.shift();
+      if (todo.length) next();
+      else changed();
+    });
+    // Not every phone tells when it could not speak, or when it is done.
+    timer = setTimeout(() => fail("stuck"), 10_000 + 700 * text.length);
   }
 
   return {
-    read, quiet,
-    reading: () => waiting > 0,
-    /** Within a tap: iPhones let a page speak later only if it spoke in one. */
+    quiet,
+    reading: () => todo.length > 0,
+    read(text) {
+      const first = !todo.length;
+      todo.push(...aloud(text));
+      if (!first || !todo.length) return;
+      looked = 0;
+      if (!mouth) return fail("none");
+      if (allowed) next();
+      else failed(UNREAD.tap);
+      changed();
+    },
+    /** Within a tap. An iPhone wants something spoken in it, so without words it is silence. */
     wake() {
-      if (!mouth || waiting) return;
-      const u = new SpeechSynthesisUtterance(" ");
-      u.volume = 0;
-      mouth.speak(u);
+      if (!mouth || allowed) return;
+      const voice = voiceOf(mouth.getVoices());
+      if (!voice && !todo.length) return;
+      allowed = true;
+      if (todo.length) next();
+      else say(" ", voice, () => (now = null)).volume = 0;
     },
   };
 }

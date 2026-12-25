@@ -2,7 +2,7 @@
 // Rules without a page are in model.js; what holds and why is in docs/panel.md.
 import { base64, makePhotos, shrink } from "./photos.js";
 import { makeReader, makeVoice } from "./voice.js";
-import { saidAfter, UNHEARD, HEAR_MAX_S, MAX_PHOTOS, MAX_SEND, UNDO_MS, UNSEEN_MS, WHY, afterTry, again, ago, askOld, blocks, cleanOutbox, clock, delivered, gist, inline, missing, nextToSend, openAnswers, paused, sayLine } from "./model.js";
+import { saidSince, UNHEARD, HEAR_MAX_S, MAX_PHOTOS, MAX_SEND, UNDO_MS, UNSEEN_MS, WHY, afterTry, again, ago, askOld, blocks, cleanOutbox, clock, delivered, gist, inline, missing, nextToSend, openAnswers, paused, sayLine } from "./model.js";
 
 const KEYS = { outbox: "panel-outbox", draft: "panel-draft", shots: "panel-shots", talk: "panel-talk", answers: "panel-answers", seen: "panel-seen" };
 const KEEP = 40; // messages in the copy for offline
@@ -28,10 +28,11 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
   let undoable = true;
   let mouth = false; // the laptop turns speech into words
   let handsfree = false;
-  let reads = "off"; // which answers are read aloud
+  let reads = null; // which answers are read aloud; null: just opened
   let dictated = false; // the box holds words that were spoken
   let byVoice = false; // the last message was
-  let lastRead = null; // the message up to which everything was read or is old
+  let heardOf = null; // ids of the messages that were read or are old; null: not known yet
+  let held = false; // something may wait to be read until the microphone is off
   let talkAt = 0; // from when on the button opens the microphone
   let chief = "總管";
   let source = null;
@@ -88,8 +89,7 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
     hush();
     era++;
     voice.cancel();
-    reader.quiet();
-    lastRead = null;
+    stopReading();
     on = false;
     talk = null;
     outbox = [];
@@ -167,11 +167,25 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
   /** Reads what the chief said since the last picture. Nothing old: not when the page opens,
    *  comes back to the front, or loads earlier words. */
   function readNew() {
-    const last = talk.messages.findLast((m) => m.id)?.id ?? "";
-    const fresh = lastRead === null ? [] : saidAfter(talk.messages, lastRead);
-    lastRead = last;
-    if (reads === "off" || (reads === "spoken" && !byVoice) || voice.state()) return;
-    if (!fresh.every((m) => reader.read(m.text))) tell("這支手機沒有自己的中文聲音，不能唸。");
+    held = heardOf !== null && ["opening", "on"].includes(voice.state()); // the microphone would hear it
+    if (held) return;
+    const fresh = heardOf ? saidSince(talk.messages, heardOf) : [];
+    heardOf ??= new Set();
+    for (const m of talk.messages) if (m.id) heardOf.add(m.id);
+    if (reads === "all" || (reads === "spoken" && byVoice)) for (const m of fresh) reader.read(m.text);
+  }
+
+  /** The owner turns to something else: what is being read stops. */
+  function moveOn(spoken) {
+    reader.quiet();
+    byVoice = spoken;
+  }
+
+  /** The page is not looked at any more: what comes until it is again counts as old. */
+  function stopReading() {
+    reader.quiet();
+    heardOf = null;
+    held = false;
   }
 
   // --- sending ------------------------------------------------------------------------
@@ -263,7 +277,7 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
     }
   }
 
-  const reader = makeReader({ changed: () => dock() });
+  const reader = makeReader({ changed: () => dock(), failed: (why) => tell(why) });
   const voice = makeVoice({
     async hear(sound) {
       try {
@@ -288,14 +302,16 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
       if (handsfree && tapped && alone) submit();
     },
     failed: (why) => tell(UNHEARD[why] ?? UNHEARD.away),
-    changed: () => dock(),
+    changed: () => {
+      dock();
+      if (held && talk) readNew();
+    },
   });
 
   /** The page is going away. An answer that waits for "undo" was meant: send it now, and
    *  what else waits after it, for as long as the phone lets a hidden page work. */
   function leave() {
-    reader.quiet();
-    lastRead = null;
+    stopReading();
     voice.leave(); // what was said until now counts
     const now = Date.now();
     sync();
@@ -327,6 +343,7 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
   // --- answers to what waits for the owner ----------------------------------------------
 
   function answer(need, choice) {
+    moveOn(false);
     const message = put(sayLine(need, choice), undoable ? UNDO_MS : 0);
     answers = { ...answers, [need.id]: { choice, message, at: Date.now() } };
     keep();
@@ -636,8 +653,7 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
     if ((!text && !shots.length) || adding) return;
     if (text.length > MAX_SEND) return tell(WHY.long);
     sentAt = Date.now();
-    reader.quiet();
-    byVoice = dictated;
+    moveOn(dictated);
     dictated = false;
     // The photos are kept under the id that the message gets now, so nothing has to be
     // copied: in one step it is no draft any more, and waits to be sent.
@@ -707,6 +723,8 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
     $("send").dataset.act === "send" && $("send").click();
   });
   $("send").addEventListener("pointerdown", (e) => e.preventDefault()); // the keyboard stays
+  // Any tap lets the phone speak from here on. Before the button's own work, which may stop it.
+  document.addEventListener("click", () => ["spoken", "all"].includes(reads) && reader.wake(), true);
   $("quiet").addEventListener("click", reader.quiet);
   $("ear-off").addEventListener("click", () => voice.cancel());
   $("add").addEventListener("click", () => $("pick").click());
@@ -752,15 +770,14 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
       if (act === "talk") reader.quiet();
       ({ talk: voice.start, heard: voice.finish, again: voice.again })[act]?.();
     },
-    /** Any tap on the button: the phone may allow a voice only from here on. */
-    wake: () => reads !== "off" && reader.wake(),
     busy: () => Boolean(talk?.busy),
-    speaking: () => Boolean(voice.state()),
+    speaking: () => Boolean(voice.state()) || reader.reading(),
     /** From the laptop's records: is there chat, and how the chief is called. */
     state({ chat: offered, voice: hears, undo: undo_, handsfree: free, read, chief: name }) {
       chief = name;
       handsfree = free;
-      if (reads !== read && read === "off") reader.quiet();
+      if (read === "off") reader.quiet();
+      else if (reads !== null && reads !== read) reader.wake(); // chosen just now, which is a tap
       reads = read;
       mouth = hears && Boolean(navigator.mediaDevices && window.MediaRecorder);
       box.placeholder = `跟${chief}說…`;
@@ -773,7 +790,10 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
       if (on) {
         listen();
         takeShared();
-      } else hush();
+      } else {
+        hush();
+        stopReading();
+      }
       typed();
     },
     show(yes) {

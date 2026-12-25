@@ -222,7 +222,11 @@ test("an answer is read in short pieces, without what only the screen can show",
   const long = m.aloud(`${"字".repeat(300)}。${"長".repeat(400)}。`);
   assert.ok(long.every((p) => [...p].length <= 120));
   assert.equal(long.at(-1), "後面在畫面上。");
-  assert.ok(!long.join("").includes("長"));
+  assert.ok([...long.join("")].length > 540); // a long sentence is read up to the limit, not left out
+  assert.equal(m.aloud("The build finished without errors. ".repeat(30)).length, 18);
+  const words = m.aloud("several words are involved here, ".repeat(10));
+  assert.ok(words.every((p) => /,$|\w$/.test(p) && !/\binvolv$/.test(p)));
+  assert.deepEqual(m.aloud("2*3=6，3.5 *斜體* 和**粗體**。"), ["2*3=6，3.5 斜體 和粗體。"]);
   assert.deepEqual(m.aloud(`好了。\n\`\`\`\n${"x\n".repeat(3000)}\`\`\`\n記得看最後一段。`), ["好了。", "程式碼在畫面上。", "後面在畫面上。"]);
   assert.deepEqual(m.aloud(""), []);
   const start = performance.now();
@@ -235,15 +239,19 @@ test("only a Chinese voice on the phone itself reads", () => {
   assert.equal(m.voiceOf([v("zh-TW", false), v("en-US", true)]), null);
   assert.equal(m.voiceOf([v("zh-CN", true), v("zh_TW", true)]).lang, "zh_TW");
   assert.equal(m.voiceOf([v("en-US", true), v("cmn-Hans-CN", true)]).lang, "cmn-Hans-CN");
+  assert.equal(m.voiceOf([v("zh-HK", true), v("zh-CN", true)]).lang, "zh-CN");
+  assert.equal(m.voiceOf([v("zh-Hant-HK", true), v("zh-Hant-TW", true)]).lang, "zh-Hant-TW");
 });
 
-test("only what was said after the last known message is new", () => {
+test("only what was not known, behind something known, is new", () => {
   const say = (id, who = "them", text = "話") => ({ id, who, text });
-  const all = [say("a"), say("b", "me"), say("c"), say("d", "them", " "), say("e")];
-  assert.deepEqual(m.saidAfter(all, "b").map((x) => x.id), ["c", "e"]);
-  assert.deepEqual(m.saidAfter([say("old"), ...all], "e"), []); // earlier words were loaded
-  assert.deepEqual(m.saidAfter(all, "gone"), []);
-  assert.deepEqual(m.saidAfter(all, ""), []);
+  const all = [say("a"), say("b", "me"), say("c"), say("d", "them", " "), say("e"), say("")];
+  const since = (...known) => m.saidSince(all, new Set(known)).map((x) => x.id);
+  assert.deepEqual(since("a", "b"), ["c", "e"]);
+  assert.deepEqual(since("b", "c", "d", "e"), []); // "a" is an earlier word that was loaded
+  assert.deepEqual(since("b", "e"), ["c"]); // it was hidden inside the running answer
+  assert.deepEqual(since("gone"), []);
+  assert.deepEqual(since(), []);
 });
 
 test("sound is written as G.711 mu-law", () => {
