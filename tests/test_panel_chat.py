@@ -273,6 +273,22 @@ def test_words_without_a_beginning_are_read_again_and_a_replacement_replaces(gw,
     assert got[3][1] == {"run": "r", "add": "四", "anew": False}
 
 
+@pytest.mark.parametrize("before", [True, False])
+def test_words_that_were_saved_are_not_said_again(gw, cfg, before):
+    """OpenClaw empties the live words when it saves them, before or after the picture."""
+
+    def history(_):
+        say(gw, "看一下", message=answer("看一下"))
+        say(gw, "", replace=True, message=answer(""))
+        say(gw, "好了", message=answer("好了"))
+        saved = [] if before else [answer("看一下")]
+        run = {"runId": "r", "text": "看一下" if before else ""}
+        return {"messages": saved, "inFlightRun": run | {"textThroughEventSeq": 1}}
+
+    gw.answers["chat.history"] = history
+    assert follow(cfg, 2)[1] == ("say", {"run": "r", "add": "好了", "anew": before})
+
+
 def test_the_end_of_an_answer_reads_the_conversation_again(gw, cfg):
     pages = iter([[], [answer("好了")]])
 

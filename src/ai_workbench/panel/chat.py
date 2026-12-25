@@ -170,10 +170,10 @@ def _said(payload: dict, before: str | None) -> str | None:
     whole; later ones only what is new, or a replacement."""
     message, words = payload.get("message"), payload.get("deltaText")
     words = words if isinstance(words, str) else ""
+    if payload.get("replace") is True:
+        return words  # often nothing: what was said is a saved message from now on
     if isinstance(message, dict):
         return _text(message) or (before or "") + words
-    if payload.get("replace") is True:
-        return words
     return None if before is None else before + words
 
 
