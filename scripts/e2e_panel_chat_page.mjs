@@ -1,0 +1,472 @@
+// The chat page of the phone panel in a real browser (docs/panel.md). Run by hand, not in CI:
+//   node scripts/e2e_panel_chat_page.mjs
+// The laptop side is a small stand-in here, so that every way of failing can be played;
+// scripts/e2e_panel_chat.py checks the real one against a real OpenClaw.
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import http from "node:http";
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+
+const { chromium } = createRequire(import.meta.url)("playwright");
+const root = fileURLToPath(new URL("..", import.meta.url));
+const read = spawnSync(process.env.PYTHON ?? "python3", ["-c", `
+import json
+from datetime import datetime
+from ai_workbench.panel import preview, server
+now = datetime.now().astimezone()
+print(json.dumps([preview.sample(now), preview.sample_talk(now), server.CSP]))
+`], { env: { ...process.env, PYTHONPATH: `${root}src` }, encoding: "utf-8" });
+assert.equal(read.status, 0, read.stderr);
+const [STATE, TALK, CSP] = JSON.parse(read.stdout);
+const TYPES = { css: "text/css", js: "text/javascript", html: "text/html; charset=utf-8", svg: "image/svg+xml", png: "image/png", webmanifest: "application/manifest+json" };
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** The laptop: one conversation that keeps each id once, as the Gateway does. */
+class Laptop {
+  constructor() {
+    this.talk = structuredClone(TALK);
+    this.talk.messages = this.talk.messages.slice(0, 2);
+    this.state = structuredClone(STATE);
+    this.streams = new Set();
+    this.sends = []; // every try
+    this.stops = [];
+    this.shown = [];
+    this.mode = "ok";
+    this.server = http.createServer((q, r) => this.serve(q, r));
+  }
+  say(name, data) {
+    for (const s of this.streams) s.write(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`);
+  }
+  picture(change = {}) {
+    Object.assign(this.talk, change);
+    this.say("talk", this.talk);
+  }
+  add(who, text, sent = "") {
+    this.talk.messages.push({ id: `m${this.talk.messages.length}`, sent, who, text, files: 0, at: new Date().toISOString() });
+    this.picture();
+  }
+  cut() {
+    for (const s of this.streams) s.destroy();
+    this.streams.clear();
+  }
+  async serve(q, r) {
+    const url = new URL(q.url, "http://x");
+    if (!url.pathname.startsWith("/api/")) {
+      const name = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
+      try {
+        const body = readFileSync(`${root}src/ai_workbench/panel/static/${name}`);
+        return r.writeHead(200, { "Content-Type": TYPES[name.split(".").at(-1)], "Content-Security-Policy": CSP }).end(body);
+      } catch {
+        return r.writeHead(404).end();
+      }
+    }
+    if (this.mode === "gone") return q.socket.destroy();
+    if (this.mode === "owner") return r.writeHead(403).end("x");
+    if (url.pathname === "/api/state") return r.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(this.state));
+    if (url.pathname === "/api/chat") {
+      this.shown.push(Number(url.searchParams.get("shown")));
+      r.writeHead(200, { "Content-Type": "text/event-stream" });
+      this.streams.add(r);
+      r.on("close", () => this.streams.delete(r));
+      return r.write(`event: talk\ndata: ${JSON.stringify(this.talk)}\n\n`);
+    }
+    let body = "";
+    for await (const c of q) body += c;
+    body = JSON.parse(body);
+    assert.equal(q.headers["x-panel"], "1");
+    const why = (w) => r.writeHead(w ? 409 : 200, { "Content-Type": "application/json" }).end(JSON.stringify({ why: w }));
+    if (url.pathname === "/api/chat/stop") {
+      this.stops.push(body);
+      this.picture({ busy: false, run: "", saying: "" });
+      return why("");
+    }
+    this.sends.push(body);
+    const { mode } = this;
+    if (["moved", "refused", "later"].includes(mode)) return why(mode);
+    if (mode === "dropped") {
+      why("");
+      this.say("lost", { id: body.id });
+      return this.picture();
+    }
+    if (mode === "hang") await new Promise((r) => (this.free = r));
+    if (mode === "silent") return why(""); // taken, never shown
+    if (!this.talk.messages.some((m) => m.sent === body.id)) this.add("me", body.text, body.id);
+    if (mode === "no answer") {
+      this.mode = "ok";
+      return q.socket.destroy(); // arrived, but the phone never hears so
+    }
+    why("");
+  }
+}
+
+const browser = await chromium.launch();
+async function phone(laptop, options = {}) {
+  await new Promise((r) => laptop.server.listen(0, "localhost", r));
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, serviceWorkers: "block", ...options });
+  const page = await context.newPage();
+  page.errors = [];
+  page.on("pageerror", (e) => page.errors.push(e.message));
+  page.home = `http://localhost:${laptop.server.address().port}/`;
+  await page.goto(page.home);
+  await page.waitForSelector("article");
+  return page;
+}
+const chat = async (p) => {
+  await p.click("#switch");
+  await p.waitForSelector("#talk .them");
+};
+const write = async (p, text) => {
+  await p.fill("#say", text);
+  await p.click("#send");
+};
+const mine = (l, text) => l.talk.messages.filter((m) => m.who === "me" && m.text === text).length;
+const until = async (true_, what) => {
+  for (let i = 0; i < 100; i++) {
+    if (await true_()) return;
+    await wait(50);
+  }
+  assert.fail(`never: ${what}`);
+};
+const talk = (p) => p.innerText("#talk");
+const hidden = (p, yes) => p.evaluate((v) => {
+  Object.defineProperty(document, "visibilityState", { configurable: true, get: () => (v ? "hidden" : "visible") });
+  document.dispatchEvent(new Event("visibilitychange"));
+}, yes);
+
+const cases = {
+  "from the home view: one line typed is one message, and the chat opens": async (p, l) => {
+    await write(p, "<b>早</b>");
+    await until(() => mine(l, "<b>早</b>") === 1, "sent");
+    await until(async () => (await p.locator("#talk .me").count()) === 2, "shown once");
+    assert.match(await talk(p), /<b>早<\/b>/);
+    assert.equal(l.sends[0].session, "sample");
+    assert.equal(await p.inputValue("#say"), "");
+    await p.goBack(); // the phone's own back button
+    assert.ok(await p.isVisible("#parts"));
+  },
+  "words appear as they come; stop names the answer; nothing is left over": async (p, l) => {
+    await chat(p);
+    l.picture({ busy: true, run: "r1", saying: "" });
+    await p.waitForSelector(".dots");
+    l.say("say", { run: "r1", add: "第一", anew: true });
+    l.say("say", { run: "r1", add: "**第二**", anew: false });
+    await until(async () => /第一第二/.test(await talk(p)), "words");
+    assert.equal(await p.getAttribute("#send", "data-act"), "stop");
+    await p.click("#send");
+    await until(() => l.stops.length === 1, "stop");
+    assert.deepEqual(l.stops, [{ run: "r1" }]);
+    await until(async () => !/第一/.test(await talk(p)), "gone");
+  },
+  "arrived but the phone never heard: sent again with the same id, one copy": async (p, l) => {
+    l.mode = "no answer";
+    await write(p, "一次就好");
+    await until(() => l.sends.length >= 1 && mine(l, "一次就好") === 1, "arrived");
+    await wait(1500);
+    assert.equal(mine(l, "一次就好"), 1);
+    assert.equal(new Set(l.sends.map((s) => s.id)).size, 1);
+    assert.equal((await talk(p)).split("一次就好").length, 2);
+  },
+  "laptop away: words wait, survive closing the page, and go once it is back": async (p, l) => {
+    await chat(p);
+    l.mode = "gone";
+    l.cut();
+    await until(async () => /連不到筆電/.test(await p.innerText("#line")), "says so");
+    await write(p, "等你醒");
+    await write(p, "第二句");
+    await p.fill("#say", "寫到一半");
+    assert.match(await talk(p), /等你醒[^]*連上筆電就送出/);
+    l.mode = "ok";
+    await p.goto("about:blank");
+    await p.goto(p.home);
+    await until(() => mine(l, "等你醒") === 1 && mine(l, "第二句") === 1, "both");
+    assert.deepEqual(l.sends.map((s) => s.text), ["等你醒", "第二句"]);
+    assert.equal(await p.inputValue("#say"), "寫到一半");
+  },
+  "an answer on a card: undo in time sends nothing": async (p, l) => {
+    await p.click("article .act.main");
+    await p.click("#undo-D1-1");
+    await wait(4500);
+    assert.equal(l.sends.length, 0);
+    assert.ok(await p.isVisible("text=附圖表，多一頁（建議）"));
+  },
+  "an answer on a card goes out by itself, once, and the card says so": async (p, l) => {
+    await p.click("article .act.main");
+    await until(() => l.sends.length === 1, "sent").catch(() => {});
+    await until(async () => /已經告訴總管/.test(await p.innerText("article")), "card");
+    assert.deepEqual(l.sends.map((s) => s.text), ["D1-1 選 1（附圖表，多一頁）"]);
+    await p.reload();
+    await until(async () => /已經告訴總管/.test(await p.innerText("article").catch(() => "")), "after opening again");
+    assert.equal(l.sends.length, 1);
+  },
+  "putting the phone away at once does not lose the answer": async (p, l) => {
+    await until(() => l.streams.size === 1, "listening");
+    await wait(100);
+    await p.click("article .act.main");
+    await hidden(p, true);
+    await until(() => l.sends.length === 1, "sent on leaving");
+    await until(() => l.streams.size === 0, "a hidden page holds no line");
+    await hidden(p, false);
+    await until(() => l.streams.size === 1, "listens again");
+    await wait(4500);
+    assert.equal(mine(l, "D1-1 選 1（附圖表，多一頁）"), 1);
+  },
+  "'not right yet' opens the chat with the exact number, ready to finish": async (p, l) => {
+    await p.click("text=還不對");
+    assert.equal(await p.inputValue("#say"), "W1-2 還不對，要改：");
+    assert.ok(await p.isVisible("#talk"));
+    assert.equal(l.sends.length, 0);
+  },
+  "a dropped message is said, and sending again uses a new id": async (p, l) => {
+    l.mode = "dropped";
+    await write(p, "掉了的");
+    await p.waitForSelector("text=筆電收到後掉了");
+    l.mode = "ok";
+    await p.click("text=再送一次");
+    await until(() => mine(l, "掉了的") === 1, "arrived");
+    assert.notEqual(l.sends[0].id, l.sends[1].id);
+    await until(async () => (await talk(p)).split("掉了的").length === 2, "shown once");
+  },
+  "a replaced conversation: nothing goes without a tap, then to the new one": async (p, l) => {
+    l.mode = "moved";
+    await write(p, "給舊的");
+    await p.waitForSelector("text=對話換過了");
+    l.mode = "ok";
+    l.picture({ session: "next", messages: [] });
+    await wait(300);
+    assert.equal(l.sends.length, 1);
+    await p.click("text=再送一次");
+    await until(() => mine(l, "給舊的") === 1, "arrived");
+    assert.equal(l.sends[1].session, "next");
+  },
+  "a brand-new conversation gets one message at a time": async (p, l) => {
+    l.picture({ session: "", messages: [] });
+    await wait(100);
+    l.mode = "silent";
+    await write(p, "一");
+    await write(p, "二");
+    await wait(600);
+    assert.deepEqual(l.sends.map((s) => s.text), ["一"]);
+    l.mode = "ok";
+    l.talk.session = "s";
+    l.add("me", "一", l.sends[0].id);
+    await until(() => l.sends.length === 2, "the second");
+    assert.equal(l.sends[1].session, "s");
+  },
+  "a changed mind: 'edit' brings the words back and sends nothing": async (p, l) => {
+    l.mode = "refused";
+    await write(p, "改我");
+    await p.click("text=改一改");
+    assert.equal(await p.inputValue("#say"), "改我");
+    assert.doesNotMatch(await talk(p), /改我/);
+  },
+  "refused sign-in: nothing said stays on the phone": async (p, l) => {
+    await chat(p);
+    await p.fill("#say", "草稿祕密");
+    await p.click("#switch");
+    l.add("them", "回話祕密");
+    await until(() => p.isVisible("#peek"), "news");
+    l.mode = "owner";
+    await p.evaluate(() => document.querySelector("#refresh").click());
+    await until(async () => /只給主人看/.test(await p.innerText("body")), "says so");
+    const left = await p.evaluate(() => JSON.stringify(localStorage) + document.body.textContent + document.querySelector("#say").value);
+    assert.doesNotMatch(left, /草稿祕密|回話祕密|週報|D1-1/);
+    assert.equal(l.streams.size, 0);
+    assert.ok(!(await p.isVisible("#dock")));
+  },
+  "news on the home view, gone once read; reading older words keeps the place": async (p, l) => {
+    await chat(p);
+    await p.click("#switch");
+    l.add("them", "**好了**，看一下");
+    await until(async () => /總管回你了/.test(await p.innerText("#peek")), "peek");
+    assert.match(await p.innerText("#peek"), /好了，看一下/);
+    for (let i = 0; i < 30; i++) l.talk.messages.push({ id: `x${i}`, sent: "", who: "them", text: `第 ${i} 段`, files: 0, at: "" });
+    l.picture();
+    await p.click("#peek");
+    await p.evaluate(() => scrollTo(0, 400));
+    await wait(100);
+    const top = () => p.evaluate(() => [...document.querySelectorAll("#talk > li")].find((x) => x.innerText === "第 5 段").getBoundingClientRect().top);
+    const at = await top();
+    l.talk.messages.unshift({ id: "old", sent: "", who: "them", text: "更早\n\n更早", files: 0, at: "" });
+    l.picture();
+    await wait(200);
+    assert.ok(Math.abs((await top()) - at) < 2);
+    assert.ok(await p.isVisible("#down"));
+    await p.click("#down");
+    await until(async () => !(await p.isVisible("#down")), "at the end");
+    await p.click("#switch");
+    assert.ok(!(await p.isVisible("#peek")));
+  },
+  "older words are asked for": async (p, l) => {
+    l.picture({ more: true });
+    await chat(p);
+    await p.click("text=看更早的");
+    await until(() => l.shown.at(-1) === 180, "more");
+  },
+  "an answer's words never become markup": async (p, l) => {
+    await chat(p);
+    l.add("them", '<img src=x onerror="document.title=1">\n\n[a](javascript:alert(1)) [銀行 bank.example](https://evil.example/)\n\n```\n<script>1</script>\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |');
+    await until(async () => /evil/.test(await talk(p)), "shown");
+    assert.equal(await p.locator("#talk img, #talk script").count(), 0);
+    assert.deepEqual(await p.locator("#talk a").evaluateAll((all) => all.map((a) => a.protocol)), ["https:"]);
+    assert.match(await talk(p), /（evil\.example）/);
+    assert.equal(await p.locator("#talk td").count(), 2);
+  },
+  "wide code and long words never push the page sideways": async (p, l) => {
+    await chat(p);
+    l.add("them", `${"長".repeat(300)}\n\n\`\`\`\n${"x".repeat(400)}\n\`\`\`\n\nhttps://a.example/${"y".repeat(300)}\n\n|${" 很長的欄位 |".repeat(12)}`);
+    l.add("me", "z".repeat(500), "q");
+    await wait(300);
+    assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 390);
+  },
+  "chat switched off: the old way, no row at the bottom": async (p, l) => {
+    l.state.chat = false;
+    await p.reload();
+    await p.waitForSelector("article");
+    await until(async () => !(await p.isVisible("#dock")), "no row");
+    await p.click("article .act.main");
+    assert.match(await p.innerText("#sheet"), /在聊天裡說這句/);
+  },
+};
+Object.assign(cases, {
+  "two open copies: neither loses nor repeats what the other did": async (p, l) => {
+    await chat(p);
+    const other = await p.context().newPage();
+    await other.goto(p.home);
+    await other.waitForSelector("article");
+    await until(() => l.streams.size === 2, "both listen");
+    l.mode = "gone";
+    l.cut();
+    await write(p, "寫在第一個");
+    await write(p, "後悔的");
+    await p.click("li:has-text('後悔的') >> text=收回來改");
+    l.mode = "ok";
+    await p.close();
+    await until(() => mine(l, "寫在第一個") === 1, "the other one sends it");
+    await wait(1500);
+    assert.deepEqual(new Set(l.sends.map((s) => s.text)), new Set(["寫在第一個"]));
+  },
+  "a hidden old copy only watches: no answer undone, nothing claimed": async (p, l) => {
+    const needs = l.state.needs.items;
+    l.state.needs.items = [];
+    const old = await p.context().newPage();
+    await old.goto(p.home);
+    await until(() => l.streams.size === 2, "both listen");
+    await wait(200);
+    await hidden(old, true); // it has never seen a card, and knows this conversation only
+    l.state.needs.items = needs;
+    await p.click("article .act.main");
+    await until(() => l.sends.length === 1, "sent");
+    await wait(300);
+    assert.match(await p.innerText("article"), /已經告訴總管/);
+    l.picture({ session: "next" });
+    l.mode = "gone";
+    l.cut();
+    await write(p, "給新的那段");
+    await wait(500);
+    assert.ok(await p.isVisible("text=收回來改"));
+    l.mode = "ok";
+    await until(() => mine(l, "給新的那段") === 1, "sent later");
+    assert.equal(l.sends.at(-1).session, "next");
+  },
+  "words from yesterday ask before they go": async (p, l) => {
+    await chat(p);
+    l.mode = "gone";
+    l.cut();
+    await write(p, "昨天的");
+    await p.evaluate(() => {
+      const all = JSON.parse(localStorage.getItem("panel-outbox"));
+      all[0].at -= 13 * 3600_000;
+      localStorage.setItem("panel-outbox", JSON.stringify(all));
+    });
+    l.mode = "ok";
+    await p.reload(); // the address still says #chat
+    await p.waitForSelector("text=寫了超過半天");
+    l.picture();
+    await wait(300);
+    assert.equal(l.sends.length, 0);
+    await p.click("text=再送一次");
+    await until(() => mine(l, "昨天的") === 1, "sent after the tap");
+  },
+  "two answers and the phone put away at once: both go": async (p, l) => {
+    await until(() => l.streams.size === 1, "listening");
+    await wait(100);
+    await p.click("article .act.main");
+    await p.click("text=接受");
+    await hidden(p, true);
+    await until(() => l.sends.length === 2, "both");
+    assert.deepEqual(l.sends.map((s) => s.text.slice(0, 4)), ["D1-1", "W1-2"]);
+  },
+  "a double tap on send does not stop the answer": async (p, l) => {
+    await chat(p);
+    l.picture({ busy: true, run: "r1", saying: "正在說" });
+    await wait(100);
+    await p.fill("#say", "還有");
+    await p.dblclick("#send", { delay: 40 });
+    await until(() => l.sends.length === 1, "sent");
+    await wait(300);
+    assert.deepEqual(l.stops, []);
+  },
+  "no taking back once it is handed over": async (p, l) => {
+    l.mode = "hang";
+    await write(p, "前一句");
+    await p.click("#switch");
+    await p.click("article .act.main");
+    await wait(4300);
+    assert.ok(await p.isVisible("#undo-D1-1"));
+    l.mode = "hang";
+    l.free();
+    await until(() => l.sends.length === 2, "handed over");
+    await until(async () => !(await p.isVisible("#undo-D1-1")), "no undo");
+  },
+  "a full phone: the offline copy makes room, and if that fails it says so": async (p, l) => {
+    await chat(p);
+    await p.evaluate(() => { Storage.prototype.setItem = () => { throw new DOMException("full", "QuotaExceededError"); }; });
+    l.mode = "gone";
+    l.cut();
+    await write(p, "存不下");
+    await until(async () => /存不下了/.test(await p.innerText("#line")), "says so");
+    l.mode = "ok";
+    await until(() => mine(l, "存不下") === 1, "still sent from memory");
+  },
+});
+const desktop = {
+  "a computer: Enter sends, but not the Enter that picks a Chinese word": async (p, l) => {
+    await p.fill("#say", "你好");
+    await p.evaluate(() => document.querySelector("#say").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true, cancelable: true })));
+    await wait(200);
+    assert.equal(l.sends.length, 0);
+    await p.press("#say", "Shift+Enter");
+    assert.equal(await p.inputValue("#say"), "你好\n");
+    await p.press("#say", "Enter");
+    await until(() => mine(l, "你好") === 1, "sent");
+  },
+};
+
+const only = process.argv[2];
+let failed = 0;
+async function play([name, run], options) {
+  if (only && !name.includes(only)) return;
+  const l = new Laptop();
+  let p;
+  try {
+    p = await phone(l, options);
+    await run(p, l);
+    assert.deepEqual(p.errors, []);
+    console.log(`ok   ${name}`);
+  } catch (e) {
+    failed++;
+    console.log(`FAIL ${name}\n     ${String(e.message).split("\n").slice(0, 6).join("\n     ")}${p?.errors.length ? `\n     ${p.errors}` : ""}`);
+  }
+  await p?.context().close();
+  l.cut();
+  l.server.closeAllConnections();
+  l.server.close();
+}
+const queue = [...Object.entries(cases).map((c) => [c]), ...Object.entries(desktop).map((c) => [c, { hasTouch: false, isMobile: false }])];
+await Promise.all([1, 2, 3].map(async () => {
+  for (let next = queue.shift(); next; next = queue.shift()) await play(...next);
+}));
+await browser.close();
+process.exitCode = failed ? 1 : 0;

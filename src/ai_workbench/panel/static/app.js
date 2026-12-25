@@ -1,4 +1,5 @@
-import { DEFAULT_LOOK, PALETTES, QUOTAS, SCHEMES, SECTIONS, SIZES, VERSION, WINDOWS, WORK_STATES, ago, cleanLook, clock, dueWords, greeting, headline, nextExpiry, quotaView, sayLine, shiftTimes, sky, vendorView, webLink } from "./model.js";
+import { makeChat } from "./chat.js";
+import { DEFAULT_LOOK, PALETTES, QUOTAS, SCHEMES, SECTIONS, SIZES, STARTS, VERSION, WINDOWS, WORK_STATES, ago, cleanLook, clock, dueWords, greeting, headline, nextExpiry, quotaView, sayLine, shiftTimes, sky, vendorView, webLink } from "./model.js";
 
 const LOOK_KEY = "panel-look";
 const COPY_KEY = "panel-last";
@@ -35,8 +36,9 @@ function store(key, value) {
   try {
     if (value === null) localStorage.removeItem(key);
     else localStorage.setItem(key, JSON.stringify(value));
+    return true;
   } catch {
-    /* private browsing: the page still works, it just forgets */
+    return false; // private browsing or full: the page still works, it just forgets
   }
 }
 
@@ -45,6 +47,8 @@ let state = null; // last data shown
 let away = ""; // why the data is not live ("" when it is)
 let loading = false;
 let openVendor = ""; // the vendor whose quota sheet is open
+let chat = null; // the conversation, see chat.js
+let view = "home";
 let expiry = 0; // timer for the next number that stops being current
 
 // --- look ---------------------------------------------------------------------------
@@ -84,7 +88,16 @@ function part(id, body, note) {
 const empty = (id, text) => (state[id].ok ? h("p", { class: "card empty" }, text) : null);
 
 function needCard(n) {
-  const go = (choice) => () => sayTo(n, choice);
+  const go = (choice) => () => (state.chat ? chat.answer(n, choice) : sayTo(n, choice));
+  const done = state.chat && chat.answered(n);
+  if (done) {
+    const what = n.kind === "decision" ? `你選了「${n.options[done.choice - 1]}」` : n.kind === "accept" ? "你接受了" : "你問了怎麼回事";
+    return h("article", { class: "card need" },
+      h("p", null, n.text),
+      h("p", { class: done.ask ? "small warn" : "small", role: "status" }, `${what}。${done.text}`),
+      done.undo && h("div", { class: "acts" }, h("button", { class: "act", id: `undo-${n.id}`, onclick: done.undo }, "取消")),
+      done.ask && h("div", { class: "acts" }, h("button", { class: "act main", onclick: () => goTo("chat") }, "到聊天看看")));
+  }
   if (n.kind === "decision") {
     return h("article", { class: "card need" },
       n.untrusted && h("p", { class: "small" }, "內容整理自網路，選之前先看一下"),
@@ -101,7 +114,7 @@ function needCard(n) {
       h("div", { class: "acts" },
         link && h("a", { class: "act main", href: link, target: "_blank", rel: "noopener noreferrer" }, "看成果"),
         h("button", { class: link ? "act" : "act main", onclick: go(1) }, "接受"),
-        h("button", { class: "act", onclick: go(2) }, "還不對")));
+        h("button", { class: "act", onclick: state.chat ? () => { goTo("chat"); chat.write(sayLine(n, 2)); } : go(2) }, "還不對")));
   }
   return h("article", { class: "card need" },
     h("p", { class: "small warn" }, "這件的紀錄有問題，已經先停下"),
@@ -152,9 +165,13 @@ function render() {
   const why = away || (loading && state && now - new Date(state.at).getTime() > OLD_MS ? "正在連筆電。" : "");
   $("notice").hidden = !why;
   $("notice").textContent = why && state ? `${why}下面是 ${clock(state.at, now)} 的樣子。` : why;
+  chat.state(state?.chat === true, look.undo, state?.chief ?? "總管");
+  if (view === "chat" && !state?.chat) show("home");
   $("parts").setAttribute("aria-busy", String(loading && !state));
   clearTimeout(expiry);
   if (!state) {
+    $("peek").hidden = true;
+    $("peek").replaceChildren();
     if (openVendor || sheet.dataset.kind === "say") sheet.close(); // no data left to talk about
     return $("parts").replaceChildren();
   }
@@ -166,8 +183,14 @@ function render() {
     else sheet.close();
   }
   const focus = document.activeElement?.id;
+  const news = state.chat && chat.news();
+  $("peek").hidden = !news && !(state.chat && chat.busy());
+  $("peek").replaceChildren(h("b", null, news ? `${state.chief}回你了` : `${state.chief}正在回…`), ...(news ? [h("span", null, news.text), h("small", null, news.when)] : []));
+  const waits = state.needs.items.length + (state.needs.more ?? 0);
+  $("switch").dataset.count = view === "chat" && waits ? String(waits) : "";
+  $("switch").classList.toggle("news", view === "home" && Boolean(news));
   $("parts").replaceChildren(...look.order.filter((id) => !look.hidden.includes(id)).map((id) => BUILD[id](now)));
-  if (focus?.startsWith("quota-")) $(focus)?.focus();
+  if (focus && !document.activeElement?.id) $(focus)?.focus({ preventScroll: true });
   const { ok, items } = state.platform;
   $("foot").textContent = sampleNode ? "示範資料，不是你的真實紀錄" : items.length ? `平台：${items.map((i) => i.text).join("；")}${ok ? "" : "；有些紀錄讀不到"}` : ok ? "平台過去一天沒有出狀況" : "平台狀況讀不到";
 }
@@ -196,7 +219,7 @@ sheet.addEventListener("click", (e) => {
 
 function sayTo(need, choice) {
   const line = sayLine(need, choice);
-  const chat = webLink(state.chat_url);
+  const address = webLink(state.chat_url);
   const done = h("p", { class: "small", role: "status" }, "小窗只能看，在聊天說了才算數。");
   const copy = async () => {
     try {
@@ -209,7 +232,7 @@ function sayTo(need, choice) {
   openSheet("say", "在聊天裡說這句", h("p", { class: "say" }, line), done,
     h("div", { class: "acts" },
       // A real link, so the phone opens it even when copying takes a moment.
-      chat ? h("a", { class: "act main", href: chat, target: "_blank", rel: "noopener noreferrer", onclick: copy }, "複製並打開聊天")
+      address ? h("a", { class: "act main", href: address, target: "_blank", rel: "noopener noreferrer", onclick: copy }, "複製並打開聊天")
         : h("button", { class: "act main", onclick: copy }, "複製這句")));
 }
 
@@ -265,6 +288,8 @@ function lookSheet(focus) {
     choices("scheme", "亮或暗", SCHEMES),
     choices("size", "字的大小", SIZES),
     choices("quota", "額度顯示", QUOTAS),
+    state?.chat && choices("start", "打開時先看", STARTS),
+    state?.chat && h("div", { class: "card spaced" }, h("div", { class: "line" }, h("span", null, "按下答案後留 4 秒可以取消"), toggle("按下答案後留 4 秒可以取消", look.undo, (on) => setLook({ undo: on })))),
     h("fieldset", null, h("legend", null, "首頁放什麼"),
       h("div", { class: "card" },
         h("div", { class: "line" }, h("span", null, "窗景"), toggle("顯示窗景", look.scene, (on) => setLook({ scene: on }))),
@@ -275,6 +300,31 @@ function lookSheet(focus) {
   sheet.scrollTop = at;
   const target = focus && $(focus);
   if (target) (target.disabled ? target.parentElement.querySelector(".round:not(:disabled)") : target)?.focus({ preventScroll: true });
+}
+
+// --- home or chat --------------------------------------------------------------------
+
+function show(to) {
+  const moved = to !== view;
+  view = to;
+  document.body.dataset.view = to;
+  $("switch").setAttribute("aria-label", to === "chat" ? "回小窗首頁" : "打開聊天");
+  chat.show(to === "chat");
+  if (to === "home" && moved) scrollTo(0, 0);
+}
+
+/** The phone's back button goes from the chat to the home view. */
+function goTo(to) {
+  if (to === view) return;
+  try {
+    if (to === "home" && history.state?.fromHome) return history.back();
+    if (to === "chat") history.pushState({ fromHome: true }, "", "#chat");
+    else history.replaceState(null, "", location.pathname);
+  } catch {
+    /* the preview has no address of its own */
+  }
+  show(to);
+  render();
 }
 
 // --- data ---------------------------------------------------------------------------
@@ -293,6 +343,7 @@ async function load() {
     const res = await fetch("api/state", { cache: "no-store", signal: AbortSignal.timeout(WAIT_MS) });
     if (res.status === 403) {
       state = null; // not the owner's sign-in any more: forget the copy too
+      chat.forget();
       store(COPY_KEY, null);
       away = "這個小窗只給主人看。請確認手機的 Tailscale 登入。";
     } else if (!res.ok) {
@@ -318,11 +369,21 @@ async function load() {
 
 function start() {
   applyLook();
+  const talk = $("sample-talk");
+  chat = makeChat({ h, stored, store, sample: talk && JSON.parse(talk.textContent), changed: (why) => (why === "owner" ? load() : render()) });
+  show("home");
   if (!sampleNode) {
     const copy = stored(COPY_KEY);
     if (copy?.version === VERSION) state = copy;
   }
   $("refresh").addEventListener("click", load);
+  $("switch").addEventListener("click", () => goTo(view === "chat" ? "home" : "chat"));
+  $("peek").addEventListener("click", () => goTo("chat"));
+  $("send").addEventListener("click", () => {
+    if ($("send").dataset.act === "stop") chat.stop();
+    else if (chat.submit()) goTo("chat");
+  });
+  addEventListener("popstate", () => { show(location.hash === "#chat" && state?.chat ? "chat" : "home"); render(); });
   $("open-look").addEventListener("click", () => lookSheet());
   darkPhone.addEventListener("change", applyLook);
   if (sampleNode) new MutationObserver(applyLook).observe(document.documentElement, { attributeFilter: ["data-theme"] });
@@ -335,7 +396,10 @@ function start() {
     state = null; // a damaged copy: forget it, the laptop has the real one
     store(COPY_KEY, null);
   }
-  load();
+  // A notification leads to #chat; the owner may also want to start there.
+  if (state?.chat && (location.hash === "#chat" || look.start === "chat")) show("chat");
+  const first = !state;
+  load().then(() => first && state?.chat && (location.hash === "#chat" || look.start === "chat") && show("chat"));
 }
 
 /** Keeps the page for offline use, and moves to a new version as a whole. */
@@ -343,7 +407,8 @@ async function keepPage() {
   const had = Boolean(navigator.serviceWorker.controller);
   navigator.serviceWorker.addEventListener("controllerchange", () => {
     if (!had) return;
-    if (sheet.open) sheet.addEventListener("close", () => location.reload(), { once: true });
+    const busy = sheet.open ? [sheet, "close"] : document.activeElement === $("say") ? [$("say"), "blur"] : null;
+    if (busy) busy[0].addEventListener(busy[1], () => location.reload(), { once: true });
     else location.reload();
   });
   try {

@@ -108,12 +108,47 @@ def sample(now: datetime) -> dict:
         "at": now.isoformat(),
         "chief": "總管",
         "owner": "老闆",
+        "chat": True,
         "chat_url": "",
         "needs": {**part, "items": needs},
         "quota": {**part, "items": quota},
         "work": {**part, "items": work},
         "promises": {**part, "items": promises},
         "platform": {**part, "items": []},
+    }
+
+
+def sample_talk(now: datetime) -> dict:
+    """A made-up conversation, in the shape of ``chat.talk``."""
+
+    def row(n: int, who: str, minutes: float, text: str) -> dict:
+        at = (now - timedelta(minutes=minutes)).isoformat()
+        return {"id": f"s{n}", "sent": "", "who": who, "text": text, "files": 0, "at": at}
+
+    return {
+        "session": "sample",
+        "messages": [
+            row(1, "me", 95, "週報幫我整理一下，這週主要在弄匯出功能"),
+            row(
+                2,
+                "them",
+                94,
+                "好，我會放三塊：\n\n- 做完的\n- 卡住的\n- 下週要做的\n\n數字從測試紀錄拿。",
+            ),
+            row(3, "me", 20, "圖表要放嗎？"),
+            row(
+                4,
+                "them",
+                19,
+                "草稿好了。圖表能看出**匯出時間從 40 秒降到 12 秒**，"
+                "但會多一頁。要不要放，等你決定。",
+            ),
+        ],
+        "waiting": [],
+        "more": False,
+        "busy": False,
+        "run": "",
+        "saying": "",
     }
 
 
@@ -126,7 +161,9 @@ def page(now: datetime) -> str:
     in place of the server, moving its times so that they stay near the viewer's now."""
     icon = base64.b64encode((STATIC / "icon.svg").read_bytes()).decode()
     model = re.sub(r"^export ", "", _read("model.js"), flags=re.M)
-    app = re.sub(r"^import [^;]*;\n", "", _read("app.js"), flags=re.M)
+    code = _read("chat.js") + _read("app.js")
+    code = re.sub(r"^export ", "", re.sub(r"^import [^;]*;\n", "", code, flags=re.M), flags=re.M)
+    talk = json.dumps(sample_talk(now), ensure_ascii=False).replace("<", "\\u003c")
     data = json.dumps(sample(now), ensure_ascii=False).replace("<", "\\u003c")
     html = _read("index.html")
     html = re.sub(r"<link rel=\"(?:manifest|apple-touch-icon)\"[^>]*>\n", "", html)
@@ -137,5 +174,6 @@ def page(now: datetime) -> str:
     return html.replace(
         '<script type="module" src="app.js"></script>',
         f'<script type="application/json" id="sample">{data}</script>\n'
-        f'<script type="module">\n{model}\n{app}</script>',
+        f'<script type="application/json" id="sample-talk">{talk}</script>\n'
+        f'<script type="module">\n{model}\n{code}</script>',
     )

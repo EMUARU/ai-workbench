@@ -1,0 +1,563 @@
+// The conversation inside the panel: listening, the outbox, and what is on the screen.
+// Rules without a page are in model.js; what holds and why is in docs/panel.md.
+import { MAX_SEND, UNDO_MS, UNSEEN_MS, WHY, afterTry, again, ago, askOld, blocks, cleanOutbox, clock, delivered, gist, inline, missing, nextToSend, openAnswers, paused, sayLine } from "./model.js";
+
+const KEYS = { outbox: "panel-outbox", draft: "panel-draft", talk: "panel-talk", answers: "panel-answers", seen: "panel-seen" };
+const KEEP = 40; // messages in the copy for offline
+const QUIET_MS = 40_000; // the laptop is heard every 15 s; longer means the line is dead
+const SHOWN = 60;
+const SHOWN_MAX = 500; // as in chat.py
+
+/**
+ * ``h``, ``stored``, ``store``: see app.js. ``changed`` is called when something the home
+ * view shows may be different. ``sample`` is a made-up conversation for the preview.
+ */
+export function makeChat({ h, stored, store, changed, sample }) {
+  const $ = (id) => document.getElementById(id);
+  const box = $("say");
+  let on = false; // the laptop offers chat
+  let inView = false;
+  let undoable = true;
+  let chief = "總管";
+  let source = null;
+  let live = false; // the picture is from the open connection
+  let wasLive = false;
+  let heard = 0;
+  let fails = 0;
+  let timer = 0; // for the next connection
+  let shown = SHOWN;
+  let talk = null;
+  let outbox = [];
+  let answers = {};
+  const lost = new Set();
+  let sending = "";
+  let leaving = null; // the page is hidden: the ids it still hands over, and no others
+  let sentAt = 0;
+  let tries = 0;
+  let pumpTimer = 0;
+  let stopping = "";
+  let tick = 0;
+  let told = "";
+  const rows = new Map(); // id -> { was, el }: a row that did not change stays the same element
+
+  // --- what is kept on the phone ------------------------------------------------------
+
+  // Another tab or the installed app may be open too. The copy on the phone is the truth:
+  // every change starts from it and is written at once, so none undoes another's.
+  let kept = false; // false: the phone does not store, only this page knows
+  function sync() {
+    if (sample || !kept) return;
+    outbox = cleanOutbox(stored(KEYS.outbox));
+    answers = openAnswers(stored(KEYS.answers), outbox, Date.now());
+  }
+  function keep() {
+    if (sample) return;
+    const write = () => store(KEYS.outbox, outbox) && store(KEYS.answers, answers);
+    if (!write()) store(KEYS.talk, null); // full: what is not sent yet matters more
+    kept = write();
+    if (!kept && outbox.length) tell("手機存不下了，送出前先別關掉小窗。");
+  }
+  function recall() {
+    if (sample) return;
+    outbox = cleanOutbox(stored(KEYS.outbox));
+    answers = openAnswers(stored(KEYS.answers), outbox, Date.now());
+    keep(); // finds out whether the phone stores at all
+    const copy = stored(KEYS.talk);
+    if (Array.isArray(copy?.messages) && Array.isArray(copy.waiting)) talk = { ...copy, busy: false, run: "", saying: "" };
+    const draft = stored(KEYS.draft);
+    if (typeof draft === "string") box.value = draft;
+  }
+  /** Not the owner any more: nothing said here stays on this phone. */
+  function forget() {
+    hush();
+    on = false;
+    talk = null;
+    outbox = [];
+    answers = {};
+    box.value = "";
+    for (const key of Object.values(KEYS)) store(key, null);
+    rows.clear();
+    $("talk").replaceChildren();
+    draw();
+  }
+
+  // --- listening ----------------------------------------------------------------------
+
+  function hush() {
+    source?.close();
+    source = null;
+    live = false;
+    clearTimeout(timer);
+  }
+
+  function listen() {
+    if (!on || document.visibilityState !== "visible") return;
+    if (sample) return picture(sample);
+    leaving = null;
+    hush();
+    heard = Date.now();
+    const mine = (source = new EventSource(`api/chat?shown=${shown}`));
+    const hear = (name, act) =>
+      mine.addEventListener(name, (e) => {
+        if (mine !== source) return;
+        heard = Date.now();
+        act(JSON.parse(e.data));
+      });
+    const failed = () => {
+      if (mine !== source) return;
+      hush();
+      fails++;
+      // 1, 2, 4 ... 30 s, and never two phones in step.
+      timer = setTimeout(listen, Math.min(30_000, 500 * 2 ** fails) * (0.75 + Math.random() / 2));
+      draw();
+    };
+    hear("talk", (t) => {
+      live = wasLive = true;
+      fails = 0;
+      picture(t);
+    });
+    hear("say", (s) => {
+      if (!talk) return;
+      talk.saying = (s.anew ? "" : talk.saying) + s.add;
+      talk.run = s.run;
+      talk.busy = true;
+      soon();
+    });
+    hear("lost", ({ id }) => lost.add(id));
+    hear("beat", () => {});
+    hear("away", failed);
+    mine.addEventListener("error", failed);
+  }
+
+  function picture(t) {
+    talk = t;
+    if (t.run !== stopping) stopping = "";
+    sync();
+    outbox = missing(delivered(outbox, t), t.busy, lost, Date.now());
+    keep();
+    if (!sample) store(KEYS.talk, { ...t, messages: t.messages.slice(-KEEP).map((m) => (m.text.length > 4000 ? { ...m, text: m.text.slice(0, 4000), cut: true } : m)) });
+    pump();
+    draw();
+  }
+
+  // --- sending ------------------------------------------------------------------------
+
+  const newId = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
+
+  function put(text, hold = 0) {
+    const now = Date.now();
+    const m = { id: newId(), text, at: now, state: "wait", hold: hold && now + hold, why: "", session: null, tried: 0, taken: 0, later: 0, twice: false };
+    sync();
+    outbox = [...outbox, m];
+    keep();
+    pump();
+    draw(true);
+    return m.id;
+  }
+
+  const change = (id, to) => {
+    sync();
+    outbox = outbox.flatMap((m) => (m.id === id ? to(m) : [m]));
+    keep();
+  };
+
+  /** Hands over one message at a time, only on an open connection: the same picture that
+   *  gives the conversation's number will show whether it arrived. */
+  async function pump() {
+    clearTimeout(pumpTimer);
+    const now = Date.now();
+    sync();
+    const old = askOld(outbox, now);
+    const asks = old.some((m, i) => m !== outbox[i]);
+    outbox = old;
+    if (asks) keep();
+    if (sample) return pretend();
+    if (sending || !talk) return;
+    const held = outbox.filter((m) => m.state === "wait" && m.hold > now);
+    const taken = outbox.filter((m) => m.state === "sent");
+    const wake = [...held.map((m) => m.hold), ...taken.map((m) => m.taken + UNSEEN_MS + 100)].filter((t) => t > now);
+    if (wake.length && !leaving) pumpTimer = setTimeout(check, Math.min(...wake) - now + 20);
+    if (!live && !leaving) return;
+    if (!talk.session && taken.length) return; // a new conversation keeps only one of several
+    const m = nextToSend(live ? outbox : outbox.filter((x) => leaving.has(x.id)), now);
+    if (!m) return;
+    sending = m.id;
+    const ready = { ...m, session: m.session ?? talk.session, tried: m.tried || now };
+    change(m.id, () => [ready]);
+    const why = await hand("send", { id: m.id, text: m.text, session: ready.session }, Boolean(leaving) && m.text.length < 15_000);
+    sending = "";
+    if (why === "owner") return changed("owner");
+    change(m.id, (x) => [afterTry(x, why, Date.now())]);
+    const waits = why === "away" || why === "later";
+    tries = waits ? tries + 1 : 0;
+    if (waits && leaving) leaving = null;
+    else if (waits) pumpTimer = setTimeout(pump, Math.min(30_000, 500 * 2 ** tries));
+    else pump();
+    draw();
+  }
+
+  /** Something may be overdue, although the laptop said nothing new. */
+  function check() {
+    sync();
+    if (live && talk) outbox = missing(outbox, talk.busy, lost, Date.now());
+    keep();
+    pump();
+    draw();
+  }
+
+  async function hand(what, body, last = false) {
+    try {
+      const res = await fetch(`api/chat/${what}`, {
+        method: "POST", headers: { "Content-Type": "application/json", "X-Panel": "1" },
+        body: JSON.stringify(body), keepalive: last, signal: AbortSignal.timeout(20_000),
+      });
+      if (res.status === 403) return "owner";
+      const { why } = await res.json();
+      return typeof why === "string" ? why : "away";
+    } catch {
+      return "away"; // not known whether it arrived: the same id goes again
+    }
+  }
+
+  /** The page is going away. An answer that waits for "undo" was meant: send it now, and
+   *  what else waits after it, for as long as the phone lets a hidden page work. */
+  function leave() {
+    const now = Date.now();
+    sync();
+    outbox = outbox.map((m) => (m.hold > now ? { ...m, hold: 0 } : m));
+    keep();
+    leaving = live ? new Set(outbox.filter((m) => m.state === "wait").map((m) => m.id)) : null;
+    hush();
+    pump();
+  }
+
+  async function stop() {
+    // The button turns into "stop" once the words are gone: a double tap is not a wish.
+    if (!talk?.busy || stopping || Date.now() - sentAt < 700) return;
+    stopping = talk.run || "?";
+    draw();
+    if (sample) {
+      talk = { ...talk, busy: false, run: "", saying: "" };
+      stopping = "";
+      return draw();
+    }
+    const why = await hand("stop", talk.run ? { run: talk.run } : {});
+    if (why) {
+      stopping = "";
+      tell("沒停下來，再按一次試試。");
+    }
+    draw();
+  }
+
+  // --- answers to what waits for the owner ----------------------------------------------
+
+  function answer(need, choice) {
+    const message = put(sayLine(need, choice), undoable ? UNDO_MS : 0);
+    answers = { ...answers, [need.id]: { choice, message, at: Date.now() } };
+    keep();
+    told = "";
+    draw();
+  }
+
+  /** What became of the answer to one card: null, or { choice, text, undo }. */
+  function answered(need) {
+    const a = answers[need.id];
+    if (!a) return null;
+    const m = outbox.find((x) => x.id === a.message);
+    if (!m || m.state === "sent") return { choice: a.choice, text: `已經告訴${chief}，正在處理。` };
+    if (m.state === "ask") return { choice: a.choice, text: "沒送出去，到聊天看看。", ask: true };
+    if (m.hold > Date.now()) return { choice: a.choice, text: "馬上送出…", undo: () => undo(m.id) };
+    return { choice: a.choice, text: live ? "正在送…" : "連上筆電就送出。", undo: m.tried ? null : () => undo(m.id) };
+  }
+
+  /** Takes back what was not handed over yet; false when it is too late. */
+  function undo(id) {
+    sync();
+    const free = outbox.some((m) => m.id === id && !m.tried);
+    if (free) drop(id);
+    else draw();
+    return free;
+  }
+
+  function drop(id) {
+    change(id, () => []);
+    answers = Object.fromEntries(Object.entries(answers).filter(([, a]) => a.message !== id));
+    keep();
+    draw();
+    changed();
+  }
+
+  // --- the screen ---------------------------------------------------------------------
+
+  const INK = { code: "code", bold: "b" };
+  const words = (text) => inline(text).map((p) => (p.t === "text" ? p.text : p.t === "link" ? h("a", { href: p.href, target: "_blank", rel: "noopener noreferrer" }, p.text) : h(INK[p.t], null, p.text)));
+  const cells = (line) => line.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+  const DRAW = {
+    text: (b) => h("p", null, words(b.lines.join("\n"))),
+    head: (b) => h("p", { class: "head" }, words(b.lines[0])),
+    rule: () => h("hr"),
+    quote: (b) => h("blockquote", null, words(b.lines.join("\n"))),
+    code: (b) => h("pre", { tabindex: "0" }, h("code", null, b.lines.join("\n"))),
+    list: (b) => h("ul", null, b.lines.map((l) => h("li", null, words(l)))),
+    steps: (b) => h("ol", { start: b.from }, b.lines.map((l) => h("li", null, words(l)))),
+    table: (b) => h("div", { class: "wide", tabindex: "0" }, h("table", null, b.lines.map((l, i) => h("tr", null, cells(l).map((c) => h(i ? "td" : "th", null, words(c))))))),
+  };
+  const rich = (text) => blocks(text).map((b) => DRAW[b.t](b));
+
+  function rowOf(m) {
+    if (m.who === "line") return h("li", { class: "break" }, "新的對話");
+    if (m.who === "note") return h("li", { class: "note" }, h("details", null, h("summary", null, gist(m.text, 40) || "自動訊息"), h("p", null, m.text)));
+    const extra = [m.files > 0 && `附了 ${m.files} 個檔案，在這裡還看不到`, m.cut && "後面太長，沒有顯示", m.failed && "這次回覆中途出錯了"].filter(Boolean);
+    return h("li", { class: m.who }, h("div", { class: "bubble" }, m.who === "me" ? h("p", null, m.text) : rich(m.text), extra.map((x) => h("p", { class: "small" }, x))));
+  }
+
+  function outRow(m) {
+    const say = m.state === "ask" ? WHY[m.why] ?? WHY.refused : m.state === "sent" ? "已送出" : m.hold > Date.now() ? "馬上送出…" : live ? "正在送…" : "連上筆電就送出";
+    const go = (act) => () => {
+      act();
+      changed();
+    };
+    const edit = go(() => {
+      if (m.state !== "ask" && !undo(m.id)) return;
+      box.value = [m.text, box.value].filter(Boolean).join("\n");
+      drop(m.id);
+      typed();
+      box.focus();
+    });
+    const resend = go(() => {
+      const id = newId();
+      change(m.id, (x) => {
+        const next = again(x, Date.now(), id);
+        for (const a of Object.values(answers)) if (a.message === m.id) a.message = next.id;
+        return [next];
+      });
+      lost.delete(m.id);
+      keep();
+      pump();
+      draw();
+    });
+    return h("li", { class: "me" }, h("div", { class: m.state === "ask" ? "bubble held" : "bubble" }, h("p", null, m.text)),
+      h("p", { class: m.state === "ask" ? "small warn" : "small" }, say),
+      m.state === "ask" && h("div", { class: "acts" },
+        !["long", "bad"].includes(m.why) && h("button", { class: "act main", onclick: resend }, "再送一次"),
+        h("button", { class: "act", onclick: edit }, "改一改"),
+        h("button", { class: "act", onclick: () => drop(m.id) }, "不送了")),
+      m.state === "wait" && !m.tried && h("button", { class: "act plain", onclick: edit }, "收回來改"));
+  }
+
+  const atEnd = () => innerHeight + scrollY >= document.documentElement.scrollHeight - 90;
+  const toEnd = () => scrollTo(0, document.documentElement.scrollHeight);
+
+  /** Draws the conversation. The reader's place stays, unless they are at the newest words. */
+  function draw(follow = false) {
+    dock();
+    const news_ = JSON.stringify([news()?.text, talk?.busy, live, outbox.map((m) => [m.id, m.state, m.tried > 0, m.hold > Date.now()])]);
+    if (news_ !== told) {
+      told = news_;
+      changed(); // only then: a card must not be replaced under the owner's finger
+    }
+    if (!inView) return;
+    const stay = !follow && !atEnd();
+    const list = $("talk");
+    const first = stay && [...list.children].find((el) => el.dataset.id && el.getBoundingClientRect().bottom > 60);
+    const place = first && { id: first.dataset.id, top: first.getBoundingClientRect().top };
+    const out = [];
+    const now = Date.now();
+    let before = 0;
+    const row = (id, was, make) => {
+      let kept = rows.get(id);
+      if (kept?.was !== was) {
+        kept = { was, el: make() };
+        kept.el.dataset.id = id;
+        rows.set(id, kept);
+      }
+      out.push(kept.el);
+    };
+    if (talk?.more) row("more", String(shown), () => h("li", { class: "break" }, shown < SHOWN_MAX ? h("button", { class: "act", onclick: older }, "看更早的") : "更早的在 OpenClaw 裡看"));
+    (talk?.messages ?? []).forEach((m, i) => {
+      if (m.at && paused(before, m.at)) row(`at ${m.id || i}`, clock(m.at, now), () => h("li", { class: "break" }, clock(m.at, now)));
+      before = m.at || before;
+      row(m.id || `n${i}`, JSON.stringify(m), () => rowOf(m));
+    });
+    if (talk?.saying) {
+      row("saying", talk.saying, () => h("li", { class: "them", "aria-live": "off" }, h("div", { class: "bubble" }, rich(talk.saying))));
+    } else if (talk?.busy) row("saying", "", () => h("li", { class: "them" }, h("div", { class: "bubble dots", role: "status", "aria-label": `${chief}正在想` }, h("i"), h("i"), h("i"))));
+    for (const m of talk?.waiting ?? []) if (!outbox.some((o) => o.id === m.sent)) row(`w${m.sent}`, m.text, () => h("li", { class: "me" }, h("div", { class: "bubble" }, h("p", null, m.text)), h("p", { class: "small" }, "排隊中，等這次回完")));
+    for (const m of outbox) row(`o${m.id}`, `${m.state}${m.why}${live}${m.tried > 0}${m.hold > now}`, () => outRow(m));
+    if (!out.length) row("empty", String(live), () => h("li", { class: "break" }, talk ? "說點什麼吧，跟在電腦上是同一段對話。" : "正在打開對話…"));
+    const now_ = new Set(out);
+    for (const [id, r] of rows) if (!now_.has(r.el)) rows.delete(id);
+    // Only what changed is touched, so that a selection or an open detail stays.
+    for (const el of [...list.children]) if (!now_.has(el)) el.remove();
+    out.forEach((el, i) => list.children[i] !== el && list.insertBefore(el, list.children[i] ?? null));
+    if (place) {
+      const el = [...list.children].find((x) => x.dataset.id === place.id);
+      if (el) scrollBy(0, el.getBoundingClientRect().top - place.top);
+    } else if (!stay) toEnd();
+    read();
+    dock();
+  }
+
+  /** Words come many times a second; the screen follows ten times a second. */
+  function soon() {
+    if (!tick) tick = setTimeout(() => { tick = 0; draw(); }, 100);
+  }
+
+  function older() {
+    shown = Math.min(SHOWN_MAX, shown + 120);
+    listen();
+  }
+
+  const lastWord = () => talk?.messages.findLast((m) => m.who === "them" && m.text.trim());
+  function read() {
+    const m = lastWord();
+    if (inView && m && document.visibilityState === "visible" && stored(KEYS.seen) !== m.id) store(KEYS.seen, m.id);
+  }
+  /** What the chief said since the owner last looked, in a line, or null. */
+  function news() {
+    const m = lastWord();
+    if (!on || !m) return null;
+    const seen = stored(KEYS.seen);
+    if (seen === null && !sample) store(KEYS.seen, m.id); // the first time, old words are not news
+    return seen !== m.id && (seen !== null || sample) ? { text: gist(m.text), when: m.at && ago(m.at, Date.now()) } : null;
+  }
+
+  let said = "";
+  let saidTimer = 0;
+  function tell(text) {
+    said = text;
+    clearTimeout(saidTimer);
+    saidTimer = setTimeout(() => { said = ""; dock(); }, 5000);
+    dock();
+  }
+
+  /** The row at the bottom: always there, on both views. */
+  function dock() {
+    $("dock").hidden = !on;
+    const stops = inView && Boolean(talk?.busy) && !box.value.trim();
+    const send = $("send");
+    send.dataset.act = stops ? "stop" : "send";
+    send.setAttribute("aria-label", stops ? "停止回覆" : "送出");
+    // Without the answer's name, stopping would also throw away what waits behind it.
+    send.disabled = stops ? Boolean(stopping) || (!live && !sample) || (!talk.run && talk.waiting.length > 0) : !box.value.trim();
+    const long = box.value.length > MAX_SEND * 0.9 && `${box.value.length} / ${MAX_SEND} 字`;
+    const line = said || long || (inView && !live && !sample ? (wasLive || fails ? "連不到筆電。話可以先打，連上就送。" : "正在連筆電…") : "");
+    $("line").hidden = !line;
+    if ($("line").textContent !== line) $("line").textContent = line;
+    $("down").hidden = !inView || atEnd();
+    document.documentElement.style.setProperty("--dock", on ? `${$("dock").offsetHeight}px` : "0px");
+  }
+
+  function typed() {
+    if (!sample) store(KEYS.draft, box.value || null);
+    box.style.height = "auto";
+    box.style.height = `${Math.min(box.scrollHeight, innerHeight * 0.35)}px`;
+    dock();
+  }
+
+  function submit() {
+    const text = box.value.trim();
+    if (!text) return;
+    if (text.length > MAX_SEND) return tell(WHY.long);
+    box.value = "";
+    sentAt = Date.now();
+    typed();
+    put(text);
+    return true;
+  }
+
+  // --- the preview: no laptop, one made-up answer -------------------------------------------
+
+  function pretend() {
+    const now = Date.now();
+    const held = outbox.find((m) => m.hold > now);
+    if (held) pumpTimer = setTimeout(check, held.hold - now + 20);
+    const m = nextToSend(outbox, now);
+    if (!m || talk.busy) return;
+    const at = () => new Date().toISOString();
+    outbox = outbox.filter((x) => x !== m);
+    talk = { ...talk, busy: true, saying: "", messages: [...talk.messages, { id: m.id, sent: m.id, who: "me", text: m.text, files: 0, at: at() }] };
+    const whole = "這是示範，所以我只會說這句。\n\n裝在筆電上以後，這裡就是**你和總管的同一段對話**，在電腦上說到一半，手機接著說就好。";
+    let n = 0;
+    const step = () => {
+      if (!talk.busy) return; // stopped
+      n += 3;
+      talk.saying = whole.slice(0, n);
+      if (n >= whole.length) {
+        talk = { ...talk, busy: false, saying: "", messages: [...talk.messages, { id: `a${m.id}`, sent: "", who: "them", text: whole, files: 0, at: at() }] };
+        pump();
+        changed();
+      } else setTimeout(step, 60);
+      soon();
+    };
+    setTimeout(step, 700);
+    soon();
+    changed();
+  }
+
+  // --- wiring -------------------------------------------------------------------------------
+
+  recall();
+  const phone = matchMedia("(hover: none), (pointer: coarse)");
+  box.addEventListener("input", typed);
+  box.addEventListener("keydown", (e) => {
+    // Enter also picks a word while typing Chinese; that one is not "send".
+    if (e.key !== "Enter" || e.shiftKey || e.isComposing || e.keyCode === 229 || phone.matches) return;
+    e.preventDefault();
+    $("send").dataset.act === "send" && $("send").click();
+  });
+  $("send").addEventListener("pointerdown", (e) => e.preventDefault()); // the keyboard stays
+  $("down").addEventListener("click", toEnd);
+  addEventListener("scroll", () => inView && ($("down").hidden = atEnd()), { passive: true });
+  const view = window.visualViewport;
+  const lift = () => {
+    // Where the keyboard covers the page instead of shrinking it, the row moves above it.
+    const kb = view.scale > 1.05 ? 0 : Math.max(0, innerHeight - view.height - view.offsetTop);
+    const end = inView && atEnd();
+    document.documentElement.style.setProperty("--kb", `${kb}px`);
+    if (end) toEnd();
+  };
+  view?.addEventListener("resize", lift);
+  view?.addEventListener("scroll", lift);
+  document.addEventListener("visibilitychange", () => (document.visibilityState === "visible" ? listen() : leave()));
+  addEventListener("pagehide", leave);
+  addEventListener("online", listen);
+  addEventListener("pageshow", (e) => e.persisted && listen());
+  addEventListener("storage", (e) => {
+    if (e.key !== null && e.key !== KEYS.outbox && e.key !== KEYS.answers) return;
+    sync();
+    if (live) pump(); // a hidden copy only watches
+    draw();
+  });
+  if (!sample) setInterval(() => source && Date.now() - heard > QUIET_MS && listen(), 5000);
+
+  return {
+    answer, answered, forget, news, stop, submit,
+    busy: () => Boolean(talk?.busy),
+    /** From the laptop's records: is there chat, and how the chief is called. */
+    state(offered, undo_, name) {
+      chief = name;
+      box.placeholder = `跟${chief}說…`;
+      undoable = undo_;
+      sync();
+      if (!sample) answers = openAnswers(answers, outbox, Date.now()); // old ones stop counting
+      if (offered === on) return;
+      on = offered;
+      if (on) listen();
+      else hush();
+      typed();
+    },
+    show(yes) {
+      inView = yes;
+      if (yes) rows.clear();
+      draw(yes);
+      if (yes) toEnd();
+    },
+    write(text) {
+      box.value = [box.value, text].filter(Boolean).join("\n");
+      typed();
+      box.focus();
+      box.setSelectionRange(box.value.length, box.value.length);
+    },
+  };
+}

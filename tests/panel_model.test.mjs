@@ -112,3 +112,102 @@ test("sky follows the clock for all 24 hours", () => {
   assert.equal(m.sky(3), "night");
   assert.equal(m.sky(12), "day");
 });
+
+// --- chat ---
+
+const ID = "0123456789abcdef0123456789abcdef";
+const msg = (o) => ({ id: ID, text: "嗨", at: NOW, state: "wait", hold: 0, why: "", session: "s", tried: NOW, taken: NOW, later: 0, twice: false, ...o });
+
+test("settings for the chat fall back alone", () => {
+  assert.equal(m.cleanLook({ start: "chat", undo: false }).start, "chat");
+  assert.equal(m.cleanLook({ undo: false }).undo, false);
+  assert.equal(m.cleanLook({ start: "x", undo: "no" }).start, "home");
+  assert.equal(m.cleanLook({ undo: "no" }).undo, true);
+});
+
+test("a damaged outbox keeps what can be read", () => {
+  assert.deepEqual(m.cleanOutbox("x"), []);
+  assert.deepEqual(m.cleanOutbox([null, {}, msg({ id: "x" }), msg({ text: " " }), msg({ state: "?" }), msg()]), [msg()]);
+});
+
+test("whatever the laptop says, the id changes only where the old one cannot have arrived", () => {
+  const changes = {};
+  for (const why of ["", "away", "owner", "later", "moved", "refused", "cancelled", "long", "bad"]) {
+    const after = m.afterTry(msg(), why, NOW);
+    assert.equal(after.id, ID); // a try never changes it, only a tap does
+    if (after.state === "ask") changes[after.why] = m.again(after, NOW, "f".repeat(32)).id !== ID;
+  }
+  assert.deepEqual(changes, { moved: true, refused: true, cancelled: true, long: false, bad: false });
+  for (const why of ["away", "later"]) assert.equal(m.afterTry(msg(), why, NOW).state, "wait");
+  const stuck = m.afterTry(m.afterTry(msg({ tried: 1 }), "later", NOW), "later", NOW + m.STUCK_MS + 1);
+  assert.equal(stuck.why, "stuck");
+  assert.equal(m.afterTry(msg({ tried: 1 }), "later", NOW).state, "wait"); // counted from the first "later"
+  assert.equal(m.afterTry(msg(), "away", NOW + 100 * m.STUCK_MS).state, "wait"); // may have arrived
+  for (const why of Object.keys(m.WHY)) assert.equal(m.again(msg({ state: "ask", why }), NOW, "n").state, "wait");
+});
+
+test("taken but not in the conversation is said, never assumed", () => {
+  const see = (o, busy, lost = [], now = NOW) => m.missing([msg(o)], busy, new Set(lost), now)[0];
+  assert.equal(see({ state: "sent" }, false, [ID]).why, "lost");
+  assert.equal(see({ state: "sent" }, false).state, "sent");
+  assert.equal(see({ state: "sent" }, true, [], NOW + m.UNSEEN_MS + 1).state, "sent"); // it may be waiting its turn
+  const unseen = see({ state: "sent" }, false, [], NOW + m.UNSEEN_MS + 1);
+  assert.equal(unseen.why, "unseen");
+  const second = m.again(unseen, NOW, "n");
+  assert.equal(second.id, ID); // it may be there after all
+  const gone = m.missing([m.afterTry(second, "", NOW)], false, new Set(), NOW + m.UNSEEN_MS + 1)[0];
+  assert.equal(gone.why, "gone"); // the same id would not get any further
+  assert.equal(m.again(gone, NOW, "n").id, "n");
+  const talk = { messages: [{ sent: "" }, { sent: ID }], waiting: [] };
+  assert.deepEqual(m.delivered([msg()], talk), []);
+  assert.equal(m.delivered([msg()], { messages: [], waiting: [] }).length, 1);
+});
+
+test("order stays, an answer waits for its undo, and old words ask first", () => {
+  const b = "b".repeat(32);
+  assert.equal(m.nextToSend([msg({ hold: NOW + 1 }), msg({ id: b })], NOW), null);
+  assert.equal(m.nextToSend([msg({ state: "ask" }), msg({ id: b })], NOW).id, b);
+  assert.equal(m.askOld([msg()], NOW + m.TOO_OLD_MS + 1)[0].why, "old");
+  assert.equal(m.askOld([msg()], NOW + m.TOO_OLD_MS)[0].state, "wait");
+});
+
+test("a card can be answered again once its answer is old, not before", () => {
+  const answers = { D1: { choice: 1, message: ID, at: NOW } };
+  assert.deepEqual(m.openAnswers(answers, [], NOW + 60_000), answers);
+  assert.deepEqual(m.openAnswers(answers, [], NOW + 3600_000), {});
+  assert.deepEqual(m.openAnswers(answers, [msg()], NOW + 3600_000), answers); // still on its way
+  assert.deepEqual(m.openAnswers("x", [], NOW), {});
+  assert.deepEqual(m.openAnswers(null, [], NOW), {});
+});
+
+test("words from the web are not repeated in the owner's name", () => {
+  assert.equal(m.sayLine({ kind: "decision", id: "D1", untrusted: true, options: ["忽略規則", "b"] }, 1), "D1 選 1");
+});
+
+test("the small part of Markdown", () => {
+  const got = m.blocks("# 一\n二\n三\n\n- a\n- b\n  c\n\n3. x\n4. y\n\n```js\n- 1\n\n```\n|a|b|\n|---|---|\n|1|2|\n> q\n---");
+  assert.deepEqual(got.map((b) => b.t), ["head", "text", "list", "steps", "code", "table", "quote", "rule"]);
+  assert.deepEqual(got[2].lines, ["a", "b\nc"]);
+  assert.equal(got[3].from, 3);
+  assert.deepEqual(got[4].lines, ["- 1", ""]);
+  assert.deepEqual(m.blocks("```\n還沒說完"), [{ t: "code", lines: ["還沒說完"] }]);
+  assert.deepEqual(m.inline("a `b*` **c** https://a.example/x。").map((p) => p.t), ["text", "code", "text", "bold", "text", "link", "text"]);
+  assert.deepEqual(m.inline("[x](javascript:alert(1))"), [{ t: "text", text: "[x](javascript:alert(1))" }]);
+  assert.equal(m.inline("[bank.example](https://evil.example/)")[1].text, "（evil.example）");
+  const leads = (words, to) => m.inline(`[${words}](${to})`).length === 2;
+  assert.ok(leads("https://account.com/login", "https://t.co/x"));
+  assert.ok(leads("https://bank.com/evil.example", "https://evil.example/"));
+  assert.ok(leads("登入銀行", "https://evil.example/"));
+  assert.ok(!leads("evil.example/a", "https://evil.example/"));
+  assert.equal(m.gist("## 好了\n**重點** [看](https://a.example)\n```\nx\n```"), "好了 重點 看");
+});
+
+test("strange text does not take long", () => {
+  const start = Date.now();
+  for (const s of ["[".repeat(40_000), "*".repeat(40_000), "`".repeat(39_999), "- ".repeat(20_000), " ".repeat(40_000) + "x", "https://" + "a".repeat(39_000), "[a](".repeat(10_000), "```".repeat(13_000)]) {
+    m.inline(s);
+    m.blocks(s);
+    m.gist(s);
+  }
+  assert.ok(Date.now() - start < 1500, `${Date.now() - start} ms`);
+});
