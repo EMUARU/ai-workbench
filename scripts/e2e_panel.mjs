@@ -42,6 +42,13 @@ for w in ("5h", "weekly"):
 assert.equal(seeded.status, 0, seeded.stderr);
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+async function until(ok) {
+  for (let i = 0; i < 100; i++) {
+    if (await ok()) return;
+    await wait(50);
+  }
+  throw new Error(`never: ${ok}`);
+}
 let server;
 async function up() {
   server = spawn(python, ["-m", "ai_workbench.panel", "--config", join(dir, "secretary.toml")], { env, stdio: ["ignore", "ignore", "inherit"] });
@@ -76,6 +83,166 @@ async function phone() {
 const text = (page) => page.innerText("body");
 
 const cases = {
+  "a thing is added, put off, finished and brought back, and the laptop has it each time": async (p) => {
+    const has = async (id, words) => {
+      const s = await p.evaluate(() => fetch("api/state").then((r) => r.json()));
+      return s.promises.items.some((t) => t.text === words) === id;
+    };
+    await p.click("#add-task");
+    await p.fill("#task-text", "交報告<b>");
+    await p.click("#sheet >> text=加進去");
+    await p.waitForSelector(".task >> text=交報告<b>");
+    assert.ok(await has(true, "交報告<b>"));
+    await p.click(".task .what");
+    await p.click("#sheet >> text=明天");
+    await p.waitForSelector(".task >> text=明天 18:00 前");
+    await p.click(".task .ring");
+    await p.waitForSelector("#undo-task");
+    assert.equal(await p.locator(".task").count(), 0);
+    await wait(300);
+    assert.ok(await has(false, "交報告<b>"));
+    await p.click("#undo-task");
+    await p.waitForSelector(".task >> text=明天 18:00 前");
+    assert.ok(await has(true, "交報告<b>"));
+    await p.click(".task .what");
+    await p.click("#sheet >> text=不做了");
+    await p.waitForSelector("text=拿掉了：交報告<b>");
+  },
+  "with no laptop: said, and new things wait on the phone, also when it is closed": async (p) => {
+    const put = async (words) => {
+      await p.click("#add-task");
+      await p.fill("#task-text", words);
+      await p.click("#sheet >> text=加進去");
+    };
+    const row = (words) => p.locator(".task", { hasText: words });
+    await put("先記著");
+    await row("先記著").locator(".ring[id]").waitFor();
+    await down();
+    await row("先記著").locator(".ring").click();
+    await p.waitForSelector("text=連不到筆電，可能沒有改到");
+    assert.equal(await row("先記著").count(), 1);
+    await put("第二件");
+    await put("不要了");
+    await row("第二件").getByText("連上筆電就加進去").waitFor();
+    await row("不要了").getByText("不加了").click();
+    await p.reload();
+    await row("第二件").getByText("連上筆電就加進去").waitFor();
+    assert.equal(await row("不要了").count(), 0);
+    await up();
+    await p.click("#refresh");
+    await row("第二件").locator(".ring[id]").waitFor();
+    assert.equal(await row("第二件").count(), 1);
+  },
+  "answers that are lost: every thing once, with its own words; what was done counts": async (p) => {
+    const texts = () => p.evaluate(() => fetch("api/state").then((r) => r.json()).then((s) => s.promises.items.map((t) => t.text)));
+    const old = await texts();
+    let lost = 0;
+    await p.route("**/api/task", async (r) => {
+      await r.fetch().catch(() => {}); // the page may be gone while this waits
+      lost++;
+      await r.abort().catch(() => {});
+    });
+    for (const words of ["買牛奶", "買蛋"]) {
+      await p.click("#add-task");
+      await p.fill("#task-text", words);
+      await p.click("#sheet >> text=加進去");
+    }
+    await until(() => lost >= 2);
+    assert.equal(await p.locator(".task", { hasText: "買牛奶" }).count(), 1);
+    await p.unroute("**/api/task");
+    await p.click("#refresh");
+    await until(async () => (await p.locator(".waits").count()) === 0);
+    assert.deepEqual((await texts()).slice().sort(), [...old, "買牛奶", "買蛋"].sort());
+    await p.route("**/api/task", async (r) => { await r.fetch(); await r.abort(); }, { times: 1 });
+    await p.locator(".task", { hasText: "買蛋" }).locator(".ring").click();
+    await until(async () => !(await texts()).includes("買蛋"));
+    assert.match(await p.innerText("#undo-line"), /做完了：買蛋/);
+  },
+  "new things: Enter, a full phone, dropped while another is sent, refused by the laptop": async (p) => {
+    const put = async (words, how = () => p.keyboard.press("Enter")) => {
+      await p.click("#add-task");
+      await p.fill("#task-text", words);
+      await how();
+    };
+    const row = (words) => p.locator(".task", { hasText: words });
+    await put("用 Enter 加");
+    await row("用 Enter 加").locator(".ring[id]").waitFor();
+    assert.ok(!(await p.isVisible("#sheet")));
+    await p.route("**/api/task", (r) => r.abort());
+    await put("甲一");
+    await p.evaluate(() => { const set = Storage.prototype.setItem; window.free = () => (Storage.prototype.setItem = set); Storage.prototype.setItem = () => { throw new Error("full"); }; });
+    await put("甲二");
+    await wait(300);
+    assert.equal(await row("甲二").count(), 1);
+    await p.evaluate(() => window.free());
+    await p.unroute("**/api/task");
+    await p.click("#refresh");
+    for (const words of ["甲一", "甲二"]) await row(words).locator(".ring[id]").waitFor();
+    let sent = [];
+    await p.route("**/api/task", async (r) => { sent.push(r.request().postDataJSON().text); await wait(500); await r.continue(); });
+    await put("乙一");
+    await put("乙二");
+    await row("乙二").getByText("不加了").click();
+    await row("乙一").locator(".ring[id]").waitFor();
+    await wait(700);
+    assert.deepEqual(sent, ["乙一"]);
+    await p.unroute("**/api/task");
+    await p.route("**/api/task", (r) => r.fulfill({ status: 409, body: '{"why":"bad"}' }), { times: 1 });
+    await put("看不懂的");
+    await row("看不懂的").getByText("筆電看不懂").waitFor();
+    sent = 0;
+    await p.route("**/api/task", (r) => { sent++; return r.fulfill({ status: 403, body: '{"why":"owner"}' }); });
+    await put("被拒的");
+    await wait(800);
+    assert.ok(sent <= 2, `${sent} requests`);
+    assert.equal(await row("被拒的").count(), 1);
+    await p.evaluate(() => localStorage.removeItem("panel-adds"));
+  },
+  "the preview works without a laptop": async (p) => {
+    const file = join(dir, "preview.html");
+    assert.equal(spawnSync(python, ["-m", "ai_workbench.panel", "--preview", file], { env }).status, 0);
+    await p.goto(`file://${file}`);
+    await p.waitForSelector(".task");
+    const n = await p.locator(".task").count();
+    await p.locator(".task .ring").first().click();
+    assert.equal(await p.locator(".task").count(), n - 1);
+    await p.click("#undo-task");
+    await p.click("#add-task");
+    await p.fill("#task-text", "新的");
+    await p.click("#sheet >> text=加進去");
+    assert.equal(await p.locator(".task").count(), n + 1);
+  },
+  "undo right after done, slow network: the undo wins; a look from before a tap changes nothing": async (p) => {
+    await p.click("#add-task");
+    await p.fill("#task-text", "慢慢來");
+    await p.click("#sheet >> text=加進去");
+    const row = p.locator(".task", { hasText: "慢慢來" });
+    await row.waitFor();
+    let first = true;
+    await p.route("**/api/task", async (r) => { if (first) { first = false; await wait(700); } await r.continue(); });
+    await row.locator(".ring").click();
+    await p.click("#undo-task");
+    await wait(1200);
+    assert.equal(await row.count(), 1);
+    // The old list arrives after the tap.
+    await p.route("**/api/state", async (r) => { const res = await r.fetch(); await wait(600); await r.fulfill({ response: res }); }, { times: 1 });
+    await p.click("#refresh");
+    await wait(200);
+    await row.locator(".ring").click();
+    await wait(1000);
+    assert.equal(await row.count(), 0);
+  },
+  "not the owner any more: nothing of the list stays on the screen": async (p) => {
+    await p.click("#add-task");
+    await p.fill("#task-text", "秘密");
+    await p.click("#sheet >> text=加進去");
+    await p.locator(".task", { hasText: "秘密" }).locator(".ring[id]").waitFor();
+    await p.route("**/api/**", (r) => r.fulfill({ status: 403, body: '{"why":"owner"}' }));
+    await p.locator(".task", { hasText: "秘密" }).locator(".ring").click();
+    await p.waitForSelector("text=只給主人看");
+    assert.doesNotMatch(await text(p), /秘密/);
+    assert.doesNotMatch(await p.evaluate(() => JSON.stringify(localStorage)), /秘密/);
+  },
   "data is text, never markup": async (p) => {
     assert.match(await text(p), /<b>MARK<\/b>/);
     assert.equal(await p.locator("main b:text('MARK'), main img").count(), 0);
@@ -165,7 +332,7 @@ const cases = {
 let failed = 0;
 await up();
 try {
-  for (const [name, run] of Object.entries(cases)) {
+  for (const [name, run] of Object.entries(cases).filter(([n]) => n.includes(process.argv[2] ?? ""))) {
     const p = await phone();
     try {
       await run(p);

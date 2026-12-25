@@ -1,10 +1,12 @@
 import { makeChat } from "./chat.js";
-import { DEFAULT_LOOK, PALETTES, QUOTAS, SCHEMES, SECTIONS, SIZES, READS, STARTS, VERSION, WINDOWS, WORK_STATES, ago, cleanLook, clock, dueWords, headline, nextExpiry, quotaView, sayLine, shiftTimes, summary, vendorView, webLink } from "./model.js";
+import { DEFAULT_LOOK, PALETTES, QUOTAS, SCHEMES, SECTIONS, SIZES, READS, STARTS, UNCHANGED, VERSION, WINDOWS, WORK_STATES, ago, cleanAdds, cleanLook, clock, dueWords, headline, laterTimes, nextExpiry, quotaView, sayLine, shiftTimes, summary, tasksOf, vendorView, webLink, withAdds, withTask } from "./model.js";
 
 const LOOK_KEY = "panel-look";
 const COPY_KEY = "panel-last";
+const ADDS_KEY = "panel-adds";
 const EVERY_MS = 60_000;
 const WAIT_MS = 10_000;
+const UNDO_TASK_MS = 8000;
 const OLD_MS = 2 * EVERY_MS; // older than this, the page says so while it asks
 
 const $ = (id) => document.getElementById(id);
@@ -50,6 +52,18 @@ let openVendor = ""; // the vendor whose quota sheet is open
 let chat = null; // the conversation, see chat.js
 let view = "home";
 let expiry = 0; // timer for the next number that stops being current
+let changes = 0; // goes up with every change to the list: data asked for before it is old
+let undone = null; // { text, t }: what was just finished, for a moment
+let undoTimer = 0;
+let shownUndone = null;
+let real = null; // the laptop's data; ``state`` is this with ``pending`` on top
+let pending = []; // changes to the list on their way
+let chain = Promise.resolve(""); // the last request about the list
+let unsaved = []; // new things that the phone could not store
+const gone = new Set(); // keys of new things that need not be sent any more
+let askAgain = 0; // when new things may be sent again after a refusal
+let adding = false;
+let looking = null; // the request for data on its way
 
 // --- look ---------------------------------------------------------------------------
 
@@ -83,6 +97,22 @@ function part(id, body, note) {
   const more = p.more > 0 && h("p", { class: "card empty" }, `還有 ${p.more} 件，在聊天裡問就看得到。`);
   return h("section", { "aria-label": SECTIONS[id] }, h("h2", null, SECTIONS[id], note && h("span", null, note)), body, more, missing);
 }
+
+/** One thing on the list: the ring finishes it, the words open what else can be done. */
+function taskRow(t, now) {
+  const due = dueWords(t.due, now);
+  if (t.waits) {
+    const drop = () => (dropAdd(t.id.slice(1)), settle(), render());
+    return h("li", { class: "task waits" }, h("span", { class: "ring", "aria-hidden": "true" }),
+      h("div", { class: "what" }, h("span", null, t.text), h("span", { class: t.why ? "small warn" : "small" }, [t.why ? UNCHANGED[t.why] ?? UNCHANGED.bad : "連上筆電就加進去", due.text].filter(Boolean).join(" · "))),
+      h("button", { class: "act plain", onclick: drop }, "不加了"));
+  }
+  return h("li", { class: "task" },
+    h("button", { class: "ring", id: `done-${t.id}`, "aria-label": `完成：${t.text}`, onclick: () => changeTask({ op: "done", id: t.id }, t) }),
+    h("button", { class: "what", id: `task-${t.id}`, onclick: () => taskSheet(t) }, h("span", null, t.text),
+      (due.text || t.platform) && h("span", { class: due.late ? "small warn" : "small" }, [t.platform && "團隊答應你", due.text].filter(Boolean).join(" · "))));
+}
+const taskRows = (list, now) => list.length > 0 && h("ul", { class: "card rows" }, list.map((t) => taskRow(t, now)));
 
 const empty = (id, text) => (state[id].ok ? h("p", { class: "card empty" }, text) : null);
 
@@ -136,24 +166,26 @@ function quotaRow(vendor, now) {
 
 const BUILD = {
   // Nothing to decide: the first line of the page says so already.
-  needs: () => (state.needs.items.length || !state.needs.ok) && part("needs", state.needs.items.length ? h("div", null, state.needs.items.map(needCard)) : empty("needs", "")),
+  needs: (now) => {
+    const { now: mine } = tasksOf(state, now);
+    const some = state.needs.items.length || mine.length;
+    return (some || !state.needs.ok) && part("needs", some ? h("div", null, state.needs.items.map(needCard), taskRows(mine, now)) : empty("needs", ""));
+  },
   quota: (now) => part("quota", state.quota.items.length ? h("div", { class: "card rows" }, state.quota.items.map((v) => quotaRow(v, now))) : empty("quota", "沒有開啟的廠商。"), look.quota === "left" ? "每家最緊的那一格" : "每家用最多的那一格"),
-  work: (now) => part("work", state.work.items.length ? h("ul", { class: "card rows" }, state.work.items.map((w) => {
+  work: (now) => part("work", state.work.items.length || tasksOf(state, now).team.length ? h("ul", { class: "card rows" }, state.work.items.map((w) => {
     const s = WORK_STATES[w.state];
     return h("li", null, h("div", null, w.text),
       h("div", { class: "steps", "aria-hidden": "true" }, [1, 2, 3].map((n) => h("i", { class: n <= s.step ? "on" : "" }))),
       h("div", { class: "small" }, [s.text, w.who, w.returns > 0 && `退回過 ${w.returns} 次`, w.since && ago(w.since, now)].filter(Boolean).join(" · ")));
-  })) : empty("work", "現在沒有交辦中的工作。")),
-  promises: (now) => part("promises", state.promises.items.length ? h("ul", { class: "card rows" }, state.promises.items.map((c) => {
-    const due = dueWords(c.due, now);
-    return h("li", null, h("div", null, c.text),
-      h("div", { class: due.late ? "small warn" : "small" }, [c.platform ? "團隊答應你" : "你答應的", due.text].filter(Boolean).join(" · ")));
-  })) : empty("promises", "沒有記著的事。")),
+  }), tasksOf(state, now).team.map((t) => taskRow(t, now))) : empty("work", `${state.chief}手上現在沒有工作。`)),
+  promises: (now) => part("promises", h("div", null,
+    taskRows(tasksOf(state, now).later, now) || empty("promises", "之後沒有記著的事。"),
+    h("button", { class: "act add", id: "add-task", onclick: addSheet, onkeydown: (e) => e.repeat && e.preventDefault() }, "＋ 加一件事"))),
 };
 
 function render() {
   const now = Date.now();
-  $("headline").textContent = state ? headline(state) : away ? "現在看不到筆電" : "正在打開…";
+  $("headline").textContent = state ? headline(state, now) : away ? "現在看不到筆電" : "正在打開…";
   $("summary").textContent = state ? summary(state, now) : "";
   $("chief").textContent = state?.chief ?? "總管";
   $("stamp").textContent = state ? `${clock(state.at, now)} 更新` : "";
@@ -166,6 +198,10 @@ function render() {
   clearTimeout(expiry);
   if (!state) {
     $("peek").hidden = true;
+    pending = [];
+    sayDone(null);
+    undoLine();
+    if (sheet.dataset.kind === "task") sheet.close();
     $("peek").replaceChildren();
     if (openVendor || sheet.dataset.kind === "say") sheet.close(); // no data left to talk about
     return $("parts").replaceChildren();
@@ -181,13 +217,185 @@ function render() {
   const news = state.chat && chat.news();
   $("peek").hidden = !news && !(state.chat && chat.busy());
   $("peek").replaceChildren(h("b", null, news ? `${state.chief}回你了` : `${state.chief}正在回…`), ...(news ? [h("span", null, news.text), h("small", null, news.when)] : []));
-  const waits = state.needs.items.length + (state.needs.more ?? 0);
+  const waits = state.needs.items.length + (state.needs.more ?? 0) + tasksOf(state, now).now.length;
   $("switch").dataset.count = view === "chat" && waits ? String(waits) : "";
   $("switch").classList.toggle("news", view === "home" && Boolean(news));
+  undoLine();
   $("parts").replaceChildren(...look.order.filter((id) => !look.hidden.includes(id)).map((id) => BUILD[id](now)).filter(Boolean));
   if (focus && !document.activeElement?.id) $(focus)?.focus({ preventScroll: true });
   const { ok, items } = state.platform;
   $("foot").textContent = sampleNode ? "示範資料，不是你的真實紀錄" : items.length ? `平台：${items.map((i) => i.text).join("；")}${ok ? "" : "；有些紀錄讀不到"}` : ok ? "平台過去一天沒有出狀況" : "平台狀況讀不到";
+}
+
+// --- the list -------------------------------------------------------------------------
+
+/** What is on the screen: the laptop's list, with the changes that are on their way. */
+function settle() {
+  state = real && withAdds(pending.reduce(withTask, real), storedAdds());
+}
+
+/** One request after another: an undo must not overtake what it undoes. A lost answer is
+ *  asked for again with the same words, which changes nothing when it did arrive. */
+const inLine = (body) => (chain = chain.then(async () => {
+  const first = await handTask(body);
+  return first.why === "away" ? handTask(body) : first;
+}));
+
+/** Shows a change at once and hands it to the laptop. What was not made is said and goes back. */
+async function changeTask(change, t) {
+  if (!state) return;
+  const mine = { ...change, was: t };
+  pending = [...pending, mine];
+  sheet.close();
+  sayDone(["done", "drop"].includes(change.op) ? { t, text: `${change.op === "done" ? "做完了" : "拿掉了"}：${t.text}` } : null);
+  settle();
+  render();
+  if (document.activeElement === document.body) $("undo-task")?.focus({ preventScroll: true });
+  const { why } = await inLine(change);
+  if (!why && real) {
+    real = withTask(real, mine);
+    store(COPY_KEY, real);
+  }
+  changes++; // data asked for before this is old
+  if (!sampleNode) await load();
+  pending = pending.filter((x) => x !== mine);
+  settle();
+  if (why && state) sayDone({ text: `${UNCHANGED[why] ?? UNCHANGED.bad}（${t.text}）`, t: change.op === "reopen" && t });
+  render();
+}
+
+function undoLine() {
+  if (undone === shownUndone) return; // said once
+  shownUndone = undone;
+  const { t, text } = undone ?? {};
+  $("undo-line").replaceChildren(...[text && h("span", null, text), t && h("button", { class: "act", id: "undo-task", onclick: () => changeTask({ op: "reopen", id: t.id }, t) }, "復原")].filter(Boolean));
+}
+
+function sayDone(what) {
+  clearTimeout(undoTimer);
+  undone = what;
+  if (what) undoTimer = setTimeout(() => {
+    undone = null;
+    render();
+  }, UNDO_TASK_MS);
+}
+
+async function handTask(change) {
+  if (sampleNode) return { why: "" };
+  try {
+    const res = await fetch("api/task", { method: "POST", headers: { "Content-Type": "application/json", "X-Panel": "1" }, body: JSON.stringify(change), keepalive: true, signal: AbortSignal.timeout(WAIT_MS) });
+    return await res.json();
+  } catch {
+    return { why: "away" };
+  }
+}
+
+/** Buttons for a time, and a field for any other. */
+function whenButtons(pick) {
+  const far = Date.now() + 3 * 365 * 86400_000; // as in tasks.py
+  const own = h("input", { type: "datetime-local", id: "task-when", "aria-label": "自己選時間", max: `${new Date(far).getFullYear()}-01-01T00:00` });
+  own.addEventListener("change", () => {
+    const at = new Date(own.value);
+    $("task-own").hidden = Number.isNaN(at.getTime()) || at.getTime() > far;
+  });
+  return [h("div", { class: "acts" }, laterTimes(Date.now()).map(([word, at]) => h("button", { class: "act", onclick: () => pick(at) }, word))),
+    h("div", { class: "acts" }, own, h("button", { class: "act main", id: "task-own", hidden: true, onclick: () => pick(new Date(own.value).toISOString()) }, "就這個時間"))];
+}
+
+function taskSheet(t) {
+  const now = Date.now();
+  openSheet("task", "這件事",
+    h("p", { class: "say" }, t.text), h("p", { class: "small" }, dueWords(t.due, now).text || "沒有期限"),
+    h("div", { class: "acts" }, h("button", { class: "act main", onclick: () => changeTask({ op: "done", id: t.id }, t) }, "完成"),
+      state.chat && !t.platform && h("button", { class: "act", onclick: () => { sheet.close(); goTo("chat"); chat.write(`幫我處理 ${t.id}：${t.text}`); } }, `交給${state.chief}`),
+      h("button", { class: "act", onclick: () => changeTask({ op: "drop", id: t.id }, t) }, "不做了")),
+    h("h3", null, t.due ? "延到" : "什麼時候前"),
+    whenButtons((due) => changeTask({ op: "due", id: t.id, due }, t)),
+    t.due && h("div", { class: "acts" }, h("button", { class: "act plain", onclick: () => changeTask({ op: "due", id: t.id, due: "" }, t) }, "不要期限")));
+}
+
+function addSheet() {
+  const words = h("input", { type: "text", id: "task-text", maxlength: 300, placeholder: "要做什麼？", "aria-label": "要做什麼", enterkeyhint: "done", autocomplete: "off" });
+  const add = (due) => {
+    const text = words.value.trim();
+    if (!text) return words.focus();
+    const key = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
+    sheet.close();
+    if (sampleNode) real = withTask(real, { op: "add", id: `C0-${key}`, text, due });
+    else keepAdd({ key, text, due });
+    settle();
+    render();
+    sendAdds();
+  };
+  words.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || e.isComposing || e.keyCode === 229) return;
+    e.preventDefault(); // else it also presses what gets the focus next
+    add("");
+  });
+  openSheet("task", "加一件事", words,
+    h("div", { class: "acts" }, h("button", { class: "act main", onclick: () => add("") }, "加進去")),
+    h("h3", null, "有期限的話，直接選"), whenButtons(add));
+  words.focus();
+}
+
+/** New things that wait on this phone. Read anew each time: another open copy may have added
+ *  or dropped some. What the phone would not store is only in ``unsaved``. */
+function storedAdds() {
+  const saved = cleanAdds(stored(ADDS_KEY));
+  return [...saved, ...unsaved.filter((a) => !saved.some((x) => x.key === a.key))].filter((a) => !gone.has(a.key));
+}
+
+function keepAdd(a) {
+  const rest = storedAdds().filter((x) => x.key !== a.key);
+  unsaved = unsaved.filter((x) => x.key !== a.key);
+  if (store(ADDS_KEY, [...rest, a])) return void (unsaved = []); // the others went with it
+  unsaved.push(a);
+  sayDone({ text: "手機存不下，加進去之前先別關掉小窗。" });
+}
+
+/** The laptop has it, or the owner does not want it any more. */
+function dropAdd(key) {
+  gone.add(key); // also when this cannot be stored
+  unsaved = unsaved.filter((a) => a.key !== key);
+  const rest = storedAdds();
+  if (store(ADDS_KEY, rest.length ? rest : null)) unsaved = [];
+}
+
+/** Hands new things to the laptop, now or when it is there again. Each has the key of its
+ *  tap, so however often it is sent, it is one thing. */
+async function sendAdds() {
+  if (adding || sampleNode) return;
+  adding = true;
+  let some = false;
+  for (const { key } of storedAdds()) {
+    const a = storedAdds().find((x) => x.key === key); // it may have been dropped meanwhile
+    if (!a || a.why) continue;
+    const { why, id } = await inLine({ op: "add", key, text: a.text, due: a.due });
+    changes++;
+    if (why === "away") break;
+    if (why === "broken" || why === "owner") {
+      askAgain = Date.now() + EVERY_MS / 2; // not at once: it would go round in circles
+      if (why === "broken") sayDone({ text: UNCHANGED.broken });
+      else some = true; // the next look says so
+      break;
+    }
+    if (why) {
+      // Its words stay until the owner drops it, which may have happened meanwhile.
+      if (storedAdds().some((x) => x.key === key)) keepAdd({ ...a, why });
+      continue;
+    }
+    some = true;
+    if (real) {
+      real = withTask(withTask(real, { op: "done", id }), { op: "add", id, key, text: a.text, due: a.due });
+      store(COPY_KEY, real);
+    }
+    dropAdd(key);
+    if (!undone) sayDone({ text: `加進去了：${a.text}` });
+  }
+  adding = false;
+  settle();
+  render();
+  if (some) load();
 }
 
 // --- sheets -------------------------------------------------------------------------
@@ -328,39 +536,50 @@ function goTo(to) {
 async function load() {
   if (sampleNode) {
     const s = JSON.parse(sampleNode.textContent);
-    state = shiftTimes(s, Date.now() - new Date(s.at).getTime());
-    return render();
+    real = shiftTimes(real ?? s, Date.now() - new Date((real ?? s).at).getTime());
+    settle();
+    return void render();
   }
-  if (loading) return render(); // the phone may have slept since that request went out
+  if (looking) render(); // the phone may have slept since that request went out
+  return (looking ??= fetchState().finally(() => (looking = null)));
+}
+
+async function fetchState() {
   loading = true;
   $("refresh").classList.add("busy");
-  try {
-    render(); // the phone may have slept: what is on the screen can be hours old
-    const res = await fetch("api/state", { cache: "no-store", signal: AbortSignal.timeout(WAIT_MS) });
-    if (res.status === 403) {
-      state = null; // not the owner's sign-in any more: forget the copy too
-      chat.forget();
-      store(COPY_KEY, null);
-      away = "這個小窗只給主人看。請確認手機的 Tailscale 登入。";
-    } else if (!res.ok) {
-      away = "小窗的程式沒有回應。";
-    } else {
-      const fresh = await res.json();
-      if (fresh.version !== VERSION) {
-        away = "小窗更新過了，關掉再打開一次。";
+  let seen;
+  do {
+    seen = changes;
+    try {
+      render(); // the phone may have slept: what is on the screen can be hours old
+      const res = await fetch("api/state", { cache: "no-store", signal: AbortSignal.timeout(WAIT_MS) });
+      if (res.status === 403) {
+        real = null; // not the owner's sign-in any more: forget the copy too
+        chat.forget();
+        store(COPY_KEY, null);
+        away = "這個小窗只給主人看。請確認手機的 Tailscale 登入。";
+      } else if (!res.ok) {
+        away = "小窗的程式沒有回應。";
       } else {
-        state = fresh;
-        away = "";
-        store(COPY_KEY, state);
+        const fresh = await res.json();
+        if (seen !== changes) continue; // from before a change: it would show the old list
+        if (fresh.version !== VERSION) {
+          away = "小窗更新過了，關掉再打開一次。";
+        } else {
+          real = fresh;
+          away = "";
+          store(COPY_KEY, real);
+        }
       }
+    } catch {
+      away = "連不到筆電，它可能睡著了。";
     }
-  } catch {
-    away = "連不到筆電，它可能睡著了。";
-  } finally {
-    loading = false;
-    $("refresh").classList.remove("busy");
-  }
+  } while (seen !== changes);
+  settle();
+  loading = false;
+  $("refresh").classList.remove("busy");
   render();
+  if (!away && Date.now() >= askAgain && storedAdds().some((a) => !a.why)) sendAdds();
 }
 
 function start() {
@@ -370,9 +589,14 @@ function start() {
   show("home");
   if (!sampleNode) {
     const copy = stored(COPY_KEY);
-    if (copy?.version === VERSION) state = copy;
+    if (copy?.version === VERSION) real = copy;
   }
   $("refresh").addEventListener("click", load);
+  addEventListener("storage", (e) => {
+    if (e.key !== ADDS_KEY) return;
+    settle();
+    render();
+  });
   $("switch").addEventListener("click", () => goTo(view === "chat" ? "home" : "chat"));
   $("peek").addEventListener("click", () => goTo("chat"));
   $("send").addEventListener("click", () => {
@@ -389,9 +613,10 @@ function start() {
   setInterval(() => document.visibilityState === "visible" && load(), EVERY_MS);
   if (!sampleNode && "serviceWorker" in navigator) keepPage();
   try {
+    settle();
     render();
   } catch {
-    state = null; // a damaged copy: forget it, the laptop has the real one
+    state = real = null; // a damaged copy: forget it, the laptop has the real one
     store(COPY_KEY, null);
   }
   // A notification leads to #chat; the owner may also want to start there.
@@ -406,6 +631,7 @@ async function keepPage() {
   const swapped = () => {
     if (!had) return;
     if (chat.speaking()) return void setTimeout(swapped, 1000); // a recording, or the rest of an answer, would be lost
+    if (pending.length || undone || unsaved.length) return void setTimeout(swapped, 1000);
     const busy = sheet.open ? [sheet, "close"] : document.activeElement === $("say") ? [$("say"), "blur"] : null;
     if (busy) busy[0].addEventListener(busy[1], swapped, { once: true });
     else location.reload();
