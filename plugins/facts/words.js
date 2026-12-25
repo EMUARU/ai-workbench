@@ -33,8 +33,11 @@ export const saysBack = (text) => wants(BACK, fold(text));
 // A number is what the owner wrote, with its sign, point and unit. It is never worked out:
 // 三四百 is not 3400, and every rule that turned one form into another, or left one out, let
 // some wrong amount through. When in doubt more is taken as part of it, which costs a question.
-const NUM = "0-9零〇一二兩两三四五六七八九十廿卅百千萬万億亿兆壹貳贰參叁肆伍陸陆柒捌玖拾佰仟";
-const RUN = new RegExp(`[a-z${NUM}點点半.,:/'~+%‰_–—−-]+`, "gu");
+const NUM = "0-9零〇一二兩两三四五六七八九十廿卅百千萬万億亿兆壹貳贰參叁肆伍陸陆柒捌玖拾佰仟幾几半";
+const RUN = new RegExp(
+  `[a-z${NUM}點点多餘余負负.,:/'’‘·~+%‰_–—−-]+(?: ?\\p{Script=Han}{1,2}[半多幾几])?`,
+  "gu",
+);
 const HAS_NUM = new RegExp(`[${NUM}]`, "u");
 const HAN = /\p{Script=Han}/u;
 
@@ -42,11 +45,12 @@ const HAN = /\p{Script=Han}/u;
 function parts(text) {
   const numbers = [];
   const rest = fold(text.replace(/[，、。；]/g, " "))
-    .replace(/(\d) +(?=\d)/g, "$1_")
-    .replace(new RegExp(`([${NUM}]) +(?=[a-z${NUM}%])`, "gu"), "$1")
+    .replace(/零下 */g, "-")
+    .replace(/(\d) +(?=\d)|(\d), +(?=\d{3}(?!\d))/g, "$1$2_")
+    .replace(new RegExp(`([${NUM}]) +(?=[a-z${NUM}點点%])`, "gu"), "$1")
     .replace(RUN, (run) => {
       if (!HAS_NUM.test(run)) return run;
-      numbers.push(run.replace(/^[,:/'~_]+|[.,:/'~+_–—−-]+$/g, ""));
+      numbers.push(run.replace(/^[,:/'’‘·~_]+| |[.,:/'’‘·~+_–—−-]+$/g, ""));
       return " ";
     });
   const words = [];
