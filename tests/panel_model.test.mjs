@@ -215,6 +215,37 @@ test("strange text does not take long", () => {
   assert.ok(Date.now() - start < 1500, `${Date.now() - start} ms`);
 });
 
+test("an answer is read in short pieces, without what only the screen can show", () => {
+  assert.deepEqual(m.aloud("## 好了\n**草稿**寫好。圖表在 [這裡](https://a.example/x)！"), ["好了", "草稿寫好。", "圖表在 這裡！"]);
+  assert.deepEqual(m.aloud("看 https://a.example/x?y=1。\n```\nrm\n```\n| a | b |\n|---|---|\n| 1 | 2 |\n完"), ["看 連結。", "程式碼在畫面上。", "表格在畫面上。", "完"]);
+  assert.deepEqual(m.aloud("- 一\n- 二\n---\n😀"), ["一", "二"]);
+  const long = m.aloud(`${"字".repeat(300)}。${"長".repeat(400)}。`);
+  assert.ok(long.every((p) => [...p].length <= 120));
+  assert.equal(long.at(-1), "後面在畫面上。");
+  assert.ok(!long.join("").includes("長"));
+  assert.deepEqual(m.aloud(`好了。\n\`\`\`\n${"x\n".repeat(3000)}\`\`\`\n記得看最後一段。`), ["好了。", "程式碼在畫面上。", "後面在畫面上。"]);
+  assert.deepEqual(m.aloud(""), []);
+  const start = performance.now();
+  for (const odd of ["[", "|", "`", "*", "# ", "| \n", "https://"]) m.aloud(odd.repeat(50_000));
+  assert.ok(performance.now() - start < 1500);
+});
+
+test("only a Chinese voice on the phone itself reads", () => {
+  const v = (lang, localService) => ({ lang, localService });
+  assert.equal(m.voiceOf([v("zh-TW", false), v("en-US", true)]), null);
+  assert.equal(m.voiceOf([v("zh-CN", true), v("zh_TW", true)]).lang, "zh_TW");
+  assert.equal(m.voiceOf([v("en-US", true), v("cmn-Hans-CN", true)]).lang, "cmn-Hans-CN");
+});
+
+test("only what was said after the last known message is new", () => {
+  const say = (id, who = "them", text = "話") => ({ id, who, text });
+  const all = [say("a"), say("b", "me"), say("c"), say("d", "them", " "), say("e")];
+  assert.deepEqual(m.saidAfter(all, "b").map((x) => x.id), ["c", "e"]);
+  assert.deepEqual(m.saidAfter([say("old"), ...all], "e"), []); // earlier words were loaded
+  assert.deepEqual(m.saidAfter(all, "gone"), []);
+  assert.deepEqual(m.saidAfter(all, ""), []);
+});
+
 test("sound is written as G.711 mu-law", () => {
   // Expected values: Python's audioop.lin2ulaw for the same samples.
   assert.deepEqual([...m.ulaw([0, 1, -1, 0.5, -0.5, 0.01, 0.0001, 9, -9])], [255, 128, 0, 143, 15, 227, 255, 128, 0]);

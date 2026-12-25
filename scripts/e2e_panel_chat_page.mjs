@@ -962,6 +962,69 @@ Object.assign(cases, {
     await wait(300);
     assert.equal(l.sends.length, 0);
   },
+  "answers are read aloud: only new ones, only when chosen, and they stop at once": async (p, l) => {
+    await p.addInitScript(() => {
+      window.read = [];
+      let queue = [];
+      const next = () => { const u = queue[0]; if (u) setTimeout(() => { if (queue[0] !== u) return; queue.shift(); u.onend?.(); next(); }, u.text.trim() ? 700 : 0); };
+      Object.defineProperty(window, "speechSynthesis", { value: {
+        getVoices: () => window.voices ?? [{ lang: "zh-TW", localService: true, name: "x" }],
+        speak(u) { if (u.text.trim()) window.read.push(u.text); queue.push(u); if (queue.length === 1) next(); },
+        cancel() { const all = queue; queue = []; for (const u of all) u.onerror?.(); },
+      } });
+      window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
+    });
+    await p.reload();
+    await p.waitForSelector("article");
+    await chat(p);
+    const read = () => p.evaluate(() => window.read);
+    const choose = async (what) => {
+      await p.click("#open-look");
+      await p.click(`#sheet label:has-text("${what}")`); // the input lies over its words
+      await p.keyboard.press("Escape");
+    };
+    l.add("them", "沒開就不唸。");
+    await wait(300);
+    await choose("都唸");
+    l.add("them", "第一句。第二句。");
+    await until(async () => (await read()).length === 2, "read");
+    assert.deepEqual(await read(), ["第一句。", "第二句。"]);
+    await p.click("#quiet");
+    assert.ok(await p.isHidden("#quiet"));
+    l.picture(); // the same picture again
+    l.add("them", "收起來就停。");
+    await until(() => p.isVisible("#quiet"), "reading");
+    await hidden(p, true);
+    assert.ok(await p.isHidden("#quiet"));
+    l.add("them", "收起時說的不唸。");
+    await hidden(p, false);
+    await until(async () => /收起時說的/.test(await talk(p)), "shown");
+    await wait(300);
+    assert.equal((await read()).length, 3);
+    await choose("我用說的才唸");
+    await write(p, "打字");
+    l.add("them", "打字的不唸。");
+    await wait(300);
+    assert.equal((await read()).length, 3);
+    await act(p, "talk");
+    await p.click("#send");
+    await act(p, "heard");
+    await wait(1200);
+    await p.click("#send");
+    await until(async () => (await p.inputValue("#say")) === "改成長條圖", "the words");
+    await p.click("#send");
+    await until(() => mine(l, "改成長條圖") === 1, "sent");
+    l.add("them", "說的才唸。");
+    await until(async () => (await read()).length === 4, "read");
+    await act(p, "talk");
+    await p.click("#send"); // speaking: the phone must not hear itself
+    assert.ok(await p.isHidden("#quiet"));
+    await p.click("#ear-off");
+    await p.evaluate(() => { window.voices = [{ lang: "zh-TW", localService: false }]; });
+    l.add("them", "這句會離開手機。");
+    await until(async () => /沒有自己的中文聲音/.test(await p.innerText("#line")), "said");
+    assert.equal((await read()).length, 4);
+  },
   "no recognizer on the laptop: no microphone button": async (p, l) => {
     l.state.voice = false;
     await p.reload();

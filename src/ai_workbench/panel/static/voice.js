@@ -1,7 +1,7 @@
-// Saying instead of typing: the phone records, the laptop turns it into words (chat.hear).
+// Hearing answers is at the end. Saying instead of typing: the phone records, the laptop turns it into words (chat.hear).
 // The recording lives in this page's memory only, and only until its words are there.
 
-import { HEAR_MAX_S, HEAR_RATE, ulaw } from "./model.js";
+import { HEAR_MAX_S, HEAR_RATE, aloud, ulaw, voiceOf } from "./model.js";
 
 const QUIET = 0.01; // the loudest moment of a recording in which nobody spoke
 
@@ -142,5 +142,54 @@ export function makeVoice({ hear, done, failed, changed }) {
     state: () => state,
     level: () => level,
     seconds: () => Math.floor((Date.now() - begun) / 1000),
+  };
+}
+
+/** Reads answers with the phone's own voice. ``changed`` is called when it starts and ends. */
+export function makeReader({ changed }) {
+  const mouth = window.speechSynthesis;
+  mouth?.getVoices(); // asks for the list: some phones hand it over only a moment later
+  let waiting = 0; // pieces not finished yet
+  let turn = 0;
+
+  function quiet() {
+    if (!waiting) return;
+    turn++;
+    waiting = 0;
+    mouth.cancel();
+    changed();
+  }
+
+  /** False: this phone has no Chinese voice of its own. */
+  function read(text) {
+    const voice = mouth && voiceOf(mouth.getVoices());
+    if (!voice) return false;
+    const mine = turn;
+    for (const piece of aloud(text)) {
+      const u = new SpeechSynthesisUtterance(piece);
+      u.voice = voice;
+      u.lang = voice.lang;
+      u.onend = u.onerror = () => {
+        if (mine !== turn) return;
+        waiting--;
+        if (!waiting) changed();
+      };
+      waiting++;
+      mouth.speak(u);
+    }
+    changed();
+    return true;
+  }
+
+  return {
+    read, quiet,
+    reading: () => waiting > 0,
+    /** Within a tap: iPhones let a page speak later only if it spoke in one. */
+    wake() {
+      if (!mouth || waiting) return;
+      const u = new SpeechSynthesisUtterance(" ");
+      u.volume = 0;
+      mouth.speak(u);
+    },
   };
 }

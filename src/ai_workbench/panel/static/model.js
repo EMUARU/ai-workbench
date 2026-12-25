@@ -40,6 +40,7 @@ export const SCHEMES = { system: "跟手機", light: "亮", dark: "暗" };
 export const SIZES = { small: "小", normal: "標準", large: "大" };
 export const QUOTAS = { left: "還剩多少", used: "用了多少" };
 export const STARTS = { home: "小窗", chat: "聊天" };
+export const READS = { off: "不唸", spoken: "我用說的才唸", all: "都唸" };
 export const SECTIONS = { needs: "等你決定", quota: "額度", work: "進行中", promises: "答應的事" };
 
 export const DEFAULT_LOOK = {
@@ -50,6 +51,7 @@ export const DEFAULT_LOOK = {
   scene: true,
   start: "home",
   undo: true,
+  read: "off",
   handsfree: false, // what was said goes out without a look at the words
   order: ["needs", "quota", "work", "promises"],
   hidden: [],
@@ -69,6 +71,7 @@ export function cleanLook(raw) {
     scene: typeof r.scene === "boolean" ? r.scene : DEFAULT_LOOK.scene,
     start: pick(STARTS, "start"),
     undo: typeof r.undo === "boolean" ? r.undo : DEFAULT_LOOK.undo,
+    read: pick(READS, "read"),
     handsfree: typeof r.handsfree === "boolean" ? r.handsfree : DEFAULT_LOOK.handsfree,
     order: [...order, ...DEFAULT_LOOK.order.filter((s) => !order.includes(s))],
     hidden: known(r.hidden).filter((s) => s !== "needs"),
@@ -336,6 +339,47 @@ export function gist(text, max = 90) {
   const line = text.slice(0, 2000).replace(/```[^]*?(```|$)/g, " ").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/^[\s>#|*+-]+|[`*]/gm, "").replace(/\s+/g, " ").trim();
   const all = [...line];
   return all.length > max ? `${all.slice(0, max).join("")}…` : line;
+}
+
+const ALOUD = 600; // characters: about two and a half minutes
+const BREATH = 120; // some phones stop in the middle of a long piece
+
+/** An answer as pieces to read aloud: what only makes sense on the screen is named, not read. */
+export function aloud(text) {
+  const words = text.slice(0, 4000)
+    .replace(/```[^]*?(```|$)/g, "\n程式碼在畫面上。\n")
+    .replace(/(^[ \t]*\|.*(\n|$))+/gm, "表格在畫面上。\n")
+    .replace(/\[([^\]\n]{1,300})\]\([^)\s]{1,2000}\)/g, "$1")
+    .replace(/https?:\/\/[^\s<>"'）」』】，。、；！？]+/g, "連結")
+    .replace(/^[ \t]*([#>*+-]+[ \t]+)+|[`*]/gm, "");
+  const pieces = [];
+  let left = ALOUD;
+  let rest = text.length > 4000;
+  for (const part of words.match(/[^。！？；!?\n]+[。！？；!?]*/g) ?? []) {
+    const all = [...part.trim()];
+    if (!/[\p{L}\p{N}]/u.test(part)) continue;
+    if (all.length > left) {
+      rest = true;
+      break;
+    }
+    left -= all.length;
+    for (let i = 0; i < all.length; i += BREATH) pieces.push(all.slice(i, i + BREATH).join(""));
+  }
+  if (rest) pieces.push("後面在畫面上。");
+  return pieces;
+}
+
+/** The voice for Chinese that speaks on the phone itself, or null: others send the words away. */
+export function voiceOf(voices) {
+  const mine = voices.filter((v) => v.localService && /^(zh|cmn)/i.test(v.lang));
+  return mine.find((v) => /TW|Hant/i.test(v.lang)) ?? mine[0] ?? null;
+}
+
+/** What was said after the message ``last``. Older words that load later are not new, and
+ *  without a known place nothing is. */
+export function saidAfter(messages, last) {
+  const at = messages.findLastIndex((m) => m.id && m.id === last);
+  return at < 0 ? [] : messages.slice(at + 1).filter((m) => m.who === "them" && m.text.trim());
 }
 
 /** A line with the time where the conversation paused for half an hour. */
