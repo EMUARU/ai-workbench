@@ -5,10 +5,12 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from datetime import datetime
+from pathlib import Path
 
 from ai_workbench.doctor.config import DoctorConfig
 from ai_workbench.doctor.model import CheckResult, Status
 from ai_workbench.doctor.system import System
+from ai_workbench.skills.review import ReviewError, Reviews
 
 Check = Callable[[System, DoctorConfig, datetime | None], CheckResult]
 
@@ -216,6 +218,22 @@ def check_secretary(sys: System, cfg: DoctorConfig, _: datetime | None) -> Check
     return CheckResult(name, Status.FAIL, "secretary_down", "祕書背景程序沒有在跑")
 
 
+def check_skills(sys: System, cfg: DoctorConfig, _: datetime | None) -> CheckResult:
+    """Every installed skill is one that was read, unchanged since (docs/skills.md)."""
+    name = "skills"
+    try:
+        dirs = [Path(d) for d in cfg.skill_dirs]
+        bad = Reviews(Path(cfg.skills_home)).check(dirs)
+    except (OSError, ReviewError) as exc:
+        detail = f"讀不到技能或審查紀錄（{type(exc).__name__}）"
+        return CheckResult(name, Status.FAIL, "skills_unreadable", detail)
+    if not bad:
+        return CheckResult(name, Status.OK)
+    words = {"unread": "沒讀過", "changed": "被改過"}
+    shown = "、".join(f"{folder.name}（{words[state]}）" for state, folder, _ in bad[:5])
+    return CheckResult(name, Status.FAIL, "skill_unread", f"{len(bad)} 個技能要檢查：{shown}")
+
+
 def enabled_checks(cfg: DoctorConfig) -> list[Check]:
     checks: list[Check] = [check_gateway, check_tailscale]
     if cfg.check_model_auth:
@@ -224,6 +242,8 @@ def enabled_checks(cfg: DoctorConfig) -> list[Check]:
         checks.append(check_gh)
     if cfg.secretary_config:
         checks.append(check_secretary)
+    if cfg.skill_dirs and cfg.skills_home:
+        checks.append(check_skills)
     checks.append(check_disk)
     return checks
 
@@ -234,5 +254,6 @@ CHECKS_BY_NAME: dict[str, Check] = {
     "model_auth": check_model_auth,
     "github": check_gh,
     "secretary": check_secretary,
+    "skills": check_skills,
     "disk": check_disk,
 }

@@ -232,6 +232,10 @@ def _ask_claude_secretary(cfg: DoctorConfig) -> str:
     return "在對話裡跟 Claude 說「祕書背景程序起不來，幫我在筆電上修」。"
 
 
+def _ask_about_skills(cfg: DoctorConfig) -> str:
+    return "在對話裡說「有技能沒檢查過，先停用，讀過再決定」。"
+
+
 PLAYBOOK: dict[str, Plan] = {
     "gateway_down": Plan([START, DOCTOR], _reboot),
     "gateway_unresponsive": Plan([RESTART, DOCTOR], _reboot),
@@ -273,6 +277,8 @@ PLAYBOOK: dict[str, Plan] = {
     "gh_offline": Plan(act_when_degraded=False),
     "secretary_down": Plan([START_SECRETARY], _ask_claude_secretary),
     "secretary_config_bad": Plan([], _ask_claude_secretary),
+    "skill_unread": Plan([], _ask_about_skills),
+    "skills_unreadable": Plan([], _ask_about_skills),
     "disk_low": Plan([CLEANUP], act_when_degraded=True),
     "disk_full": Plan(
         [CLEANUP],

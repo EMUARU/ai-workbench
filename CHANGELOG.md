@@ -6,6 +6,7 @@
 
 ### Added
 
+- 外來技能要先整份讀過、登記，才裝得進去（`python -m ai_workbench.skills`，`docs/skills.md`）：接 OpenClaw 的 `security.installPolicy`，沒讀過或內容變了就擋下；doctor 可以檢查裝好的技能有沒有被改、有沒有繞過安裝直接放進來的。要設定才會用。
 - Each thing on the owner's list is a card with a short page (decided, where it stands, next, whose turn), and can belong to a project space: `secretary commit page|show|move`, `secretary space` (#63, ADR 0027). Behind the panel's chat a card can have a short OpenClaw conversation of its own that starts from its page (`panel_cards`, off; plugin `card-page`). The page on the phone does not offer it yet.
 - 小窗的任務清單可以直接改（#63，ADR 0026）：完成、復原、延後、不做、加一件事、交給總管；分成「等你」「正在做」「之後」。改清單不花額度。
 - 小窗可以傳檔案（#63，ADR 0025）：PDF、Word、表格等，一個最多 10 MB，一次共 18 MB；Android 也能從別的 App 分享檔案進來。斷線時留在手機，連上再送、只有一份。
