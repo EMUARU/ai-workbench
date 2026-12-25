@@ -17,7 +17,7 @@ const BUSY = ["EPERM", "EACCES", "EBUSY"]; // Windows, while another program hol
 export const fold = (text) => String(text).normalize("NFKC").toLowerCase();
 export const nameKey = (name) => fold(name).replace(/\s+/g, "");
 /** One line, and nothing that could end the comment or look like the separators. */
-const clean = (text) =>
+export const clean = (text) =>
   String(text)
     .replace(/<!--|-->/g, " ")
     .replace(/\|/g, "／")
@@ -37,6 +37,8 @@ function split(line) {
   }
   return { name: line.slice(2, at).trim(), text: text.trim(), note };
 }
+
+export const cleanName = (name) => clean(name).replaceAll(" = ", " ");
 
 export function parse(text) {
   const facts = [];
@@ -220,7 +222,7 @@ function edit(file, name, change) {
 
 /** Saves one fact. Returns the fact it replaced, or {} for a new one. */
 export function save(file, { name, text, also = [], topic, date, said }) {
-  const fact = { name: clean(name).replaceAll(" = ", " "), text: clean(text) };
+  const fact = { name: cleanName(name), text: clean(text) };
   if (!fact.name || !fact.text) throw new Error("a fact needs a name and a text");
   return edit(file, fact.name, (lines, old) => {
     const taken = new Set(parse(lines.join("\n")).flatMap((f) => [f.name, ...f.also].map(nameKey)));

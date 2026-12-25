@@ -1,7 +1,7 @@
 // What the plugin does with a turn and with the tool. index.js only connects it to OpenClaw.
 import { readFileSync } from "node:fs";
 import { overview, pick, rank, readable, say } from "./find.js";
-import { fold, forget, load, nameKey, parse, save, undo } from "./store.js";
+import { clean, cleanName, fold, forget, load, nameKey, parse, save, undo } from "./store.js";
 import {
   sameNumbers,
   saysBack,
@@ -97,10 +97,13 @@ export function createFacts({ config, now = () => new Date(), log = () => {} }) 
     const last = turns.get(ctx.sessionKey);
     // OpenClaw keeps what an earlier turn brought in the conversation, so once is enough,
     // until the conversation is reset or summarized and gets shorter.
-    const sent = last && history.length && history.length >= last.depth ? last.sent : new Map();
-    const count = (last?.count ?? 0) + 1;
-    // The same words at the same place: the runtime tries this turn again.
-    const again = last && last.said === said && last.depth === history.length;
+    const same = last && history.length && history.length >= last.depth;
+    // The same words and no answer in between: the runtime tries this turn again, and what
+    // the first try brought never reached the conversation.
+    const answers = history.filter((m) => m.role === "assistant").length;
+    const again = last && last.said === said && last.answers === answers;
+    const sent = new Map(same ? (again ? last.sentBefore : last.sent) : []);
+    const count = (last?.count ?? 0) + (again ? 0 : 1);
     turns.delete(ctx.sessionKey);
     turns.set(ctx.sessionKey, {
       said,
@@ -108,6 +111,8 @@ export function createFacts({ config, now = () => new Date(), log = () => {} }) 
       asked: (again ? last.asked : last?.asking) ?? new Set(), // what the last turn had to ask
       asking: again ? last.asking : new Set(),
       sent,
+      sentBefore: new Map(sent),
+      answers,
       depth: history.length,
       count,
     });
@@ -149,8 +154,8 @@ export function createFacts({ config, now = () => new Date(), log = () => {} }) 
    * The owner said yes to exactly this: it was refused in the turn before, the answer spelled
    * it out, and now they agree. Otherwise it is noted as what has to be asked.
    */
-  function agreed(state, what, text) {
-    const shown = squeeze(state.answered).includes(squeeze(text));
+  function agreed(state, what, ...words) {
+    const shown = words.every((w) => squeeze(state.answered).includes(squeeze(w)));
     if (state.asked.has(what) && shown && saysYes(state.said)) return true;
     state.asking.add(what);
     return false;
@@ -165,13 +170,17 @@ export function createFacts({ config, now = () => new Date(), log = () => {} }) 
     }
   }
 
-  async function answer(ctx, { action, name, text, also, topic, said, words }) {
+  async function answer(ctx, params) {
+    const { action, words, said } = params;
+    // As they would stand in the file, so that what is checked is what is written.
+    const name = cleanName(params.name ?? "");
+    const text = clean(params.text ?? "");
     const agent = config.agents?.[ctx.agentId];
     if (!agent) return "This agent has no facts.";
     const { space } = await card(ctx);
     if (action === "find") {
       const facts = await all(agent, space);
-      const found = rank(facts, [words, name, text].filter(Boolean).join(" ")).slice(0, 8);
+      const found = rank(facts, [words, name, text].join(" ")).slice(0, 8);
       if (found.length) return found.map((r) => say(r.fact)).join("\n");
       const topics = [...new Set(facts.map((f) => f.topic))].join("、");
       return `Nothing found among ${facts.length} facts. Topics: ${topics || "none"}. Try other words, or ask the owner.`;
@@ -207,25 +216,12 @@ export function createFacts({ config, now = () => new Date(), log = () => {} }) 
     if (!text) return "Not done: text is missing.";
     if (text.length > 300) return "Not done: one fact, at most 300 characters. Split it.";
     if (!quoted(state, said)) return NOT_BACKED;
-    const labels = [name, topic ?? "", ...(also ?? [])];
-    if (
-      name.length > 30 ||
-      topic?.length > 30 ||
-      also?.length > 12 ||
-      also?.some((w) => w.length > 20)
-    )
-      return "Not done: name and topic are labels of at most 30 characters, also has at most 12 words of at most 20.";
-    if (topic && !readable([{ topic }], space, config.links).length)
-      return "Not done: that topic belongs to another project.";
+    if (name.length > 30) return "Not done: name is a label of at most 30 characters.";
     const known = before ? [before.name, before.text, ...before.also].join("\n") : "";
-    // Everything that would stand in the file counts, the quote too.
-    const secret = !agent.private && looksPrivate([...labels, text, said].join("\n"));
-    const spoken =
-      theirs(text, state.said, known) && sameNumbers(labels.join("\n"), state.said, known);
-    if (
-      (secret || !spoken) &&
-      !agreed(state, JSON.stringify([key, text, also ?? [], topic ?? ""]), text)
-    ) {
+    const numbersSaid = (label) => sameNumbers(label, state.said, known);
+    const secret = !agent.private && looksPrivate([name, text, said].join("\n"));
+    const spoken = theirs(text, state.said, known) && numbersSaid(name);
+    if ((secret || !spoken) && !agreed(state, JSON.stringify([key, text]), name, text)) {
       const ask = secret
         ? `「「${name}：${text}」看起來是私事，要存在一般記憶嗎？（一般對話都看得到；只想留在私密，請到私密對話說）」`
         : `「要記住「${name}：${text}」嗎？」`;
@@ -234,11 +230,20 @@ export function createFacts({ config, now = () => new Date(), log = () => {} }) 
         : "it holds words, numbers or a date the owner did not say";
       return `Not saved yet: ${why}. ${secret ? "Ask" : "Save it in the owner's own words, or ask"} the owner: ${ask} Only if they say yes, save it again with the same values.`;
     }
+    // Labels nobody is asked about: one that is long, private or has a new number is left out.
+    const fits = (label) =>
+      label && label.length <= 30 && numbersSaid(label) && (agent.private || !looksPrivate(label));
+    const also = (params.also ?? []).map(clean).filter(fits).slice(0, 12);
+    const topic = [clean(params.topic ?? "").replace(/^[#\s]+/, "")].find(fits);
+    if (topic && !readable([{ topic }], space, config.links).length)
+      return "Not done: that topic belongs to another project.";
+    if (space === UNKNOWN && !before && !topic)
+      return "Not saved yet: it is not known which project this conversation belongs to. Ask the owner whether every conversation may use this; if so, save it with a topic such as 其他.";
     if (!before) {
       const near = own.filter(
         (f) =>
           [f.name, ...f.also].some((n) => nameKey(n) === key) ||
-          (also ?? []).some((n) => nameKey(n) === nameKey(f.name)),
+          also.some((n) => nameKey(n) === nameKey(f.name)),
       );
       if (near.length)
         return `Not saved: this fact already has a place. Save it under that name:\n${near.map(say).join("\n")}`;
