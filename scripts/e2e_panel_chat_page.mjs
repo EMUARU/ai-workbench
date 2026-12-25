@@ -16,10 +16,10 @@ import json
 from datetime import datetime
 from ai_workbench.panel import preview, server
 now = datetime.now().astimezone()
-print(json.dumps([preview.sample(now), preview.sample_talk(now), server.CSP]))
+print(json.dumps([preview.sample(now), preview.sample_talk(now), server.CSP, preview.page(now)]))
 `], { env: { ...process.env, PYTHONPATH: `${root}src` }, encoding: "utf-8" });
 assert.equal(read.status, 0, read.stderr);
-const [STATE, TALK, CSP] = JSON.parse(read.stdout);
+const [STATE, TALK, CSP, PREVIEW] = JSON.parse(read.stdout);
 const TYPES = { css: "text/css", js: "text/javascript", html: "text/html; charset=utf-8", svg: "image/svg+xml", png: "image/png", webmanifest: "application/manifest+json" };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -1518,6 +1518,20 @@ const carded = {
     await p.reload();
     await p.waitForSelector("#talk .them");
     assert.deepEqual([await p.inputValue("#say"), await aimed(p)], ["就這樣吧", "歸到：修好印表機"]);
+    await p.fill("#say", ""); // emptied by hand: a new start
+    await p.fill("#say", "好的"); // the answer about 發票 is the last word
+    assert.equal(await aimed(p), "歸到：整理發票");
+    l.addTo("C1226-2", "them", "換好墨水了");
+    await until(async () => (await talk(p)).includes("換好墨水了"), "shown");
+    await p.reload();
+    await p.waitForSelector("#talk .them");
+    await wait(300);
+    assert.equal(await aimed(p), "歸到：整理發票"); // a guess does not move either
+    l.state.promises.more = 5;
+    await p.click("#refresh");
+    await wait(300);
+    await p.fill("#say", "C1226-40 改成週五");
+    assert.equal(await aimed(p), "歸到：C1226-40");
   },
   "a long talk about one thing hides nothing else, and says what is missing": async (p, l) => {
     l.addTo("C1226-1", "them", "查到一半");
@@ -1535,6 +1549,36 @@ const carded = {
     await until(async () => (await p.locator("#talk .them").count()) === 60, "the newest 60");
     await p.click('#talk button:has-text("看更早的")');
     await until(async () => (await p.locator("#talk .them").count()) === 101, "all");
+  },
+  "a project that is closed while the owner writes to it": async (p, l) => {
+    await p.click('#spaces button:has-text("旅行")');
+    await p.fill("#say", "預算三千");
+    await p.click("#aim-to");
+    await p.click('#sheet button:has-text("不是單一件事")');
+    l.state.spaces = { ok: false, items: [], more: 0 };
+    await p.click("#refresh");
+    await p.reload(); // not readable, and the page new: what it says is where it goes
+    await p.waitForSelector("#say");
+    await until(async () => (await p.isVisible("#aim")) && (await aimed(p)) !== "歸到：日常", "not everyday");
+    l.state.spaces = { ok: true, items: [], more: 0 };
+    await p.click("#refresh");
+    await until(async () => (await aimed(p)) === "歸到：日常", "closed");
+    await p.click("#send");
+    await until(() => mine(l, "預算三千") === 1, "said in everyday");
+  },
+  "on a new phone old words are not news": async (p, l) => {
+    l.addTo("C1226-1", "them", "五天前的話", "", new Date(Date.now() - 5 * 86400_000));
+    await wait(200);
+    await p.click("#switch");
+    await p.evaluate(() => { localStorage.removeItem("panel-seen"); localStorage.removeItem("panel-talk"); });
+    l.cut();
+    await p.goto(p.home);
+    await p.reload();
+    await p.waitForSelector("article");
+    await wait(800);
+    assert.ok(!(await p.isVisible("#peek")));
+    l.addTo("C1226-1", "them", "剛剛的話");
+    await p.waitForSelector("#peek:has-text('剛剛的話')");
   },
   "old words stay old when their card moves to a project": async (p, l) => {
     l.addTo("C1226-1", "them", "說過的舊話");
@@ -1587,6 +1631,15 @@ const carded = {
 };
 
 const only = process.argv[2];
+if (!only || "the preview answers".includes(only)) {
+  const p = await browser.newPage();
+  await p.setContent(PREVIEW);
+  await p.click("#switch");
+  await write(p, "發票那兩張我重拍");
+  await until(async () => (await talk(p)).includes("我重拍") && (await talk(p)).includes("手機接著說就好"), "both shown", 15_000);
+  await p.close();
+  console.log("ok   the preview answers");
+}
 let failed = 0;
 async function play([name, run], options) {
   if (only && !name.includes(only)) return;

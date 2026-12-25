@@ -196,7 +196,7 @@ function render() {
   const why = away || (loading && state && now - new Date(state.at).getTime() > OLD_MS ? "正在連筆電。" : "");
   $("notice").hidden = !why;
   $("notice").textContent = why && state ? `${why}下面是 ${clock(state.at, now)} 的樣子。` : why;
-  chat.state({ chat: state?.chat === true, voice: state?.voice === true, undo: look.undo, handsfree: look.handsfree, read: look.read, chief: state?.chief ?? "總管", cards: state?.cards === true, things: listed(state?.promises), spaces: listed(state?.spaces) });
+  chat.state({ chat: state?.chat === true, voice: state?.voice === true, undo: look.undo, handsfree: look.handsfree, read: look.read, chief: state?.chief ?? "總管", cards: state?.cards === true, things: listed(state?.promises), more: state?.promises.more > 0, spaces: listed(state?.spaces) });
   if (view === "chat" && !state?.chat) show("home");
   $("parts").setAttribute("aria-busy", String(loading && !state));
   clearTimeout(expiry);
