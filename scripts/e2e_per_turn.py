@@ -115,6 +115,7 @@ class Lab:
     def write_config(self, vendors: int) -> None:
         def vendor(name: str, model: str) -> dict:
             m = {"id": model, "name": model, "contextWindow": 200000, "maxTokens": 4096}
+            m["input"] = ["text", "image"]  # otherwise OpenClaw drops photos without a word
             url = f"http://127.0.0.1:{vendors}/{name}/v1"
             return {"baseUrl": url, "api": "openai-completions", "apiKey": "fake", "models": [m]}
 

@@ -16,9 +16,9 @@ The panel shows what waits for the owner, but answering means copying a sentence
 | Available to the owner | US waiting list | yes, price reported differently by the two sources | yes | yes, no extra cost |
 | **Works while the laptop is off** | **yes** | with Hermes Cloud | no | no (cloud trial, ADR 0023) |
 | **Voice** | **voice messages** | **live voice, Siri** | no | the keyboard's dictation only |
-| **Share a photo or link into it** | not mentioned | **yes** | no | not yet |
+| **Share a photo or link into it** | not mentioned | **yes** | no | photos; links and photos from other apps on Android only |
 
-The bottom three rows are where the others are ahead; the last two are the next steps.
+The bottom three rows are where the others are ahead. Photos and sharing were added on 2026-12-26; voice is next.
 
 ## Decision
 
@@ -34,5 +34,6 @@ The bottom three rows are where the others are ahead; the last two are the next 
 
 - The panel connects as the Gateway's local backend client, which the Gateway admits with its shared token and without pairing. OpenClaw reserves that path for local helpers, so an update may change it. `scripts/e2e_panel_chat.py` checks it on a real install before each OpenClaw update.
 - Ending an answer asks the Gateway for admin rights for that one request; it allows nothing less for an answer that another connection started.
+- Photos do not wait in OpenClaw behind an answer: there the model gets only their file names (seen with 2026.12.10). The phone keeps them until the answer ends, and the panel refuses them until then. The check on a real install covers it.
 - "New chat" (`/new`) needs admin rights too and stays in OpenClaw's own page.
 - What the owner says in the panel uses the same allowance as in OpenClaw. The panel itself calls no model.
