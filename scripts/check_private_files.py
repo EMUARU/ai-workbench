@@ -32,6 +32,7 @@ PRIVATE_NAMES = {
     "soul.md",
     "identity.md",
     "dreams.md",
+    "facts-log.jsonl",
     # ledgers, logs and state
     "quota-daily.csv",
     "spend.csv",

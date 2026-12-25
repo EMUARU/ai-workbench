@@ -211,3 +211,35 @@ def test_sessions_source_alone_does_not_index_transcripts():
     cfg = render(GW, PW)
     cfg["memory"] = {"search": {"sources": ["memory", "sessions"]}}
     assert "transcripts" not in rules(audit(cfg))
+
+
+@pytest.mark.parametrize(
+    ("agents", "want"),
+    [
+        ({"main": {"file": GW + r"\memory\facts.md"}}, []),
+        (
+            {
+                "main": {"file": GW + r"\memory\facts.md"},
+                "private": {
+                    "file": PW + r"\memory\facts.md",
+                    "alsoRead": [GW + r"\memory\facts.md"],
+                    "private": True,
+                },
+            },
+            [],
+        ),
+        ({"main": {"file": PW + r"\memory\facts.md"}}, ["facts"]),
+        ({"main": {"file": GW + r"\f.md", "alsoRead": [PW + r"\memory\facts.md"]}}, ["facts"]),
+        ({"prep": {"file": PW + r"\memory\facts.md"}}, ["facts"]),
+        ({"main": {"file": GW + r"\f.md", "private": True}}, ["facts"]),
+        ({"main": {"file": "facts.md"}}, ["facts"]),
+        ({"private": {"file": GW + r"\memory\facts.md"}}, ["facts"]),
+    ],
+)
+def test_facts_plugin_paths_keep_private_apart(agents, want):
+    cfg = render(GW, PW)
+    entry = {"enabled": True, "config": {"agents": agents}}
+    cfg["plugins"] = {"entries": {"facts": entry}}
+    assert rules(audit(cfg)) == want
+    entry["enabled"] = False
+    assert rules(audit(cfg)) == []
