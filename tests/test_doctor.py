@@ -486,6 +486,25 @@ def test_subprocess_has_no_window_flag_on_windows(monkeypatch):
     assert seen["creationflags"] == system_mod.NO_WINDOW
 
 
+def test_a_command_never_waits_for_typed_input_79(monkeypatch):
+    import subprocess
+
+    from ai_workbench.doctor import system as system_mod
+
+    seen, real_popen = {}, subprocess.Popen
+
+    def spy(cmd, **kw):
+        seen.update(kw)
+        return real_popen(cmd, **kw)
+
+    monkeypatch.setattr(system_mod.subprocess, "Popen", spy)
+    res = system_mod.RealSystem().run(
+        ["python3", "-c", "import sys; print(repr(sys.stdin.read()))"], 10
+    )
+    assert res.rc == 0 and res.out.strip() == "''"
+    assert seen["stdin"] == subprocess.DEVNULL  # pytest's own input is empty as well
+
+
 def test_timeout_stops_the_command():
     from ai_workbench.doctor import system as system_mod
 

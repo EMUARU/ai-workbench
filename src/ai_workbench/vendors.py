@@ -12,6 +12,7 @@ is a separate, stricter setting: ``[accounts.<id>]`` in router.toml.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import re
 import shutil
@@ -23,6 +24,7 @@ from pathlib import Path
 
 from ai_workbench.doctor.system import System
 from ai_workbench.router import usage
+from ai_workbench.router.dispatch import FIVE_HOUR_FULL_PCT
 
 OK, FAILED, UNKNOWN = "ok", "failed", "unknown"
 WINDOWS = ("5h", "daily", "weekly", "monthly")
@@ -44,7 +46,10 @@ class Vendor:
     signed_out: list[str] = field(default_factory=list)  # text that proves signed out
     watch: bool = True  # push when the sign-in stops working
     openclaw: str = ""  # provider id in ``openclaw status --usage``
-    usage_cmd: list[str] = field(default_factory=list)  # prints the allowance as JSON
+    # Prints the allowance as JSON. With ``openclaw`` set too, it runs only when OpenClaw
+    # has no reading.
+    usage_cmd: list[str] = field(default_factory=list)
+    line: str = ""  # the output is one JSON object per line: use the last with this key
     # window -> dotted paths into that JSON: used or left (percent), and reset
     windows: dict[str, dict[str, str]] = field(default_factory=dict)
     as_of: str = ""  # path to when the numbers were taken
@@ -60,6 +65,15 @@ class Vendor:
         return self.name or self.id
 
 
+# Claude Code's own report (SDKUsageReport in its docs, marked experimental there). It
+# started no model turn on the laptop (2.1.353, 2026-12-22). Never through a shell: Git Bash
+# turns "/usage" into a path, and that is then sent to the model as a question. Safe mode
+# keeps hooks and MCP servers from starting every time.
+_CLAUDE_USAGE = [
+    *("claude", "-p", "/usage", "--safe-mode", "--no-session-persistence"),
+    *("--output-format", "stream-json", "--verbose"),
+]
+_CLAUDE_LIMITS = "usage_report.rate_limits.limits"
 _MUSE_USAGE = ["muse", "usage", "--json"]
 BUILTIN: dict[str, dict] = {
     "chatgpt": {
@@ -83,6 +97,18 @@ BUILTIN: dict[str, dict] = {
         "check": ["claude", "auth", "status"],
         "watch": False,  # its sign-in has an end date: secretary/claude_reminder.py
         "openclaw": "anthropic",
+        "usage_cmd": _CLAUDE_USAGE,
+        "line": "usage_report",
+        "windows": {
+            "5h": {
+                "used": f"{_CLAUDE_LIMITS}.kind=session.percent",
+                "reset": f"{_CLAUDE_LIMITS}.kind=session.resets_at",
+            },
+            "weekly": {
+                "used": f"{_CLAUDE_LIMITS}.kind=weekly_all.percent",
+                "reset": f"{_CLAUDE_LIMITS}.kind=weekly_all.resets_at",
+            },
+        },
     },
     "muse": {
         "name": "Muse",
@@ -128,7 +154,10 @@ def resolve(overrides: dict | None = None) -> dict[str, Vendor]:
             raise ValueError(f"[vendors.{vid}] must be a table")
         if not _ID.fullmatch(vid) or vid == "local":
             raise ValueError(f"[vendors.{vid}] id must be lower-case letters, digits, _ or -")
-        out[vid] = _vendor(vid, {**BUILTIN.get(vid, {}), **raw})
+        base = dict(BUILTIN.get(vid, {}))
+        if {"usage_cmd", "windows"} <= raw.keys():
+            base.pop("line", None)  # how the built-in command prints, not the owner's
+        out[vid] = _vendor(vid, {**base, **raw})
     return out
 
 
@@ -184,6 +213,11 @@ def _status(vendor: Vendor, rc: int, text: str) -> str:
     return OK if rc == 0 and said_so else UNKNOWN
 
 
+def _label(cmd: list[str]) -> str:
+    """How the ledger names a command: the program and its first word that is no option."""
+    return " ".join([cmd[0], *[x for x in cmd[1:] if not x.startswith("-")][:1]])
+
+
 def read(system: System, vendor: Vendor, openclaw: str) -> tuple[list[dict], str, str]:
     """Ledger rows, why something is missing ("" if nothing is), and the sign-in status.
 
@@ -196,9 +230,15 @@ def read(system: System, vendor: Vendor, openclaw: str) -> tuple[list[dict], str
         res, why = _run(system, vendor.usage_cmd, openclaw)
         if res is not None:
             status = _status(vendor, res.rc, res.out + res.err)
-            cmd = " ".join(vendor.usage_cmd[:2])
-            if status == FAILED:
+            cmd = _label(vendor.usage_cmd)
+            if _turn_used(res.out):
+                why = f"{vendor.short} 讀額度時{MODEL_TURN}，先停一天"  # also when it failed
+            elif status == FAILED:
                 why = f"{vendor.short} 登入已失效"
+            elif vendor.line and res.timed_out:
+                # The output is lost, and a real report takes seconds: it may be a question
+                # that the model was still answering.
+                why = f"{cmd} 逾時，可能{MODEL_TURN}，先停一天"
             elif res.rc != 0:
                 why = f"{cmd} 逾時" if res.timed_out else f"{cmd} 結束碼 {res.rc}"
             else:
@@ -250,12 +290,18 @@ def _run(system: System, cmd: list[str], openclaw: str):
 
 
 def _get(data: object, path: str) -> object:
-    """``a.b.0.c`` -> data["a"]["b"][0]["c"], or None."""
+    """``a.b.0.c`` -> data["a"]["b"][0]["c"], or None.
+
+    ``kind=x`` in a list means its first object whose ``kind`` is ``x``.
+    """
     for key in path.split(".") if path else ():
         if isinstance(data, dict):
             data = data.get(key)
         elif isinstance(data, list) and key.isdigit() and int(key) < len(data):
             data = data[int(key)]
+        elif isinstance(data, list) and "=" in key:
+            name, _, want = key.partition("=")
+            data = next((x for x in data if isinstance(x, dict) and x.get(name) == want), None)
         else:
             return None
     return data if path else None
@@ -273,21 +319,55 @@ def _time(value: object) -> datetime | None:
         return None
 
 
+MODEL_TURN = "用掉了模型回合"
+
+
+def _json_lines(text: str) -> list:
+    out = []
+    for line in text.splitlines():
+        with contextlib.suppress(ValueError):
+            out.append(json.loads(line))
+    return out
+
+
+def _turn_used(text: str) -> bool:
+    """Whether the output says a model turn was used, in any of Claude Code's JSON formats."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        data = _json_lines(text)
+    found = [x for x in (data if isinstance(data, list) else [data]) if isinstance(x, dict)]
+    turns = [x.get("num_turns") for x in found]
+    return any(isinstance(n, int) and n > 0 for n in turns)
+
+
+def _pick_line(text: str, key: str) -> dict | None:
+    """The last JSON line holding ``key``."""
+    found = [x for x in _json_lines(text) if isinstance(x, dict) and key in x]
+    return found[-1] if found else None
+
+
 def readings(vendor: Vendor, text: str, now: datetime) -> tuple[list[dict], str]:
     """Ledger rows from the vendor's own JSON, and what is missing.
 
     No numbers means "unknown", never 0% (ADR 0003). The same goes for an old reading and
-    for a window whose reset time has passed.
+    for a window whose reset time has passed. A full window counts without a reset time:
+    leaving it out would let work through. Full means where the router stops.
     """
     if not vendor.windows:
         return [], f"{vendor.short} 還沒設定要讀哪些欄位"
-    try:
-        data = json.loads(text)
-    except ValueError:
-        try:
-            data = usage.parse_openclaw(text)
-        except ValueError:
+    if vendor.line:
+        data = _pick_line(text, vendor.line)
+        if data is None:
             return [], f"{vendor.short} 的輸出看不懂"
+    else:
+        try:
+            data = json.loads(text)
+        except ValueError:
+            try:
+                data = usage.parse_openclaw(text)
+            except ValueError:
+                return [], f"{vendor.short} 的輸出看不懂"
     why_none = _get(data, vendor.reason)
     if why_none:
         if why_none == vendor.idle_reason:
@@ -309,7 +389,9 @@ def readings(vendor: Vendor, text: str, now: datetime) -> tuple[list[dict], str]
             if pct > 100:
                 continue
             pct = 100 - pct
-        if reset is None or reset <= now:
+        pct = min(pct, 100)  # over the limit is still full; the router refuses to read 101
+        full = FIVE_HOUR_FULL_PCT if window == "5h" else 100
+        if (reset is None and pct < full) or (reset is not None and reset <= now):
             continue
         rows.append(
             {
@@ -318,8 +400,8 @@ def readings(vendor: Vendor, text: str, now: datetime) -> tuple[list[dict], str]
                 "window": window,
                 "purpose": "daily",
                 "used_pct": f"{pct:g}",
-                "reset_at": reset.isoformat(timespec="minutes"),
-                "source": " ".join(vendor.usage_cmd[:2]),
+                "reset_at": reset.isoformat(timespec="minutes") if reset else "",
+                "source": _label(vendor.usage_cmd),
             }
         )
     missing = [w for w in vendor.windows if w not in {r["window"] for r in rows}]
