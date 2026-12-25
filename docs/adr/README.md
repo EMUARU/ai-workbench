@@ -42,6 +42,8 @@ The current direction is in four records. Read them first; the rest explain how 
 | [0025](0025-chat-inside-the-phone-panel.md) | The owner chats inside the phone panel | Accepted; amends 0017 and 0024 |
 | [0026](0026-the-list-is-changed-from-the-phone.md) | The owner's list is changed from the phone, and takes the place of reports | Accepted; amends 0024 |
 | [0027](0027-one-stream-per-space-short-sessions-behind.md) | One continuous chat per space for the owner, a short session per card behind it | Accepted |
+| [0029](0029-agents-and-skills.md) | Agents and skills: few, checked, and only where they earn their place | Accepted; amends 0014 (0028 is the memory record, in an open PR) |
+| [0030](0030-skills-that-learn.md) | Skills that learn: drafts from experience, a trial before use, and a small shelf | Accepted |
 
 ## Plans that were dropped
 

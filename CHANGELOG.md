@@ -6,6 +6,7 @@
 
 ### Added
 
+- 代理與技能的策略（ADR 0029）：從真實需要開始、用 4 件工作試過才留、四道關、一個代理最多看到 12 個技能、預設不開子代理。平台自己學到的技能先當草稿、試過才生效、改版要重跑舊案例（ADR 0030）。附證明與測試；`scripts/e2e_skill_gates.py` 重測 OpenClaw 自己的把關。
 - Each thing on the owner's list is a card with a short page (decided, where it stands, next, whose turn), and can belong to a project space: `secretary commit page|show|move`, `secretary space` (#63, ADR 0027). Behind the panel's chat a card can have a short OpenClaw conversation of its own that starts from its page (`panel_cards`, off; plugin `card-page`). The page on the phone does not offer it yet.
 - 小窗的任務清單可以直接改（#63，ADR 0026）：完成、復原、延後、不做、加一件事、交給總管；分成「等你」「正在做」「之後」。改清單不花額度。
 - 小窗可以傳檔案（#63，ADR 0025）：PDF、Word、表格等，一個最多 10 MB，一次共 18 MB；Android 也能從別的 App 分享檔案進來。斷線時留在手機，連上再送、只有一份。
