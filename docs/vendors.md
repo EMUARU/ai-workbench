@@ -51,7 +51,7 @@ reset = "limits.0.reset"           # ISO 時間，或 Unix 秒、毫秒
 | `watch` | `false`：登入失效不推播 |
 | `openclaw` | 額度改由 OpenClaw 讀時，填它的廠商代號（例如 `openai`） |
 | `usage_cmd` | 印出額度 JSON 的指令；也填了 `openclaw` 時，只在 OpenClaw 沒有讀數時才跑 |
-| `line` | 指令每行印一個 JSON 時，取含有這個欄位的最後一行。自己同時改了 `usage_cmd` 和 `windows` 時，內建的 `line` 不會沿用，要用就自己寫 |
+| `line` | 指令每行印一個 JSON 時，取含有這個欄位的最後一行。自己同時改了 `usage_cmd` 和 `windows` 時，內建的 `line` 不會沿用，要用就自己寫；沒有 `line` 時，逾時不會停一天，因為看不出有沒有用掉模型回合 |
 | `signed_in` | 結束碼 0 之外，輸出還要有這段字才算已登入 |
 | `as_of`、`reason`、`idle_reason` | 讀數時間、沒有讀數的原因、哪個原因只代表「這個視窗還沒用過」 |
 

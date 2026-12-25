@@ -12,6 +12,7 @@ is a separate, stricter setting: ``[accounts.<id>]`` in router.toml.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import re
 import shutil
@@ -23,6 +24,7 @@ from pathlib import Path
 
 from ai_workbench.doctor.system import System
 from ai_workbench.router import usage
+from ai_workbench.router.dispatch import FIVE_HOUR_FULL_PCT
 
 OK, FAILED, UNKNOWN = "ok", "failed", "unknown"
 WINDOWS = ("5h", "daily", "weekly", "monthly")
@@ -229,8 +231,8 @@ def read(system: System, vendor: Vendor, openclaw: str) -> tuple[list[dict], str
         if res is not None:
             status = _status(vendor, res.rc, res.out + res.err)
             cmd = _label(vendor.usage_cmd)
-            if vendor.line and _pick_line(res.out, vendor.line)[1]:
-                why = _turn_note(vendor)  # also when it failed: the turn was used all the same
+            if _turn_used(res.out):
+                why = f"{vendor.short} 讀額度時{MODEL_TURN}，先停一天"  # also when it failed
             elif status == FAILED:
                 why = f"{vendor.short} 登入已失效"
             elif vendor.line and res.timed_out:
@@ -320,23 +322,29 @@ def _time(value: object) -> datetime | None:
 MODEL_TURN = "用掉了模型回合"
 
 
-def _turn_note(vendor: Vendor) -> str:
-    return f"{vendor.short} 讀額度時{MODEL_TURN}，先停一天"
-
-
-def _pick_line(text: str, key: str) -> tuple[dict | None, bool]:
-    """The last JSON line holding ``key``, and whether a line says a model turn was used."""
-    found, turn = None, False
+def _json_lines(text: str) -> list:
+    out = []
     for line in text.splitlines():
-        try:
-            data = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(data, dict):
-            found = data if key in data else found
-            turns = data.get("num_turns")
-            turn = turn or (isinstance(turns, int) and turns > 0)
-    return found, turn
+        with contextlib.suppress(ValueError):
+            out.append(json.loads(line))
+    return out
+
+
+def _turn_used(text: str) -> bool:
+    """Whether the output says a model turn was used, in any of Claude Code's JSON formats."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        data = _json_lines(text)
+    found = [x for x in (data if isinstance(data, list) else [data]) if isinstance(x, dict)]
+    turns = [x.get("num_turns") for x in found]
+    return any(isinstance(n, int) and n > 0 for n in turns)
+
+
+def _pick_line(text: str, key: str) -> dict | None:
+    """The last JSON line holding ``key``."""
+    found = [x for x in _json_lines(text) if isinstance(x, dict) and key in x]
+    return found[-1] if found else None
 
 
 def readings(vendor: Vendor, text: str, now: datetime) -> tuple[list[dict], str]:
@@ -344,14 +352,12 @@ def readings(vendor: Vendor, text: str, now: datetime) -> tuple[list[dict], str]
 
     No numbers means "unknown", never 0% (ADR 0003). The same goes for an old reading and
     for a window whose reset time has passed. A full window counts without a reset time:
-    leaving it out would let work through.
+    leaving it out would let work through. Full means where the router stops.
     """
     if not vendor.windows:
         return [], f"{vendor.short} 還沒設定要讀哪些欄位"
     if vendor.line:
-        data, turn = _pick_line(text, vendor.line)
-        if turn:
-            return [], _turn_note(vendor)
+        data = _pick_line(text, vendor.line)
         if data is None:
             return [], f"{vendor.short} 的輸出看不懂"
     else:
@@ -384,7 +390,8 @@ def readings(vendor: Vendor, text: str, now: datetime) -> tuple[list[dict], str]
                 continue
             pct = 100 - pct
         pct = min(pct, 100)  # over the limit is still full; the router refuses to read 101
-        if (reset is None and pct < 100) or (reset is not None and reset <= now):
+        full = FIVE_HOUR_FULL_PCT if window == "5h" else 100
+        if (reset is None and pct < full) or (reset is not None and reset <= now):
             continue
         rows.append(
             {

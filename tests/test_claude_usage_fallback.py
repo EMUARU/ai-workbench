@@ -142,24 +142,29 @@ def test_the_day_off_also_holds_without_openclaw_79(refresh):
 
 
 @pytest.mark.parametrize(
-    "session", [{"percent": 101}, {"percent": 100, "resets_at": None}], ids=["over", "no-reset"]
+    ("session", "used"),
+    [
+        ({"percent": 101}, 100),
+        ({"percent": 100, "resets_at": None}, 100),
+        ({"percent": 95, "resets_at": None}, 95),  # the router stops at 95%
+    ],
+    ids=["over", "no-reset", "nearly-full-no-reset"],
 )
-def test_a_full_window_blocks_dispatch_even_when_the_report_is_odd_79(refresh, session):
+def test_a_full_window_blocks_dispatch_even_when_the_report_is_odd_79(refresh, session, used):
     got, _, _ = refresh(openclaw("openai"), lines([{**LIMITS[0], **session}, LIMITS[1]]))
-    assert ("5h", "100", "claude /usage") in got
+    assert ("5h", f"{used}", "claude /usage") in got
     quotas = latest_quota(cli.usage._rows(refresh.ledger), NOW, 1)
     cfg = RouterConfig(
         routes={"hard": ["claude"]}, providers={"claude": ProviderRule(auto_dispatch=True)}
     )
     decision = choose("hard", quotas, cfg)
-    assert decision.provider is None and "5 小時額度已用 100%" in decision.skipped["claude"]
+    assert decision.provider is None and f"5 小時額度已用 {used}%" in decision.skipped["claude"]
 
 
 def test_a_window_that_is_not_full_still_needs_its_reset_79(refresh):
     got, _, _ = refresh(
-        openclaw("openai"), lines([{**LIMITS[0], "percent": 99, "resets_at": None}])
+        openclaw("openai"), lines([{**LIMITS[0], "percent": 94, "resets_at": None}])
     )
-    assert ("5h", "100", "claude /usage") not in got
     assert {(w, p) for w, p, _ in got} == {("5h", "unverified"), ("weekly", "unverified")}
 
 
@@ -173,6 +178,42 @@ def test_a_command_with_its_own_windows_is_read_as_before_79(refresh):
     out = json.dumps({"week": {"used": 12, "reset": "2026-12-24T07:00:00Z"}}, indent=1)
     got, _, _ = refresh(openclaw("openai"), out, claude=own)
     assert got == {("weekly", "12", "claude /usage")}
+
+
+@pytest.mark.parametrize("indent", [None, 1])
+@pytest.mark.parametrize("as_list", [False, True])
+def test_an_owners_own_command_also_stops_after_a_model_turn_79(refresh, indent, as_list):
+    own = {
+        "usage_cmd": ["claude", "-p", "/usage", "--output-format", "json"],
+        "windows": {"weekly": {"used": "week.used", "reset": "week.reset"}},
+    }
+    answer = {"type": "result", "num_turns": 1}
+    out = json.dumps([{"type": "system"}, answer] if as_list else answer, indent=indent)
+    _, ran, note = refresh(openclaw("openai"), out, claude=own)
+    assert len(ran) == 1 and vendors.MODEL_TURN in note
+    _, ran, _ = refresh(openclaw("openai"), out, claude=own)
+    assert not ran
+
+
+def test_a_check_that_is_also_the_usage_command_still_runs_79(tmp_path, monkeypatch):
+    """Muse checks its sign-in with its usage command, also when OpenClaw has its numbers."""
+    monkeypatch.setattr(vendors.shutil, "which", lambda name: name)
+    monkeypatch.setattr(cli, "_ledgers", lambda cfg: (tmp_path / "q.csv", tmp_path / "s.csv"))
+    seen = {}
+    monkeypatch.setattr(cli.sign_ins, "record", lambda path, watched: seen.update(watched))
+
+    def call(cmd, timeout):
+        if cmd[0] == "muse":
+            return CmdResult(1, "credential_rejected")
+        return CmdResult(0, openclaw("openai", "anthropic") if cmd[0] == "openclaw" else "{}")
+
+    cfg = SecretaryConfig(
+        state_dir=str(tmp_path),
+        openclaw="openclaw",
+        vendors={"muse": {"openclaw": "meta"}},
+    )
+    cli.refresh_usage(SimpleNamespace(now=lambda: NOW, run=call), cfg, scheduled=True)
+    assert seen["muse"] == vendors.FAILED
 
 
 @pytest.mark.parametrize("providers", [("openai", "anthropic"), ("openai",)])
