@@ -8,8 +8,7 @@ const EDGE = 2000; // pixels: more than vision models look at
 const MOST = 1_500_000; // bytes, under MAX_PHOTO in chat.py
 const MAX_FILE = 10_000_000; // bytes, as in chat.py
 const MAX_RAW = 6_000_000; // bytes of a picture that was not made smaller
-const COMMON = /^(jpe?g|png|gif|webp|bmp|avif)$/; // every phone draws these: else it is broken
-const PICTURE = /^(jpe?g|png|gif|webp|bmp|avif|heic|heif|tiff?)$/;
+const COMMON = /^image\/(jpe?g|png|gif|webp|bmp|avif)$/; // every phone draws these: else it is broken
 const RECENT = 24; // messages whose photos stay to look at
 
 export function makePhotos() {
@@ -157,26 +156,34 @@ export async function shrink(file) {
   }
 }
 
+/** Which picture this is by its first bytes, or "": some apps give no type, or a wrong one. */
+async function picture(file) {
+  const b = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+  const text = String.fromCharCode(...b);
+  if (/^(\xff\xd8\xff|\x89PNG|GIF8|BM....\0\0|RIFF....WEBP|....ftypavi[fs])/s.test(text)) return "common";
+  if (/^(....ftyp(hei|hev|mif1|msf1)|II\*\0|MM\0\*)/s.test(text)) return "other";
+  if (!file.type.startsWith("image/") || file.type === "image/svg+xml") return "";
+  return COMMON.test(file.type) ? "common" : "other";
+}
+
 /** What the owner chose, ready to be kept: a photo made smaller, or any other file as it is.
  *  Throws "large", or something else when it cannot be read. */
 export async function ready(file) {
-  const ends = /\.([a-z0-9]+)$/i.exec(file.name ?? "")?.[1].toLowerCase() ?? "";
-  const told = file.type && file.type !== "application/octet-stream"; // some apps do not say what it is
-  const picture = told ? file.type.startsWith("image/") && file.type !== "image/svg+xml" : PICTURE.test(ends) || !ends;
-  if (picture) {
+  const kind = await picture(file);
+  if (kind) {
     try {
       return await shrink(file);
     } catch (e) {
       // Pictures that this phone cannot draw go as they are; the Gateway takes 6 MB of those.
-      const known = COMMON.test(told ? file.type.slice(6) : ends);
-      if (known || ((told || ends) && file.size > MAX_RAW)) throw e;
+      if (kind === "common") throw e;
+      if (file.size > MAX_RAW) throw new Error("large");
     }
   }
   if (file.size > MAX_FILE) throw new Error("large");
   if (!file.size) throw new Error("empty");
   // Copied: what the picker gives may be gone from the phone a minute later.
   const same = new File([await file.arrayBuffer()], nameOf(file.name));
-  same.raw = Boolean(picture && (told || ends)); // place and time are still in it
+  same.raw = Boolean(kind); // place and time are still in it
   return same;
 }
 

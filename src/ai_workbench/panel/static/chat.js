@@ -667,14 +667,15 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
     adding--;
     if (era !== mine) return "";
     // Others may have come meanwhile.
-    const light = small.filter((b, i) => weight([...shots, ...small.slice(0, i + 1)]) <= MAX_ALL);
+    const light = [];
+    for (const b of small) if (weight([...shots, ...light, b]) <= MAX_ALL) light.push(b);
     large += small.length - light.length;
     const fit = light.slice(0, Math.max(0, MAX_PHOTOS - shots.length));
     const over = files.length - bad - large - fit.length;
     const word = [...files].every((f) => f.type.startsWith("image/")) ? "張照片" : "個附件";
     dock();
     if (fit.length) await setShots([...shots, ...fit]);
-    return [fit.some((b) => b.raw) && "有圖片在這支手機上縮不了，會原樣送，連同拍攝時間和位置。", bad && `${bad} ${word[0]}打不開，沒有加進來。`, large && `${large} 個太大，沒有加進來。一個最多 10 MB，一次共 18 MB。`, over && `一次最多 ${MAX_PHOTOS} ${word}，${over} ${word[0]}沒有加進來。`].filter(Boolean).join("");
+    return [fit.some((b) => b.raw) && "有圖片在這支手機上縮不了，會原樣送，連同拍攝時間和位置。", bad && `${bad} ${word[0]}打不開，沒有加進來。`, large && `${large} 個太大，沒有加進來。一個最多 10 MB（縮不了的圖 6 MB），一次共 18 MB。`, over && `一次最多 ${MAX_PHOTOS} ${word}，${over} ${word[0]}沒有加進來。`].filter(Boolean).join("");
   }
 
   const chosen = (files) => add(files).then((note) => note && tell(note));

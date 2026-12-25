@@ -682,8 +682,8 @@ Object.assign(cases, {
       c.getContext("2d").fillRect(0, 0, 9, 9);
       const photo = await c.convertToBlob({ type: "image/jpeg" });
       const drop = new DataTransfer();
-      for (const f of [new File([photo], "IMG_1.jpg"), new File([photo], "1000", { type: "application/octet-stream" }), new File(["II*"], "a.tiff", { type: "image/tiff" }), new File(["x"], "\u202egpj.exe")]) drop.items.add(f);
-      drop.setData("text/plain", "IMG_1.jpg\n1000\na.tiff\n\u202egpj.exe"); // as some file managers copy
+      for (const f of [new File([photo], "IMG_1.jpg"), new File([photo], "IMG.1234", { type: "binary/octet-stream" }), new File(["II*"], "a.tiff", { type: "image/tiff" }), new File(["x"], "\u202egpj.exe")]) drop.items.add(f);
+      drop.setData("text/plain", "IMG_1.jpg\nIMG.1234\na.tiff\n\u202egpj.exe"); // as some file managers copy
       document.querySelector("#say").dispatchEvent(new ClipboardEvent("paste", { clipboardData: drop, bubbles: true, cancelable: true }));
     });
     await until(async () => (await p.locator("#shots li").count()) === 4, "all");
