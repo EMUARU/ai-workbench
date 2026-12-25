@@ -147,8 +147,8 @@ export function makeVoice({ hear, done, failed, changed }) {
 
 const UNREAD = {
   none: "這支手機沒有自己的中文聲音，不能唸。",
-  tap: "碰一下畫面就開始唸。",
-  stuck: "剛才沒唸出來。碰一下畫面，下一句再試。",
+  tap: "有新的回覆，按「開始唸」就唸。",
+  stuck: "剛才沒唸出來，文字在聊天裡。",
 };
 
 /** Reads answers with the phone's own voice, one piece at a time. ``changed`` is called when
@@ -189,7 +189,7 @@ export function makeReader({ changed, failed }) {
     u.voice = voice;
     u.lang = voice.lang;
     u.onend = () => u === now && ended();
-    u.onerror = (e) => u === now && (e.error === "not-allowed" ? fail("stuck") : ended());
+    u.onerror = (e) => u === now && (["canceled", "interrupted"].includes(e.error) ? ended() : fail("stuck"));
     mouth.speak(u);
     return u;
   }
@@ -203,6 +203,7 @@ export function makeReader({ changed, failed }) {
     if (!voice) return fail("none");
     const text = todo[0];
     say(text, voice, () => {
+      clearTimeout(timer);
       now = null;
       todo.shift();
       if (todo.length) next();
@@ -215,6 +216,8 @@ export function makeReader({ changed, failed }) {
   return {
     quiet,
     reading: () => todo.length > 0,
+    /** Something is to be read, but the phone wants a tap first. */
+    waits: () => todo.length > 0 && !allowed,
     read(text) {
       const first = !todo.length;
       todo.push(...aloud(text));
@@ -231,8 +234,10 @@ export function makeReader({ changed, failed }) {
       const voice = voiceOf(mouth.getVoices());
       if (!voice && !todo.length) return;
       allowed = true;
-      if (todo.length) next();
-      else say(" ", voice, () => (now = null)).volume = 0;
+      if (todo.length) {
+        next();
+        setTimeout(changed); // later: the tapped button still has to know what it was
+      } else say(" ", voice, () => (now = null)).volume = 0;
     },
   };
 }

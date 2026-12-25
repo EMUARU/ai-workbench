@@ -1057,6 +1057,14 @@ Object.assign(cases, {
     await r.is();
     await p.click("#ear-off");
     await r.is("等麥克風關了再唸。");
+    l.picture({ busy: true, run: "r1", saying: "說到一半" });
+    await act(p, "stop");
+    await wait(700);
+    await p.click("#send");
+    l.add("them", "說到一半");
+    await until(async () => /說到一半/.test(await talk(p)), "shown");
+    await wait(300);
+    await r.is(); // stopped: the rest is not read
     await p.click("#switch"); // home
     await p.click("article button.act >> nth=0"); // an answer on a card is not spoken
     assert.ok(await p.isHidden("#quiet"));
@@ -1071,10 +1079,16 @@ Object.assign(cases, {
     await p.waitForSelector("#say");
     await wait(500); // connected
     l.add("them", "還沒碰過。");
-    await until(async () => /碰一下畫面/.test(await p.innerText("#line")), "asked");
+    await until(async () => /開始唸/.test(await p.innerText("#line")), "asked");
     await r.is();
-    await p.mouse.click(5, 5);
+    await p.click('#quiet:has-text("開始唸")');
     await r.is("還沒碰過。");
+    await until(async () => (await p.textContent("#quiet")) === "停止唸", "a button to stop");
+    await until(() => p.isHidden("#quiet"), "done");
+    await wait(14_000); // the time limit of what was read must be gone with it
+    assert.ok(!/沒唸出來/.test(await p.innerText("#line")));
+    l.add("them", "不用再碰。");
+    await r.is("不用再碰。");
     await until(() => p.isHidden("#quiet"), "done");
     await p.evaluate(() => { window.mute = true; }); // neither speaks nor reports
     l.add("them", "卡住。");

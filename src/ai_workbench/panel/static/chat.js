@@ -32,6 +32,7 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
   let dictated = false; // the box holds words that were spoken
   let byVoice = false; // the last message was
   let heardOf = null; // ids of the messages that were read or are old; null: not known yet
+  let hushed = false; // an answer was stopped: what is left of it is not read
   let held = false; // something may wait to be read until the microphone is off
   let talkAt = 0; // from when on the button opens the microphone
   let chief = "總管";
@@ -172,6 +173,7 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
     const fresh = heardOf ? saidSince(talk.messages, heardOf) : [];
     heardOf ??= new Set();
     for (const m of talk.messages) if (m.id) heardOf.add(m.id);
+    if (hushed && fresh.length) return void (hushed = false);
     if (reads === "all" || (reads === "spoken" && byVoice)) for (const m of fresh) reader.read(m.text);
   }
 
@@ -179,6 +181,7 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
   function moveOn(spoken) {
     reader.quiet();
     byVoice = spoken;
+    hushed = false;
   }
 
   /** The page is not looked at any more: what comes until it is again counts as old. */
@@ -326,6 +329,8 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
     // The button turns into "stop" once the words are gone: a double tap is not a wish.
     if (!talk?.busy || stopping || Date.now() - sentAt < 700) return;
     stopping = talk.run || "?";
+    reader.quiet();
+    hushed = true;
     draw();
     if (sample) {
       talk = { ...talk, busy: false, run: "", saying: "" };
@@ -335,6 +340,7 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
     const why = await hand("stop", talk.run ? { run: talk.run } : {});
     if (why) {
       stopping = "";
+      hushed = false;
       tell("沒停下來，再按一次試試。");
     }
     draw();
@@ -573,6 +579,7 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
     $("line").hidden = !line;
     if ($("line").textContent !== line) $("line").textContent = line;
     $("quiet").hidden = !reader.reading();
+    $("quiet").textContent = reader.waits() ? "開始唸" : "停止唸";
     $("down").hidden = !inView || atEnd();
     document.documentElement.style.setProperty("--dock", on ? `${$("dock").offsetHeight}px` : "0px");
   }
@@ -725,7 +732,7 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
   $("send").addEventListener("pointerdown", (e) => e.preventDefault()); // the keyboard stays
   // Any tap lets the phone speak from here on. Before the button's own work, which may stop it.
   document.addEventListener("click", () => ["spoken", "all"].includes(reads) && reader.wake(), true);
-  $("quiet").addEventListener("click", reader.quiet);
+  $("quiet").addEventListener("click", (e) => e.currentTarget.textContent === "停止唸" && reader.quiet());
   $("ear-off").addEventListener("click", () => voice.cancel());
   $("add").addEventListener("click", () => $("pick").click());
   $("pick").addEventListener("change", () => {
