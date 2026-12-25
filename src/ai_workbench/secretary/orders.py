@@ -72,6 +72,27 @@ def _identity(p: _persona.Persona) -> str:
     )
 
 
+def _cards(cfg: SecretaryConfig) -> str:
+    if not cfg.panel_cards:
+        return ""
+    cmd = cfg.self_command
+    return f"""
+### 每件事的紀錄和專案
+
+清單上的每件事有一張紀錄，也有自己的對話；那段對話每次都從紀錄開始，看不到別處講過的話。
+所以紀錄要對、要短。老闆只看到一段聊天，不要跟他提「對話」「session」「搬過去」這些字。
+
+- 在一件事的對話裡，有決定、有進展、換人接手，就在回覆前更新，一次只寫變了的：
+  `{cmd} commit page <ID> --decided "<一句決定>" --now "<目前>" --next "<下一步>"`，
+  換人時加 `--turn me`（老闆）或 `--turn platform`（你和團隊）。
+- 老闆在一般聊天裡談的若是清單上的某件事，也照樣更新那張紀錄。
+- 需要老闆回答才能繼續，才寫 `--turn me`，並在 `--next` 寫清楚要他答什麼。
+- 同一個主題有三件以上的事，或看得出會談好幾週：提議開一個專案，一句話說理由，附推薦的名字。
+  老闆說好才執行 `{cmd} space open "<名字>"`，再用
+  `{cmd} commit move <ID> --space <專案ID>` 把相關的事放進去。老闆不必自己整理。
+"""
+
+
 def render(cfg: SecretaryConfig) -> str:
     cmd = cfg.self_command
     return f"""{BEGIN}
@@ -110,7 +131,7 @@ def render(cfg: SecretaryConfig) -> str:
 - 完成就 `{cmd} commit done <ID>`；延後就 `{cmd} commit snooze <ID> --due <時間>`；
   不做了就 `{cmd} commit drop <ID>`。
 - 晨報裡逾期的事，主動問老闆要延後還是放掉，附推薦。
-
+{_cards(cfg)}
 ### 平台狀態
 
 - 只報素材裡每項檢查的**最新**狀態（「目前正常」或「目前仍需要你處理」）。

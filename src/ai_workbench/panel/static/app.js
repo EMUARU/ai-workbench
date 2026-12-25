@@ -1,5 +1,5 @@
 import { makeChat } from "./chat.js";
-import { DEFAULT_LOOK, PALETTES, QUOTAS, SCHEMES, SECTIONS, SIZES, READS, STARTS, UNCHANGED, VERSION, WINDOWS, WORK_STATES, ago, cleanAdds, cleanLook, clock, dueWords, headline, laterTimes, nextExpiry, quotaView, sayLine, shiftTimes, summary, tasksOf, vendorView, webLink, withAdds, withTask } from "./model.js";
+import { DEFAULT_LOOK, PALETTES, QUOTAS, SCHEMES, SECTIONS, SIZES, READS, STARTS, UNCHANGED, VERSION, WINDOWS, WORK_STATES, ago, cleanAdds, cleanLook, clock, dueWords, gist, headline, laterTimes, nextExpiry, quotaView, sayLine, shiftTimes, summary, tasksOf, vendorView, webLink, withAdds, withTask } from "./model.js";
 
 const LOOK_KEY = "panel-look";
 const COPY_KEY = "panel-last";
@@ -110,8 +110,9 @@ function taskRow(t, now) {
   return h("li", { class: "task" },
     h("button", { class: "ring", id: `done-${t.id}`, "aria-label": `完成：${t.text}`, onclick: () => changeTask({ op: "done", id: t.id }, t) }),
     h("button", { class: "what", id: `task-${t.id}`, onclick: () => taskSheet(t) }, h("span", null, t.text),
-      (due.text || t.platform) && h("span", { class: due.late ? "small warn" : "small" }, [t.platform && "團隊答應你", due.text].filter(Boolean).join(" · "))));
+      (due.text || t.platform || t.turn === "me" || spaceOf(t)) && h("span", { class: due.late ? "small warn" : "small" }, [spaceOf(t), t.platform && "團隊答應你", t.turn === "me" && "等你回", due.text].filter(Boolean).join(" · "))));
 }
+const spaceOf = (t) => t.space && state.spaces?.items.find((s) => s.id === t.space)?.name;
 const taskRows = (list, now) => list.length > 0 && h("ul", { class: "card rows" }, list.map((t) => taskRow(t, now)));
 
 const empty = (id, text) => (state[id].ok ? h("p", { class: "card empty" }, text) : null);
@@ -192,7 +193,7 @@ function render() {
   const why = away || (loading && state && now - new Date(state.at).getTime() > OLD_MS ? "正在連筆電。" : "");
   $("notice").hidden = !why;
   $("notice").textContent = why && state ? `${why}下面是 ${clock(state.at, now)} 的樣子。` : why;
-  chat.state({ chat: state?.chat === true, voice: state?.voice === true, undo: look.undo, handsfree: look.handsfree, read: look.read, chief: state?.chief ?? "總管" });
+  chat.state({ chat: state?.chat === true, voice: state?.voice === true, undo: look.undo, handsfree: look.handsfree, read: look.read, chief: state?.chief ?? "總管", cards: state?.cards === true, things: state?.promises.items ?? [], spaces: state?.spaces?.items ?? [] });
   if (view === "chat" && !state?.chat) show("home");
   $("parts").setAttribute("aria-busy", String(loading && !state));
   clearTimeout(expiry);
@@ -302,12 +303,63 @@ function whenButtons(pick) {
     h("div", { class: "acts" }, own, h("button", { class: "act main", id: "task-own", hidden: true, onclick: () => pick(new Date(own.value).toISOString()) }, "就這個時間"))];
 }
 
+/** What the chief wrote down about it: where it stands first, then what was decided. */
+function cardPage(t) {
+  const who = { me: "輪到你", platform: `輪到${state.chief}` }[t.turn];
+  const rows = [["目前", t.now], ["下一步", [t.next, who].filter(Boolean).join("，")]].filter(([, x]) => x);
+  if (!rows.length && !t.decided?.length) return null;
+  return h("div", { class: "card page" }, rows.map(([name, x]) => h("p", null, h("b", null, name), x)),
+    t.decided?.length > 0 && [h("b", null, "已決定"), h("ul", null, t.decided.toReversed().map((d) => h("li", null, d)))]);
+}
+
+/** A card from its name in the chat. It may be finished, or too far down the list to be here. */
+function openCard(id, title) {
+  const t = state.promises.items.find((x) => x.id === id);
+  if (t) return taskSheet(t);
+  const more = state.promises.more > 0 || !state.promises.ok;
+  openSheet("task", "這件事", h("p", { class: "say" }, title), h("p", { class: "small" }, more ? "清單太長或讀不到，這裡看不到它的紀錄。在聊天裡問就有。" : "已經不在清單上：做完了，或不做了。"),
+    !more && h("div", { class: "acts" }, h("button", { class: "act", onclick: () => changeTask({ op: "reopen", id }, { id, text: title, due: "", platform: false }) }, "放回清單")));
+}
+
+/** What the next words are about, chosen by hand. */
+function aimSheet({ now, space, name, things, words, aim }) {
+  const pick = (id) => () => {
+    sheet.close();
+    aim(id);
+  };
+  const row = (id, text, note) => h("li", null, h("button", { class: "what", "aria-pressed": String(id === now), onclick: pick(id) }, h("span", null, text), note && h("span", { class: "small" }, note)));
+  const wrong = h("p", { class: "small warn", role: "status" });
+  const fresh = async (e) => {
+    const b = e.currentTarget;
+    b.disabled = true;
+    const text = gist(words, 40);
+    const key = [...crypto.getRandomValues(new Uint8Array(16))].map((x) => x.toString(16).padStart(2, "0")).join("");
+    const { why, id } = sampleNode ? { why: "", id: "C0101-1" } : await inLine({ op: "add", key, text, due: "", ...(space && { space }) });
+    if (why || !id) {
+      b.disabled = false;
+      return void (wrong.textContent = UNCHANGED[why] ?? UNCHANGED.bad);
+    }
+    changes++;
+    if (real) real = withTask(real, { op: "add", id, key, text, due: "", space });
+    settle();
+    render();
+    sheet.close();
+    aim(id);
+    load();
+  };
+  openSheet("aim", "這句話是說哪件事？",
+    h("ul", { class: "card rows pick" }, row(space, name, "不是單一件事"), things.map((t) => row(t.id, t.text, t.now))),
+    h("div", { class: "acts" }, words && h("button", { class: "act", id: "aim-new", onclick: fresh }, "＋ 開成新的一件事")), wrong);
+}
+
 function taskSheet(t) {
   const now = Date.now();
   openSheet("task", "這件事",
-    h("p", { class: "say" }, t.text), h("p", { class: "small" }, dueWords(t.due, now).text || "沒有期限"),
+    h("p", { class: "say" }, t.text), h("p", { class: "small" }, [spaceOf(t), dueWords(t.due, now).text || "沒有期限"].filter(Boolean).join(" · ")),
+    cardPage(t),
     h("div", { class: "acts" }, h("button", { class: "act main", onclick: () => changeTask({ op: "done", id: t.id }, t) }, "完成"),
-      state.chat && !t.platform && h("button", { class: "act", onclick: () => { sheet.close(); goTo("chat"); chat.write(`幫我處理 ${t.id}：${t.text}`); } }, `交給${state.chief}`),
+      state.chat && state.cards ? h("button", { class: "act", id: "talk-about", onclick: () => { sheet.close(); goTo("chat"); chat.about(t.id); } }, "聊這件事")
+        : state.chat && !t.platform && h("button", { class: "act", onclick: () => { sheet.close(); goTo("chat"); chat.write(`幫我處理 ${t.id}：${t.text}`); } }, `交給${state.chief}`),
       h("button", { class: "act", onclick: () => changeTask({ op: "drop", id: t.id }, t) }, "不做了")),
     h("h3", null, t.due ? "延到" : "什麼時候前"),
     whenButtons((due) => changeTask({ op: "due", id: t.id, due }, t)),
@@ -585,7 +637,7 @@ async function fetchState() {
 function start() {
   applyLook();
   const talk = $("sample-talk");
-  chat = makeChat({ h, stored, store, look: (src) => openSheet("photo", "照片", h("img", { class: "photo", src, alt: "你送的照片" })), sample: talk && JSON.parse(talk.textContent), changed: (why) => (why === "owner" ? load() : render()) });
+  chat = makeChat({ h, stored, store, open: openCard, choose: aimSheet, look: (src) => openSheet("photo", "照片", h("img", { class: "photo", src, alt: "你送的照片" })), sample: talk && JSON.parse(talk.textContent), changed: (why) => (why === "owner" ? load() : render()) });
   show("home");
   if (!sampleNode) {
     const copy = stored(COPY_KEY);
@@ -598,7 +650,10 @@ function start() {
     render();
   });
   $("switch").addEventListener("click", () => goTo(view === "chat" ? "home" : "chat"));
-  $("peek").addEventListener("click", () => goTo("chat"));
+  $("peek").addEventListener("click", () => {
+    chat.toNews();
+    goTo("chat");
+  });
   $("send").addEventListener("click", () => {
     const { act } = $("send").dataset;
     if (act === "stop") chat.stop();

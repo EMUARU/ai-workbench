@@ -6,7 +6,8 @@
 
 ### Added
 
-- Each thing on the owner's list is a card with a short page (decided, where it stands, next, whose turn), and can belong to a project space: `secretary commit page|show|move`, `secretary space` (#63, ADR 0027). Behind the panel's chat a card can have a short OpenClaw conversation of its own that starts from its page (`panel_cards`, off; plugin `card-page`). The page on the phone does not offer it yet.
+- 小窗的聊天分成「日常」和各個專案，每件事在同一段聊天裡有自己的名字（#63，ADR 0027，`panel_cards` 預設關）：送出前看得到「歸到：…」，按一下就能換或開成新的一件事；猜是哪件事在手機上算，不花額度；點名字看目前、下一步和已決定的事。專案也有自己的對話。打開後總管的規則多一段「每件事的紀錄和專案」。
+- Each thing on the owner's list is a card with a short page (decided, where it stands, next, whose turn), and can belong to a project space: `secretary commit page|show|move`, `secretary space` (#63, ADR 0027). Behind the panel's chat a card can have a short OpenClaw conversation of its own that starts from its page (`panel_cards`, off; plugin `card-page`).
 - 小窗的任務清單可以直接改（#63，ADR 0026）：完成、復原、延後、不做、加一件事、交給總管；分成「等你」「正在做」「之後」。改清單不花額度。
 - 小窗可以傳檔案（#63，ADR 0025）：PDF、Word、表格等，一個最多 10 MB，一次共 18 MB；Android 也能從別的 App 分享檔案進來。斷線時留在手機，連上再送、只有一份。
 - 小窗依主人實際使用的回饋整理（#63）：打開時輸入框不再縮成一條；清單裡的清單、沒有外框的表格、斜體顯示正確；換模型的系統訊息不再出現在對話裡；首頁拿掉問候和窗景，最上面改成有幾件事等你、正在做什麼。

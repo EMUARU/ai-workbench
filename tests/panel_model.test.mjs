@@ -163,7 +163,7 @@ test("the line under the headline counts what goes on, late first", () => {
 // --- chat ---
 
 const ID = "0123456789abcdef0123456789abcdef";
-const msg = (o) => ({ id: ID, text: "嗨", at: NOW, photos: 0, state: "wait", hold: 0, why: "", session: "s", tried: NOW, taken: NOW, later: 0, twice: false, ...o });
+const msg = (o) => ({ id: ID, text: "嗨", at: NOW, photos: 0, state: "wait", hold: 0, why: "", session: "s", tried: NOW, taken: NOW, later: 0, twice: false, card: "", ...o });
 
 test("settings for the chat fall back alone", () => {
   assert.equal(m.cleanLook({ start: "chat", undo: false }).start, "chat");
@@ -175,6 +175,7 @@ test("settings for the chat fall back alone", () => {
 test("a damaged outbox keeps what can be read", () => {
   assert.deepEqual(m.cleanOutbox("x"), []);
   assert.deepEqual(m.cleanOutbox([null, {}, msg({ id: "x" }), msg({ text: " " }), msg({ state: "?" }), msg()]), [msg()]);
+  assert.deepEqual(m.cleanOutbox([msg({ card: "C1226-1" }), msg({ card: "../x" })]), [msg({ card: "C1226-1" }), msg()]);
   const bare = msg({ text: "", photos: 2 }); // photos need no words
   assert.deepEqual(m.cleanOutbox([bare, msg({ text: "", photos: "2" }), msg({ photos: -1 })]), [bare, msg()]);
 });
@@ -329,4 +330,42 @@ test("words go out unseen only when that was chosen", () => {
   assert.equal(m.cleanLook({}).handsfree, false);
   assert.equal(m.cleanLook({ handsfree: "yes" }).handsfree, false);
   assert.equal(m.cleanLook({ handsfree: true }).handsfree, true);
+});
+
+// --- cards (#63, ADR 0027) ---------------------------------------------------------------
+
+const said = (id, minutes, more = {}) => ({ id, who: "me", text: id, at: minutes === null ? "" : new Date(NOW + minutes * 60_000).toISOString(), ...more });
+
+test("several conversations read as one, each in its own order", () => {
+  const a = { messages: [said("a1", 0), said("a2", 10), said("a3", null), said("a4", 5)] };
+  const b = { card: "C1226-1", messages: [said("b1", 3), said("b2", 12)] };
+  assert.deepEqual(m.merged([a, b]).map((x) => x.id), ["a1", "b1", "a2", "a3", "a4", "b2"]);
+  assert.deepEqual(m.merged([a, b]).map((x) => x.card)[1], "C1226-1");
+  assert.deepEqual(m.merged([]), []);
+  // The first has older words that did not come along: the other's from that time wait too.
+  assert.deepEqual(m.merged([{ ...a, messages: a.messages.slice(1), more: true }, b]).map((x) => x.id), ["a2", "a3", "a4", "b2"]);
+});
+
+test("what a sentence is about: named, by its words, or what was just talked about", () => {
+  const cards = [{ id: "C1226-1", title: "整理發票" }, { id: "C1226-2", title: "整理 Notion 筆記" }, { id: "C1226-3", title: "台中發票地址" }];
+  const last = { card: "C1226-2", at: NOW - 60_000 };
+  const to = (text, l = null) => m.aimOf(text, cards, l, NOW);
+  assert.equal(to("c1226-3 先不要"), "C1226-3");
+  assert.equal(to("notion 那邊好了"), "C1226-2");
+  assert.equal(to("台中的發票"), "C1226-3"); // two of its words
+  assert.equal(to("發票"), ""); // fits two as well: the space's own chat
+  assert.equal(to("發票", { ...last, card: "C1226-1" }), "C1226-1"); // unless it was just that
+  assert.equal(to("幫我整理一下"), ""); // a word of many titles says nothing
+  assert.equal(to("好", last), "C1226-2");
+  assert.equal(to("好", { ...last, at: NOW - 31 * 60_000 }), ""); // a pause: something new
+  assert.equal(to("好", { ...last, card: "C9999-1" }), ""); // not on the list any more
+  assert.equal(m.aimOf("", [], null, NOW), "");
+});
+
+test("one conversation that has to wait does not hold up the others", () => {
+  const x = (id, more) => ({ id, state: "wait", hold: 0, card: "", ...more });
+  const box = [x("1", { card: "C1-1" }), x("2", { card: "C1-1" }), x("3")];
+  assert.equal(m.nextToSend(box, NOW).id, "1");
+  assert.equal(m.nextToSend(box, NOW, (o) => o.id === "1").id, "3"); // never "2" before "1"
+  assert.equal(m.nextToSend([x("1", { hold: NOW + 1 }), x("2")], NOW), null);
 });

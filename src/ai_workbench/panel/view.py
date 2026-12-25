@@ -22,7 +22,7 @@ from ai_workbench import vendors
 from ai_workbench.doctor.system import RealSystem
 from ai_workbench.router import attribution, dispatch, usage
 from ai_workbench.secretary import persona, sources
-from ai_workbench.secretary.commitments import OPS, CommitmentStore
+from ai_workbench.secretary.commitments import MAX_DECIDED, OPS, CommitmentStore
 from ai_workbench.secretary.config import SecretaryConfig
 from ai_workbench.secretary.prep import DecisionStore
 from ai_workbench.secretary.work import Snapshot, WorkStore
@@ -224,9 +224,19 @@ def _promises(cfg: SecretaryConfig) -> tuple[bool, list[dict]]:
             "due": c.due,
             "platform": c.owner == "platform",
             "key": c.key,
+            "space": c.space,
+            "decided": c.decided[-MAX_DECIDED:],
+            "now": c.now,
+            "next": c.next,
+            "turn": c.turn,
         }
         for c in store.open()
     ]
+
+
+def _spaces(cfg: SecretaryConfig) -> tuple[bool, list[dict]]:
+    spaces = CommitmentStore(_there(cfg.commitments_file)).spaces().values()
+    return True, [{"id": s.id, "name": s.name} for s in spaces if s.status == "open"]
 
 
 def _platform(cfg: SecretaryConfig, now: datetime) -> tuple[bool, list[dict]]:
@@ -268,10 +278,12 @@ def snapshot(cfg: SecretaryConfig, now: datetime) -> dict:
         "owner": who.owner,
         "chat_url": _web(cfg.ntfy_click),
         "chat": cfg.panel_chat,
+        "cards": cfg.panel_chat and cfg.panel_cards,
         "voice": cfg.panel_chat and cfg.panel_voice,
         "needs": _part(lambda: _needs(cfg)),
         "quota": _part(lambda: _quota(cfg, now)),
         "work": _part(lambda: _work(cfg)),
         "promises": _part(lambda: _promises(cfg)),
+        "spaces": _part(lambda: _spaces(cfg)),
         "platform": _part(lambda: _platform(cfg, now)),
     }
