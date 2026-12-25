@@ -1,9 +1,10 @@
 """The chat inside the phone panel: the same conversation as in OpenClaw, seen and sent
 through this laptop (docs/panel.md, ADR 0025).
 
-One conversation only, named in the settings. The phone never names a conversation, and
-an event about any other one is dropped here, so nothing the phone sends can reach
-another agent's chat. The Gateway token stays on this machine.
+The owner's conversation is named in the settings. With ``panel_cards`` each card has one of
+its own beside it, and the page shows them as one chat (ADR 0027). The phone only ever names
+a card, never a conversation, and an event about any other one is dropped here, so nothing
+the phone sends can reach another agent's chat. The Gateway token stays on this machine.
 
 A message carries an id made on the phone. The Gateway keeps that id with the message and
 takes it once per conversation, also after "new chat"; sending it again only asks what
@@ -20,9 +21,12 @@ import os
 import re
 import time
 from collections.abc import Iterator
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
+from ai_workbench.panel import cards
 from ai_workbench.panel.gateway import SCOPES, STOP, Gateway, GatewayError, Refused
 from ai_workbench.secretary.config import SecretaryConfig
 
@@ -46,6 +50,7 @@ PHOTO_WAIT_S = 60.0  # the Gateway saves files before it answers
 MAX_SHOWN = 40_000  # characters of one message; longer ones say so
 BEAT_S = 15.0  # an empty line this often: finds out that a phone is gone
 REREAD_S = 0.4  # changes in a row are read once
+LOOK_S = 1.0  # how soon a card that is talked about for the first time joins the chat
 # As the Gateway writes keys itself; it folds other spellings, and events would not match.
 _KEY = re.compile(r"agent:([a-z0-9](?:[a-z0-9_-]*[a-z0-9])?):[a-z0-9][a-z0-9:._+@!#/-]*")
 _SWITCHED = re.compile(
@@ -76,9 +81,11 @@ def check(cfg: SecretaryConfig) -> None:
         raise ValueError("panel_chat 要是 true 或 false")
     if not isinstance(cfg.panel_voice, bool):
         raise ValueError("panel_voice 要是 true 或 false")
+    if not isinstance(cfg.panel_cards, bool):
+        raise ValueError("panel_cards 要是 true 或 false")
     if not cfg.panel_chat:
-        if cfg.panel_voice:
-            raise ValueError("panel_voice 要先打開 panel_chat")
+        if cfg.panel_voice or cfg.panel_cards:
+            raise ValueError("panel_voice 和 panel_cards 要先打開 panel_chat")
         return
     key = cfg.panel_chat_session
     found = _KEY.fullmatch(key) if isinstance(key, str) else None
@@ -241,67 +248,94 @@ def _said(payload: dict, before: str | None) -> str | None:
     return None if before is None else before + words
 
 
+@dataclass
+class _One:
+    """One conversation of those that make up the chat, as this connection knows it."""
+
+    card: str
+    # What each run has said so far, as its events tell it, and what the page shows. They
+    # differ after a picture: it can hold words whose events are still on their way.
+    live: dict[str, str] = field(default_factory=dict)
+    shown_run: str = ""
+    shown_text: str = ""
+    through: int = -1  # events up to this number on this connection are older than the picture
+    stale: bool = True
+    due: float = 0.0
+
+    def tag(self, data: dict) -> dict:
+        return data | {"card": self.card} if self.card else data
+
+    def picture(self, history: dict) -> dict:
+        run = history.get("inFlightRun")
+        if isinstance(run, dict) and type(run.get("textThroughEventSeq")) is int:
+            self.through = run["textThroughEventSeq"]
+        self.stale, self.due = False, time.monotonic() + REREAD_S
+        picture = talk(history)
+        self.shown_run, self.shown_text = picture["run"], picture["saying"]
+        return self.tag(picture)
+
+    def heard(self, event: dict, payload: dict) -> Iterator[tuple[str, dict]]:
+        if event["event"] != "chat":
+            self.stale |= event["event"] != "agent"  # a message saved, a new chat, ...
+            return
+        state, run = payload.get("state"), str(payload.get("runId"))
+        if state == "error":
+            yield "lost", self.tag({"id": run})
+        if state != "delta":
+            self.live.pop(run, None)
+            self.stale |= state in ("final", "aborted", "error")
+            return
+        if (whole := _said(payload, self.live.get(run))) is None:
+            self.stale = True  # came in halfway, and nothing says what was before
+            return
+        self.live[run] = whole
+        whole, seq = whole[:MAX_SHOWN], event.get("seq")
+        if type(seq) is int and seq <= self.through:
+            return
+        same = run == self.shown_run
+        if same and self.shown_text.startswith(whole):
+            return  # the page already has these words, maybe more
+        grows = same and whole.startswith(self.shown_text)
+        add = whole[len(self.shown_text) :] if grows else whole
+        self.shown_run, self.shown_text = run, whole
+        yield "say", self.tag({"run": run, "add": add, "anew": not grows})
+
+
 def follow(cfg: SecretaryConfig, shown: int = SHOWN) -> Iterator[tuple[str, dict] | None]:
     """("talk", whole picture), ("say", new words) as they come, None as a heartbeat.
 
     ("lost", id): the run of that message ended in an error. The next picture shows
     whether the message itself was kept; the Gateway can take a message and then drop it.
     A dropped id never works again: sending it once more needs a new one.
+
+    Each is about one conversation: the owner's, or with ``card`` in it, that card's.
     """
-    key = cfg.panel_chat_session
     shown = max(1, min(shown, SHOWN_MAX))
+    ones: dict[str, _One] = {}
     with _gateway(cfg) as gw:
-        gw.call("sessions.messages.subscribe", {"key": key})
-        # What each run has said so far, as its events tell it, and what the page shows. They
-        # differ after a picture: it can hold words whose events are still on their way.
-        live: dict[str, str] = {}
-        shown_run = shown_text = ""
-        through = -1  # events up to this number on this connection are older than the picture
-        stale, beat = True, time.monotonic()
-        due = 0.0
+        beat, look = time.monotonic(), 0.0
         while True:
             now = time.monotonic()
-            if stale and now >= due:
+            if now >= look:
+                look = now + LOOK_S if cfg.panel_cards else float("inf")
+                for card in ["", *(cards.talked(cfg) if cfg.panel_cards else [])]:
+                    if (key := cards.key(cfg, card)) not in ones:
+                        gw.call("sessions.messages.subscribe", {"key": key})
+                        ones[key] = _One(card)
+            ready = [(k, one) for k, one in ones.items() if one.stale and now >= one.due]
+            for key, one in ready:
                 history = gw.call("chat.history", {"sessionKey": key, "limit": shown})
-                run = history.get("inFlightRun")
-                if isinstance(run, dict) and type(run.get("textThroughEventSeq")) is int:
-                    through = run["textThroughEventSeq"]
-                stale, due = False, time.monotonic() + REREAD_S
-                picture = talk(history)
-                shown_run, shown_text = picture["run"], picture["saying"]
-                yield "talk", picture
+                yield "talk", one.picture(history)
+            if ready:
                 continue
             if now - beat >= BEAT_S:
                 beat = now
                 yield None
-            event = gw.event(max(0.0, due - now) if stale else BEAT_S - (now - beat))
+            until = min([beat + BEAT_S, look, *(one.due for one in ones.values() if one.stale)])
+            event = gw.event(max(0.0, until - now))
             payload = event.get("payload") if event else None
-            if not isinstance(payload, dict) or payload.get("sessionKey") != key:
-                continue  # another conversation, or about none
-            if event["event"] == "chat":
-                state, run = payload.get("state"), str(payload.get("runId"))
-                if state == "error":
-                    yield "lost", {"id": run}
-                if state != "delta":
-                    live.pop(run, None)
-                    stale |= state in ("final", "aborted", "error")
-                    continue
-                if (whole := _said(payload, live.get(run))) is None:
-                    stale = True  # came in halfway, and nothing says what was before
-                    continue
-                live[run] = whole
-                whole, seq = whole[:MAX_SHOWN], event.get("seq")
-                if type(seq) is int and seq <= through:
-                    continue
-                same = run == shown_run
-                if same and shown_text.startswith(whole):
-                    continue  # the page already has these words, maybe more
-                grows = same and whole.startswith(shown_text)
-                add = whole[len(shown_text) :] if grows else whole
-                shown_run, shown_text = run, whole
-                yield "say", {"run": run, "add": add, "anew": not grows}
-            elif event["event"] != "agent":  # a message saved, a new chat, ...
-                stale = True
+            if isinstance(payload, dict) and payload.get("sessionKey") in ones:  # else: not ours
+                yield from ones[payload["sessionKey"]].heard(event, payload)
 
 
 # --- what the phone sends -----------------------------------------------------------------
@@ -348,6 +382,24 @@ def _others(raw: object) -> list[dict]:
     return out
 
 
+def _about(cfg: SecretaryConfig, body: object, *, note: bool = False) -> str:
+    """The conversation meant by ``card``, which must be on the owner's list."""
+    card = body.get("card", "") if isinstance(body, dict) else ""
+    if card == "":
+        return cfg.panel_chat_session
+    if not cfg.panel_cards or not isinstance(card, str) or not cards.ID.fullmatch(card):
+        raise ChatError("bad")
+    if not note:
+        return cards.key(cfg, card)
+    try:
+        key = cards.note(cfg, card, datetime.now(ZoneInfo(cfg.timezone)))
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        raise ChatError("broken") from None  # without its page it would not know the matter
+    if key is None:
+        raise ChatError("gone")
+    return key
+
+
 def send(cfg: SecretaryConfig, body: object) -> dict:
     """Hand one message to the conversation. Raises ChatError with the reason.
 
@@ -373,7 +425,8 @@ def send(cfg: SecretaryConfig, body: object) -> dict:
         raise ChatError("long")
     if not isinstance(session, str) or (session and not _SESSION.fullmatch(session)):
         raise ChatError("bad")
-    params = {"sessionKey": cfg.panel_chat_session, "message": text, "idempotencyKey": mid}
+    key = _about(cfg, body, note=True)
+    params = {"sessionKey": key, "message": text, "idempotencyKey": mid}
     if session:
         params["expectedSessionId"] = session
     if files:
@@ -463,7 +516,7 @@ def stop(cfg: SecretaryConfig, body: object = None) -> dict:
     run = body.get("run") if isinstance(body, dict) else None
     if run is not None and not (isinstance(run, str) and _SESSION.fullmatch(run)):
         raise ChatError("bad")
-    params = {"sessionKey": cfg.panel_chat_session} | ({"runId": run} if run else {})
+    params = {"sessionKey": _about(cfg, body)} | ({"runId": run} if run else {})
     with _gateway(cfg, STOP) as gw:
         try:
             gw.call("chat.abort", params)
