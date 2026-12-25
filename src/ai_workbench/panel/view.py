@@ -30,8 +30,13 @@ from ai_workbench.secretary.work import Snapshot, WorkStore
 VERSION = 1  # of the snapshot's shape; a phone drops a saved copy of another version
 MAX_ITEMS = 30
 MAX_TEXT = 400
-_URL = re.compile(r"https?://[!-~]+")  # stops at a space or a Chinese character
-_PATH = re.compile(r"[A-Za-z]:[\\/]|\\\\|~[\\/]|file:|(?:^|[^A-Za-z0-9])/[A-Za-z0-9_.]", re.I)
+# A full path inside other text: a drive, a network share, home, file:, or a usual Unix root
+# (also Git Bash's /d/) that does not continue a word, so 草稿/PR and web addresses pass.
+_PATH = re.compile(
+    r"(?<![A-Za-z])[A-Za-z]:[\\/]|\\\\|~[\\/]|file:"
+    r"|(?<![A-Za-z0-9._/-])/(?:home|Users|mnt|media|root|tmp|var|opt|srv|[A-Za-z])/",
+    re.I,
+)
 WINDOW_ORDER = ("5h", "daily", "weekly", "monthly")
 
 
@@ -179,14 +184,16 @@ def _needs(cfg: SecretaryConfig) -> tuple[bool, list[dict]]:
 
 
 def _where(text: str) -> str:
-    """Where a result is, without the laptop's folders: a web address whole, a file by its
-    name, other words as they are. Words with a full path inside are not taken apart (a
+    """Where a result is, without the laptop's folders: a file by its name, a web address
+    whole, other words as they are. Words with a full path inside are not taken apart (a
     path may hold spaces, so where it ends is a guess): they become "on the laptop"."""
-    if ntpath.isabs(text) or posixpath.isabs(text):
+    if (ntpath.isabs(text) or posixpath.isabs(text)) and "://" not in text:
         return _clip(PureWindowsPath(text).name)  # splits on both kinds of slash
-    if _URL.fullmatch(text):
+    if _PATH.search(text) or posixpath.isabs(text):
+        return "筆電上"
+    if len(text.split()) == 1 and _web(text):
         return text  # not clipped: half an address opens nothing
-    return "筆電上" if _PATH.search(_URL.sub(" ", text)) else _clip(text)
+    return _clip(text)
 
 
 def _work(cfg: SecretaryConfig) -> tuple[bool, list[dict]]:
