@@ -1,20 +1,31 @@
 """Commitments: things the owner or the platform promised, with an optional due time.
 
-Stored as JSON lines (one event per line: add, done, snooze, drop, reopen), so the file
-is append-only, merges cleanly in git and keeps history. The chief and the phone panel both
-write here, so every write reads, checks and appends under one lock.
+Stored as JSON lines (one event per line: add, done, snooze, drop, reopen, page, move, and
+space, close for the spaces), so the file is append-only, merges cleanly in git and keeps
+history. The chief and the phone panel both write here, so every write reads, checks and
+appends under one lock.
+
+Each one is a card with a short page: what was decided, where it stands, what comes next and
+whose turn it is. A conversation about it starts from that page instead of from everything
+that was ever said (ADR 0027). A space (a project) holds cards; without one they are everyday.
 """
 
 from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from ai_workbench import filelock
+
+MAX_LINE = 200  # characters in one line of a page
+MAX_TITLE = 300
+MAX_DECIDED = 8  # the newest ones are on the page, the file keeps them all
+MAX_NAME = 30
+OPS = ("add", "done", "drop", "snooze", "reopen", "page", "move", "space", "close")
 
 
 @dataclass
@@ -28,9 +39,52 @@ class Commitment:
     status: str = "open"  # open, done, dropped
     closed: str = ""
     key: str = ""  # of the tap that added it: the same tap twice is one commitment
+    space: str = ""  # the project it belongs to, or empty for everyday
+    decided: list[str] = field(default_factory=list)  # "MM-DD what", oldest first
+    now: str = ""  # where it stands
+    next: str = ""  # what comes next
+    turn: str = ""  # whose turn it is: me, platform, or empty when nobody said
 
     def due_at(self) -> datetime | None:
         return datetime.fromisoformat(self.due) if self.due else None
+
+
+@dataclass
+class Space:
+    id: str
+    name: str
+    status: str = "open"  # open, closed
+
+
+def one_line(text: str, most: int = MAX_LINE) -> str:
+    """A page is short lines: breaks become spaces, and what is too long is refused."""
+    text = " ".join(text.split())
+    if len(text) > most:
+        raise ValueError(f"最多 {most} 個字，這句有 {len(text)} 個")
+    return text
+
+
+def page(c: Commitment, space: str = "") -> str:
+    """The card as the chief reads it at the start of a conversation about it."""
+    who = {"me": "老闆", "platform": "你和團隊"}
+    text = " ".join(c.text.split())  # the chief may have written it down at any length
+    text = text if len(text) <= MAX_TITLE else text[: MAX_TITLE - 1] + "…"
+    lines = [f"這段對話只談這件事（{c.id}）：{text}"]
+    if space:
+        lines.append(f"專案：{space}")
+    if c.due:
+        lines.append(f"期限：{c.due}")
+    if c.status != "open":
+        lines.append("狀態：" + ("已完成" if c.status == "done" else "不做了"))
+    if c.decided:
+        lines += ["已決定：", *(f"- {d}" for d in c.decided[-MAX_DECIDED:])]
+    if c.now:
+        lines.append(f"目前：{c.now}")
+    if c.next:
+        lines.append(f"下一步：{c.next}")
+    if c.turn:
+        lines.append(f"輪到：{who[c.turn]}")
+    return "\n".join(lines)
 
 
 _REL = re.compile(r"^\+(\d+)([mhdw])$")
@@ -86,6 +140,56 @@ class CommitmentStore:
                     fh.write(b"\n")
             fh.write((json.dumps(event, ensure_ascii=False) + "\n").encode("utf-8"))
 
+    def read(self) -> tuple[dict[str, Commitment], dict[str, Space]]:
+        """Both as of one moment, never while another writer is in the middle of a line."""
+        with filelock.locked(self.path, self.wait_s):
+            return self.all(), self.spaces()
+
+    def spaces(self) -> dict[str, Space]:
+        found: dict[str, Space] = {}
+        for ev in self._events():
+            if ev.get("op") == "space":  # the same id again is a new name
+                found[ev["id"]] = Space(ev["id"], ev["name"])
+            elif ev.get("op") == "close" and ev.get("id") in found:
+                found[ev["id"]].status = "closed"
+        return found
+
+    def open_space(self, name: str) -> Space:
+        """The same name twice is one space; a closed one is opened again."""
+        name = one_line(name, MAX_NAME)
+        if not name:
+            raise ValueError("專案要有名字")
+        with filelock.locked(self.path, self.wait_s):
+            there = self.spaces()
+            same = [s for s in there.values() if s.name == name]
+            if same and same[0].status == "open":
+                return same[0]
+            sid = same[0].id if same else f"S{len(there) + 1}"
+            self._append({"op": "space", "id": sid, "name": name})
+            return Space(sid, name)
+
+    def rename_space(self, sid: str, name: str) -> Space:
+        name = one_line(name, MAX_NAME)
+        with filelock.locked(self.path, self.wait_s):
+            self._space(sid)
+            if not name or any(s.name == name and s.id != sid for s in self.spaces().values()):
+                raise ValueError("這個名字是空的，或已經有別的專案用了")
+            self._append({"op": "space", "id": sid, "name": name})
+            return Space(sid, name)
+
+    def close_space(self, sid: str) -> Space:
+        """Its cards stay in it, and are still on the list."""
+        with filelock.locked(self.path, self.wait_s):
+            space = self._space(sid)
+            self._append({"op": "close", "id": sid})
+            return Space(sid, space.name, "closed")
+
+    def _space(self, sid: str) -> Space:
+        space = self.spaces().get(sid)
+        if space is None or space.status != "open":
+            raise KeyError(f"沒有這個專案：{sid}")
+        return space
+
     def all(self) -> dict[str, Commitment]:
         items: dict[str, Commitment] = {}
         for ev in self._events():
@@ -93,6 +197,7 @@ class CommitmentStore:
             if op == "add":
                 fields = {k: v for k, v in ev.items() if k in Commitment.__dataclass_fields__}
                 items[ev["id"]] = Commitment(**fields)
+                items[ev["id"]].decided = list(items[ev["id"]].decided)
             elif ev.get("id") in items:
                 c = items[ev["id"]]
                 if op == "done":
@@ -103,6 +208,14 @@ class CommitmentStore:
                     c.status, c.closed = "open", ""
                 elif op == "snooze":
                     c.due = ev.get("due", c.due)
+                elif op == "move":
+                    c.space = ev.get("space", "")
+                elif op == "page":
+                    c.text = ev.get("text", c.text)
+                    c.now = ev.get("now", c.now)
+                    c.next = ev.get("next", c.next)
+                    c.turn = ev.get("turn", c.turn)
+                    c.decided += ev.get("decided", [])
         return items
 
     def open(self) -> list[Commitment]:
@@ -119,16 +232,19 @@ class CommitmentStore:
         owner: str = "me",
         source: str = "",
         key: str = "",
+        space: str = "",
     ) -> Commitment:
         with filelock.locked(self.path, self.wait_s):
-            return self._add(text, now, due, owner, source, key)
+            return self._add(text, now, due, owner, source, key, space)
 
     def _add(
-        self, text: str, now: datetime, due: str, owner: str, source: str, key: str
+        self, text: str, now: datetime, due: str, owner: str, source: str, key: str, space: str
     ) -> Commitment:
         existing = self.all()
         if key and (same := [c for c in existing.values() if c.key == key]):
             return same[0]
+        if space:
+            self._space(space)
         base = now.strftime("C%m%d")
         n = 1 + sum(1 for k in existing if k.startswith(base))
         c = Commitment(
@@ -139,6 +255,7 @@ class CommitmentStore:
             source=source,
             created=now.isoformat(timespec="minutes"),
             key=key,
+            space=space,
         )
         self._append({"op": "add", **c.__dict__})
         return c
@@ -166,3 +283,43 @@ class CommitmentStore:
 
     def snooze(self, cid: str, due: str) -> Commitment:
         return self._change(cid, {"op": "snooze", "due": due})
+
+    def move(self, cid: str, space: str) -> Commitment:
+        """Into a space, or back to everyday with an empty one."""
+        with filelock.locked(self.path, self.wait_s):
+            self._require(cid)
+            if space:
+                self._space(space)
+            self._append({"op": "move", "id": cid, "space": space})
+            return self.all()[cid]
+
+    def write_page(
+        self,
+        cid: str,
+        now: datetime,
+        *,
+        text: str | None = None,
+        stands: str | None = None,
+        next: str | None = None,  # noqa: A002
+        turn: str | None = None,
+        decided: str = "",
+    ) -> Commitment:
+        """Change what is given and leave the rest. The same decision twice is one line."""
+        if turn not in (None, "", "me", "platform"):
+            raise ValueError("輪到誰只能是 me 或 platform")
+        event: dict = {
+            k: one_line(v)
+            for k, v in {"text": text, "now": stands, "next": next, "turn": turn}.items()
+            if v is not None
+        }
+        if event.get("text") == "":
+            raise ValueError("這件事要有名字")
+        decided = one_line(decided)
+        with filelock.locked(self.path, self.wait_s):
+            c = self._require(cid)
+            if decided and decided not in (d.split(" ", 1)[1] for d in c.decided[-1:]):
+                event["decided"] = [f"{now:%m-%d} {decided}"]
+            if event:
+                at = now.isoformat(timespec="minutes")
+                self._append({"op": "page", "id": cid, "at": at, **event})
+            return self.all()[cid]
