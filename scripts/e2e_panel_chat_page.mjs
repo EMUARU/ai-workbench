@@ -558,6 +558,139 @@ Object.assign(cases, {
     assert.equal(l.sends.length, 0);
   },
 });
+/** Leaves in the phone's storage what sw.js leaves there. */
+const share = (p, text, sizes, broken = 0) => p.evaluate(async ([text, sizes, broken]) => {
+  const form = new FormData();
+  form.append("text", text);
+  for (const [w, h_] of sizes) {
+    const c = new OffscreenCanvas(w, h_);
+    c.getContext("2d").fillRect(0, 0, 9, 9);
+    form.append("photos", new File([await c.convertToBlob()], "a.png", { type: "image/png" }));
+  }
+  for (let i = 0; i < broken; i++) form.append("photos", new File(["x"], "b.png", { type: "image/png" }));
+  await (await caches.open("panel-shared")).put("shared", new Response(form));
+}, [text, sizes, broken]);
+const kept = (p) => p.evaluate(async () => ((await caches.has("panel-photos")) ? (await (await caches.open("panel-photos")).keys()).length : 0));
+const shots = (p, n) => until(async () => (await p.locator("#shots img").count()) === n, `${n} chosen`);
+
+Object.assign(cases, {
+  "closed right after the tap on send: words and photos are both still there, once": async (p, l) => {
+    await chat(p);
+    await pick(p, [600, 400], [30, 20]);
+    await shots(p, 2);
+    await wait(300);
+    await p.fill("#say", "重要的話");
+    await p.evaluate(() => { document.querySelector("#send").click(); location.reload(); }).catch(() => {});
+    await until(() => l.sends.length > 0, "sent");
+    await wait(500);
+    assert.equal(new Set(l.sends.map((s) => s.id)).size, 1);
+    const [first] = l.sends;
+    assert.equal(first.text, "重要的話");
+    assert.deepEqual(await Promise.all(first.photos.map(async (b) => (await size(p, b))[0])), [600, 30]);
+    assert.equal(await p.locator("#shots img").count(), 0);
+    assert.equal(await p.inputValue("#say"), "");
+  },
+  "refused sign-in while photos are prepared or stored: nothing is written afterwards": async (p, l) => {
+    await chat(p);
+    await p.evaluate(() => {
+      const put = Cache.prototype.put;
+      Cache.prototype.put = async function (...a) { await new Promise((r) => setTimeout(r, 600)); return put.apply(this, a); };
+    });
+    await pick(p, [40, 30]);
+    await shots(p, 1);
+    await write(p, "祕密的話");
+    pick(p, [3000, 3000], [3000, 3000]).catch(() => {});
+    await p.waitForFunction(() => /準備照片/.test(document.querySelector("#line").textContent), null, { polling: 5 });
+    l.mode = "owner";
+    await p.evaluate(() => document.querySelector("#refresh").click());
+    await until(async () => /只給主人看/.test(await p.innerText("body")), "says so");
+    await wait(4000);
+    assert.equal(await kept(p), 0);
+    assert.doesNotMatch(await p.evaluate(() => JSON.stringify(localStorage)), /祕密的話|panel-shots/);
+  },
+  "a photo that cannot be read for a moment does not hold up what follows": async (p, l) => {
+    await chat(p);
+    await pick(p, [40, 30]);
+    await shots(p, 1);
+    await p.evaluate(() => {
+      const read = Blob.prototype.arrayBuffer;
+      let n = 0;
+      Blob.prototype.arrayBuffer = function () { return n++ ? read.call(this) : Promise.reject(new Error("x")); };
+    });
+    await write(p, "照片");
+    await write(p, "後面的字");
+    await until(() => l.sends.length === 2, "both");
+    assert.deepEqual(l.sends.map((s) => [s.text, s.photos?.length]), [["照片", 1], ["後面的字", undefined]]);
+  },
+  "sharing says what was left out": async (p) => {
+    await share(p, "看", [[40, 30]], 2);
+    await p.reload();
+    await until(async () => /2 張打不開.*放好了/.test(await p.innerText("#line")), "said");
+    await share(p, "看", Array(5).fill([40, 30]));
+    await p.reload();
+    await until(async () => /一次最多 4 張照片，2 張沒有加進來/.test(await p.innerText("#line")), "said");
+    await shots(p, 4);
+  },
+  "closed while shared photos are prepared: they are still there": async (p) => {
+    await share(p, "看", [[4000, 4000], [4000, 4000]]);
+    await p.reload();
+    await p.waitForFunction(() => /準備照片/.test(document.querySelector("#line").textContent), null, { polling: 5 });
+    await p.reload();
+    await shots(p, 2);
+    assert.equal(await p.inputValue("#say"), "看"); // not twice
+  },
+  "'edit' never throws photos away to make room": async (p, l) => {
+    await chat(p);
+    l.mode = "refused";
+    await pick(p, [40, 30], [41, 30], [42, 30]);
+    await shots(p, 3);
+    await write(p, "一");
+    await p.waitForSelector("text=改一改");
+    await pick(p, [50, 30], [51, 30]);
+    await shots(p, 2);
+    await p.click("text=改一改");
+    await until(async () => /先送出或拿掉/.test(await p.innerText("#line")), "said");
+    assert.equal(await p.locator("#talk .bubble img").count(), 3);
+    await p.click("#shots button");
+    await p.click("text=改一改");
+    await shots(p, 4);
+  },
+  "photos that never get through stop after a few tries and ask; the next words go": async (p, l) => {
+    await chat(p);
+    await p.evaluate(() => {
+      const real = window.fetch;
+      window.fetch = (u, o) => (String(o?.body).includes('"photos"') ? Promise.reject(new Error("slow")) : real(u, o));
+    });
+    await pick(p, [40, 30]);
+    await shots(p, 1);
+    await write(p, "照片");
+    await write(p, "後面的字");
+    await p.waitForSelector("text=照片一直送不過去");
+    await until(() => l.sends.length === 1, "the words");
+    assert.equal(l.sends[0].text, "後面的字");
+  },
+  "two open copies: photos sent in one do not change when the other goes on": async (p, l) => {
+    await chat(p);
+    await pick(p, [40, 30]);
+    await shots(p, 1);
+    await wait(300);
+    const q = await p.context().newPage();
+    await q.goto(p.url());
+    await shots(q, 1);
+    l.mode = "gone";
+    l.cut();
+    await p.click("#send");
+    await pick(q, [50, 30]);
+    await shots(q, 2);
+    await wait(300);
+    l.mode = "ok";
+    await q.close();
+    await p.reload();
+    await until(() => l.sends.length === 1, "sent");
+    assert.deepEqual(await Promise.all(l.sends[0].photos.map(async (b) => (await size(p, b))[0])), [40]);
+    await shots(p, 2);
+  },
+});
 const sharing = {
   "shared from another app: waits in the box, once, and sends nothing": async (p, l) => {
     await p.evaluate(() => navigator.serviceWorker.ready.then((r) => r.active.state === "activated" || new Promise((ok) => r.active.addEventListener("statechange", ok, { once: true }))));

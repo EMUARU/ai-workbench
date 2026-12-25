@@ -3,7 +3,7 @@
 
 const KEPT = "panel-photos";
 const SHARED = "panel-shared"; // sw.js puts here what another app shared
-const EDGE = 2000; // pixels: a screenshot of a page stays readable
+const EDGE = 2000; // pixels: more than vision models look at
 const MOST = 1_500_000; // bytes, under MAX_PHOTO in chat.py
 const RECENT = 24; // messages whose photos stay to look at
 
@@ -36,9 +36,7 @@ export function makePhotos() {
     try {
       const c = await caches.open(KEPT);
       const found = (await c.keys()).filter((r) => idOf(r) === id);
-      const blobs = await Promise.all(found.map(async (r) => (await c.match(r)).blob()));
-      if (blobs.length) memory.set(id, blobs);
-      return blobs;
+      return await Promise.all(found.map(async (r) => (await c.match(r)).blob()));
     } catch {
       return [];
     }
@@ -61,7 +59,8 @@ export function makePhotos() {
   async function tidy(needed) {
     try {
       const ids = [...new Set((await (await caches.open(KEPT)).keys()).map(idOf))]; // oldest first
-      const spare = ids.filter((id) => !needed.has(id));
+      const keep = needed();
+      const spare = ids.filter((id) => !keep.has(id));
       for (const id of spare.slice(0, Math.max(0, spare.length - RECENT))) await drop(id);
     } catch {
       /* nothing was stored */
@@ -90,20 +89,24 @@ export function makePhotos() {
     return urls.get(id) ?? [];
   }
 
-  /** What another app shared, once: { text, files }, or null. */
-  async function shared() {
+  /** Gives what another app shared, { text, files }, to ``take``. It is thrown away only
+   *  after that, so a page that closes half-way finds it again. One open copy takes it. */
+  const shared = (take) => navigator.locks?.request(SHARED, { ifAvailable: true }, async (lock) => {
+    if (!lock) return;
     try {
+      if (!(await caches.has(SHARED))) return;
       const c = await caches.open(SHARED);
       const kept = await c.match("shared");
-      if (!kept || !(await c.delete("shared"))) return null; // another copy of the page has it
+      if (!kept) return;
       const form = await kept.formData();
       const said = ["title", "text", "url"].map((k) => String(form.get(k) ?? "").trim()).filter(Boolean);
       const text = said.filter((s, i) => !said.some((o, j) => j !== i && o.includes(s) && (o !== s || j < i))).join("\n");
-      return { text, files: form.getAll("photos").filter((f) => f instanceof Blob && f.size) };
+      await take({ text, files: form.getAll("photos").filter((f) => f instanceof Blob && f.size) });
+      await c.delete("shared");
     } catch {
-      return null;
+      /* nothing readable was shared */
     }
-  }
+  });
 
   return { put, get, drop, tidy, forget, addresses, shared };
 }
