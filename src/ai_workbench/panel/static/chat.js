@@ -723,7 +723,7 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
       undoable = undo_;
       sync();
       if (!sample) answers = openAnswers(answers, outbox, Date.now()); // old ones stop counting
-      if (offered === on) return;
+      if (offered === on) return dock();
       on = offered;
       if (on) {
         listen();
