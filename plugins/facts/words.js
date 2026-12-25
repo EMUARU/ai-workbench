@@ -30,88 +30,36 @@ const wants = (what, text) => what.test(text) && !NOT_THAT.test(text);
 export const saysForget = (text) => wants(FORGET, fold(text));
 export const saysBack = (text) => wants(BACK, fold(text));
 
-const DIGITS = "零一二三四五六七八九";
-const UNITS = { 十: 10, 百: 100, 千: 1000 };
-const BIG = { 萬: 1e4, 億: 1e8, 兆: 1e12 };
+// A number is what the owner wrote, sign, unit and all. It is never worked out: 三四百 is not
+// 3400, and every rule that turned one into another let some wrong amount through.
+const NUM = "0-9零〇一二兩两三四五六七八九十廿百千萬万億亿兆";
+const NUMBER = new RegExp(`[-+−]?[a-z]*[${NUM}][a-z${NUM}]*(?:[.,:/~-]+[a-z${NUM}]+)*[%‰]?`, "gu");
+const HAN = /\p{Script=Han}/u;
 
-/** 一萬八 -> 18000, 兩百三十萬 -> 2300000, 二〇二七 -> 2027 */
-function value(run) {
-  const chars = [...run.replace(/〇/g, "零").replace(/兩/g, "二")].map((c) =>
-    DIGITS.includes(c) ? String(DIGITS.indexOf(c)) : c,
-  );
-  if (!chars.some((c) => c in UNITS || c in BIG)) return chars.join("");
-  let [total, part, number, unit] = [0, 0, "", 1];
-  for (const c of chars) {
-    if (c in BIG) {
-      total += (part + Number(number)) * BIG[c];
-      [part, number, unit] = [0, "", BIG[c]];
-    } else if (c in UNITS) {
-      part += (number === "" ? 1 : Number(number)) * UNITS[c];
-      [number, unit] = ["", UNITS[c]];
-    } else {
-      if (c === "0") unit = 1; // 一百零五 is 105, 一百五 is 150
-      number += c;
-    }
-  }
-  return String(total + part + Number(number) * (unit > 10 && number.length === 1 ? unit / 10 : 1));
-}
-
-/** Numbers in one form, however they are written: 三月一號 and 03-01, 六點半 and 06:30. */
-const numbers = (text) =>
+const even = (text) =>
   fold(text)
     .replace(/一(?=[般起定樣直些下])/g, "壹") // words, not numbers
-    .replace(/(\d),(?=\d{3})/g, "$1")
-    .replace(/(\d+\.\d+)\s*([十百千萬億兆])/g, (_, n, unit) =>
-      String(Math.round(n * (UNITS[unit] ?? BIG[unit]) * 100) / 100),
-    )
-    .replace(/(\d)\s+(?=[十百千萬億兆])/g, "$1")
-    .replace(/[零〇一二兩三四五六七八九十百千萬億兆\d]+/g, value)
-    .replace(/(\d+)點半/g, "$1:30")
-    .replace(/(?<![\d.])0(?=\d(?!\d))/g, "");
+    .replace(new RegExp(`([${NUM}])\\s+(?=[a-z萬万億亿兆百千%])`, "gu"), "$1");
 
-/** Words and numbers as they stand, and Chinese in pairs. */
+/** Numbers and model codes whole, other words, and Chinese in pairs. */
 function parts(text) {
-  const out = [];
-  for (const [run] of numbers(text).matchAll(/\p{Script=Han}+|[a-z0-9]+(?:\.[0-9]+)*|\p{L}+/gu)) {
-    if (/\p{Script=Han}/u.test(run) && run.length > 1)
-      for (let i = 0; i + 1 < run.length; i++) out.push(run.slice(i, i + 2));
-    else out.push(run);
+  const plain = even(text);
+  const numbers = plain.match(NUMBER) ?? [];
+  const words = [];
+  for (const [run] of plain
+    .replace(NUMBER, " ")
+    .matchAll(/\p{Script=Han}+|[^\P{L}\p{Script=Han}]+/gu)) {
+    if (HAN.test(run) && run.length > 1)
+      for (let i = 0; i + 1 < run.length; i++) words.push(run.slice(i, i + 2));
+    else words.push(run);
   }
-  return out;
+  return { numbers, words };
 }
 
-// A phone number or a model code in pieces; not 3-5 天.
-const JOINED = /\d{2,4}(?:[- ]\d{3,4}){2}(?!\d)|(?=[a-z0-9-]*[a-z])[a-z0-9]+(?:-[a-z0-9]+)+/g;
-
-/** What was said, to look parts up in: whole numbers and words, also 0912-345-678 as one. */
-function heard(...texts) {
-  const words = new Set();
-  let han = "";
-  for (const text of texts) {
-    for (const p of parts(text)) words.add(p);
-    for (const run of numbers(text).match(JOINED) ?? []) words.add(run.replace(/[- ]/g, ""));
-    han += `\n${squeeze(numbers(text))}`;
-  }
-  return (part) => (/\p{Script=Han}/u.test(part) ? han.includes(part) : words.has(part));
-}
-
-/** 0912-345-678 as one word when it was said in one piece. */
-const joined = (text, known) =>
-  text.replace(/[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+/g, (run) => {
-    const one = fold(run).replaceAll("-", "");
-    return known(one) ? one : run;
-  });
-
-/** Every number and model code of `text` was said. */
+/** Every number of `text` stands in one of the others exactly so. */
 export function sameNumbers(text, ...said) {
-  const known = heard(...said);
-  const year = new Date().getFullYear();
-  const dated = /(?<!\d)20\d\d(?!\d)/.test(said.map(numbers).join("\n"));
-  const fine = (p) =>
-    !/\d/.test(p) ||
-    (!dated && [year, year + 1].includes(Number(p))) || // goes without saying
-    known(p);
-  return parts(joined(text, known)).every(fine);
+  const known = new Set(said.flatMap((t) => parts(t).numbers));
+  return parts(text).numbers.every((n) => known.has(n));
 }
 
 /**
@@ -119,11 +67,13 @@ export function sameNumbers(text, ...said) {
  * something of it new in this message. `before` is what the fact said until now.
  */
 export function theirs(text, message, before = "") {
-  const [now, known] = [heard(message), heard(message, before)];
-  const all = parts(joined(text, known));
+  const all = Object.values(parts(text)).flat();
+  const now = new Set(Object.values(parts(message)).flat());
+  const known = new Set([...now, ...Object.values(parts(before)).flat()]);
+  const single = (p) => p.length === 1 && HAN.test(p) && even(`${message}\n${before}`).includes(p);
   return (
     sameNumbers(text, message, before) &&
-    all.some(now) &&
-    all.filter(known).length * 2 >= all.length
+    all.some((p) => now.has(p) || (single(p) && even(message).includes(p))) &&
+    all.filter((p) => known.has(p) || single(p)).length * 2 >= all.length
   );
 }

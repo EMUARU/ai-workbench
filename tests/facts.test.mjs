@@ -203,6 +203,7 @@ test("a yes counts only for the exact thing that was refused and then asked", as
   for (const [answer, history] of [
     ["好", reply("要我開始嗎？")], // the fact was not in the question
     ["好熱喔", question],
+    ["好，五份就好", question],
     ["不要", question],
     ["幫我看下一頁是什麼", question],
   ]) {
@@ -304,34 +305,27 @@ test("a real quote does not carry in what the owner did not say", async () => {
   assert.equal((await all()).length, 1);
 });
 
-test("what the owner did say may be put shorter, with other digits, or on top of the old fact", () => {
+test("what the owner did say may be put shorter, or on top of the old fact", () => {
   for (const [text, message, before] of [
-    ["ASUS BE92U", "路由器又換了，現在是 BE92U", ""],
-    ["2027 年 3 月 1 日", "上線改到三月一號", ""],
-    ["每週三晚上空手道", "我每週三晚上都要去上空手道", ""],
-    ["42", "42", ""],
+    ["ASUS BE92U", "路由器又換了，現在是 BE92U"],
+    ["每週三晚上空手道", "我每週三晚上都要去上空手道"],
+    ["42", "42"],
     ["叫麻糬，四歲", "牠四歲了", "貓 叫麻糬，三歲"],
-    ["0912345678", "店家電話 0912-345-678", ""],
-    ["2027-03-01", "上線改到三月一號", ""],
-    ["06:30 起床", "每天早上六點半起床", ""],
-    ["18000 元", "房租漲到一萬八了", ""],
-    ["2500 元／月", "停車費一個月兩千五", ""],
-    ["230 萬", "房貸還剩兩百三十萬", ""],
-    ["250 號 12 樓", "搬到兩百五十號十二樓", ""],
-    ["105 號", "一百零五號", ""],
-    ["18,000", "一萬八千", ""],
-    ["15000 元", "房租 1.5 萬", ""],
-    ["房貸利率 1.05%", "房貸利率是 1.05%", ""],
-    ["一般約週二", "約週二", ""],
-    ["XR500", "型號 XR-500", ""],
-    ["0912-345-678", "店家電話 0912345678", ""],
+    ["房租一萬八", "房租漲到一萬八了"],
+    ["利率 1.05%", "房貸利率是 1.05%"],
+    ["一般約週二", "約週二"],
+    ["六點半起床", "每天早上六點半起床"],
+    ["3萬元", "預算 3 萬元"],
+    ["電話 0912-345-678", "店家電話 0912-345-678"],
   ])
     assert.ok(theirs(text, message, before), text);
   assert.ok(!theirs("叫麻糬，三歲", "今天好累", "貓 叫麻糬，三歲"), "nothing new in the message");
+});
+
+test("a number counts only as the owner wrote it; anything worked out is asked", () => {
   for (const [text, message] of [
     ["帳號 555-0000", "帳號 555-1234"],
     ["房租 150000", "房租 1.5 萬"],
-    ["25000 元", "預算 2.5 千"],
     ["預算 10萬", "預算 100萬"],
     ["薪水 230000", "薪水 2300000"],
     ["型號 AX86", "型號 AX86U"],
@@ -339,11 +333,17 @@ test("what the owner did say may be put shorter, with other digits, or on top of
     ["會議 15:00", "會議下午三點"],
     ["房貸利率 1.5%", "房貸利率是 1.05%"],
     ["送貨要 35 天", "送貨要 3-5 天"],
+    ["工期 3-5 天", "工期 35 天"],
     ["會議下午 1 點", "會議固定在下午五點"],
-    ["停車位 B2 1 號", "停車位在 B2 5 號"],
     ["每週一收", "每週二收"],
     ["目標 3 億", "目標 3"],
-    ["目標 3 萬", "目標 3 億"],
+    ["目標 3 万", "目標 3"],
+    ["目標 3 million", "目標 3"],
+    ["目標 -3", "目標 3"],
+    ["大概 3400 元", "大概三四百元"],
+    ["尺寸 100200300", "尺寸 100 200 300"],
+    ["每月 2027 元", "月費改了，每月元"],
+    ["上線 2027-03-01", "上線改到三月一號"],
   ])
     assert.ok(!theirs(text, message), text);
 });
@@ -616,6 +616,8 @@ test("odd names and topics are checked as they would be written", async () => {
     "<!--專案：乙",
     "# 專案：乙",
     "專案 ：乙",
+    "專案 乙",
+    "专案﹕乙",
     "|專案：乙",
     "\u200b專案：乙",
   ])

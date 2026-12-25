@@ -27,7 +27,7 @@ const AGAIN_AFTER = 20; // turns; in case a runtime dropped its history without 
 export const GUIDE = `## Saved facts
 What the owner told you to keep is one line per fact. The few that fit a message come with it.
 - The answer or the work depends on something in the list of what more is saved? Read it first with the facts tool (find, with that name). Do this before you say you don't know.
-- The owner tells or corrects something useful in later conversations? Save it at once, in the owner's words: one fact per call, under the same name as before when it changed. Then say so in a few words; if the owner wants it back, use undo.
+- The owner tells or corrects something useful in later conversations? Save it at once, in the owner's words, with numbers as they wrote them: one fact per call, under the same name as before when it changed. Then say so in a few words; if the owner wants it back, use undo.
 - Never save chat, progress, or what a file or tool can tell you. Do not write facts to MEMORY.md or memory/.`;
 
 /** Same words as ai_workbench.scopes.sensitive (a test compares them). */
@@ -156,7 +156,9 @@ export function createFacts({ config, now = () => new Date(), log = () => {} }) 
    */
   function agreed(state, what, ...words) {
     const shown = words.every((w) => squeeze(state.answered).includes(squeeze(w)));
-    if (state.asked.has(what) && shown && saysYes(state.said)) return true;
+    // 「好，五萬」 to a question about 六萬 is not a yes to that.
+    const same = sameNumbers(state.said, state.answered);
+    if (state.asked.has(what) && shown && saysYes(state.said) && same) return true;
     state.asking.add(what);
     return false;
   }
@@ -235,7 +237,7 @@ export function createFacts({ config, now = () => new Date(), log = () => {} }) 
         ? "this looks private"
         : unplaced
           ? "it is not known which project this conversation belongs to"
-          : "it holds words, numbers or a date the owner did not say";
+          : "it holds words, or a number or date the owner did not write like that";
       return `Not saved yet: ${why}. ${secret || unplaced ? "Ask" : "Save it in the owner's own words, or ask"} the owner: ${ask} Only if they say yes, save it again with the same values.`;
     }
     // Labels nobody is asked about: one that is long, private or has a new number is left out.
@@ -245,7 +247,7 @@ export function createFacts({ config, now = () => new Date(), log = () => {} }) 
     const topic = [
       clean(params.topic ?? "")
         .replace(/^[^\p{L}\p{N}]+/u, "")
-        .replace(/^專案\s*[：:]\s*/, "專案："),
+        .replace(/^(?:專案|专案)[：:﹕\s]+/, "專案："),
     ].find(fits);
     if (topic && !readable([{ topic }], space, config.links).length)
       return "Not done: that topic belongs to another project.";
