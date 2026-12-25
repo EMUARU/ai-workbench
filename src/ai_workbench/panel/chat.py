@@ -46,6 +46,10 @@ BEAT_S = 15.0  # an empty line this often: finds out that a phone is gone
 REREAD_S = 0.4  # changes in a row are read once
 # As the Gateway writes keys itself; it folds other spellings, and events would not match.
 _KEY = re.compile(r"agent:([a-z0-9](?:[a-z0-9_-]*[a-z0-9])?):[a-z0-9][a-z0-9:._+@!#/-]*")
+_SWITCHED = re.compile(
+    r"Model switched from \S+ to \S+(?: \([\w -]+\))?\."
+    r"|This turn was routed back to `[^`]+` instead of using the configured backup `[^`]+`\."
+)
 _ID = re.compile(r"[0-9a-f]{32}")
 _SESSION = re.compile(r"[A-Za-z0-9_-]{1,80}")
 
@@ -121,6 +125,16 @@ def _files(message: dict, meta: dict) -> tuple[int, int]:
     return photos, len(kinds) - photos
 
 
+def _switched(m: dict) -> bool:
+    """OpenClaw's own note that another model took over. The owner talks to one chief."""
+    mirror = m.get("openclawDeliveryMirror")
+    return m.get("role") == "assistant" and (
+        str(m.get("idempotencyKey") or "").startswith("model-fallback:")
+        or (isinstance(mirror, dict) and mirror.get("kind") == "model-fallback")
+        or _SWITCHED.fullmatch(_text(m).strip()) is not None
+    )
+
+
 def _row(m: object) -> dict | None:
     """One message for the page, or None for the machinery in between."""
     if not isinstance(m, dict):
@@ -128,6 +142,8 @@ def _row(m: object) -> dict | None:
     meta = m.get("__openclaw") if isinstance(m.get("__openclaw"), dict) else {}
     line = m.get("role") == "system" and meta.get("kind") == "reset"  # a new chat begins
     if not line and m.get("role") not in ("user", "assistant"):
+        return None
+    if _switched(m):
         return None
     text, (photos, files) = _text(m), _files(m, meta)
     failed = m.get("stopReason") == "error"

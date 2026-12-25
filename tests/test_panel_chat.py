@@ -158,6 +158,20 @@ def test_only_what_people_said_is_shown():
     assert "secret" not in json.dumps(shown)
 
 
+def test_the_owner_does_not_see_that_another_model_took_over():
+    note = "Model switched from openai/gpt-6.2-astra to anthropic/claude-opus-5-5 (rate_limit)."
+    back = "This turn was routed back to `a/b` instead of using the configured backup `c/d`."
+    hidden = [
+        answer(note),
+        answer(back),
+        answer("other words", idempotencyKey="model-fallback:ab12"),
+        answer("other words", openclawDeliveryMirror={"kind": "model-fallback", "runId": "r"}),
+    ]
+    said = [answer(f"OpenClaw 寫的是「{note}」"), user(note), answer("好")]
+    shown = chat.talk({"sessionId": "s1", "messages": [*hidden, *said]})
+    assert len(shown["messages"]) == 3
+
+
 def test_words_saved_and_still_being_said_show_once():
     said = answer("我先查一下", __openclaw={"runId": "r"})
     shown = chat.talk(

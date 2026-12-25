@@ -48,7 +48,6 @@ export const DEFAULT_LOOK = {
   scheme: "system",
   size: "normal",
   quota: "left",
-  scene: true,
   start: "home",
   undo: true,
   read: "off",
@@ -68,7 +67,6 @@ export function cleanLook(raw) {
     scheme: pick(SCHEMES, "scheme"),
     size: pick(SIZES, "size"),
     quota: pick(QUOTAS, "quota"),
-    scene: typeof r.scene === "boolean" ? r.scene : DEFAULT_LOOK.scene,
     start: pick(STARTS, "start"),
     undo: typeof r.undo === "boolean" ? r.undo : DEFAULT_LOOK.undo,
     read: pick(READS, "read"),
@@ -160,17 +158,16 @@ export function headline(state) {
   return count ? `有 ${count} 件事等你` : "沒有要你決定的事";
 }
 
-export function greeting(hour) {
-  if (hour >= 5 && hour < 11) return "早安";
-  if (hour >= 11 && hour < 14) return "午安";
-  if (hour >= 14 && hour < 18) return "下午好";
-  return hour >= 18 && hour < 23 ? "晚安" : "夜深了";
-}
-
-export function sky(hour) {
-  if (hour >= 5 && hour < 8) return "dawn";
-  if (hour >= 8 && hour < 17) return "day";
-  return hour >= 17 && hour < 19 ? "dusk" : "night";
+/** What goes on, in one line under the headline. What could not be read is not counted here:
+ *  its own part says so. */
+export function summary(state, now) {
+  const { work, promises } = state;
+  const count = (...states) => work.items.filter((w) => states.includes(w.state)).length;
+  const [running, done] = [count("running"), count("executed", "verified")];
+  const due = promises.items.map((c) => new Date(c.due).getTime()).filter((t) => !Number.isNaN(t)).sort((a, b) => a - b);
+  const late = due.filter((t) => t < now).length;
+  const next = due.find((t) => t >= now);
+  return [late && `${late} 件過期了`, running && `${running} 件正在做`, done && `${done} 件做完等驗收`, next && `最近期限 ${clock(next, now)}`].filter(Boolean).join("，");
 }
 
 /** The sentence that answers ``need`` in the chat, with the exact id. */
@@ -400,17 +397,19 @@ export function paused(before, after) {
   return !Number.isNaN(b) && !(b - a < 30 * MINUTE);
 }
 
-const INLINE = /`([^`\n]+)`|\*\*([^*\n]+)\*\*|\[([^\]\n]{1,300})\]\((https?:\/\/[^\s)]{1,2000})\)|https?:\/\/[^\s<>"'`*）」』】，。、；！？]{1,2000}/g;
+const INLINE = /`([^`\n]+)`|\*\*([^*\n]+)\*\*|\[([^\]\n]{1,300})\]\((https?:\/\/[^\s)]{1,2000})\)|https?:\/\/[^\s<>"'`*）」』】，。、；！？]{1,2000}|\*([^\s*](?:[^*\n]{0,300}[^\s*])?)\*(?![\w*])/g;
 
-/** Words with code, bold and links, as plain data: the page makes elements, never markup. */
+/** Words with code, bold, italics and links, as plain data: the page makes elements, never markup. */
 export function inline(text) {
   const out = [];
   let at = 0;
   for (const m of text.matchAll(INLINE)) {
+    if (m[5] && /[\w*]/.test(text[m.index - 1] ?? "")) continue; // 2*3*4 is no italics
     if (m.index > at) out.push({ t: "text", text: text.slice(at, m.index) });
     at = m.index + m[0].length;
     if (m[1]) out.push({ t: "code", text: m[1] });
     else if (m[2]) out.push({ t: "bold", text: m[2] });
+    else if (m[5]) out.push({ t: "italic", text: m[5] });
     else {
       const href = webLink(m[4] ?? m[0]);
       const words = m[3] ?? m[0];
@@ -428,6 +427,14 @@ export function inline(text) {
   return out;
 }
 
+const LINED = /^\s*:?-+:?\s*(\|\s*:?-+:?\s*)+$/; // the line under a table's first, without outer bars
+
+/** One line of a table as its cells. "\\|" is a bar within one. */
+export function cells(line) {
+  const row = line.trim().replaceAll("\\|", "\u0001").replace(/^\||\|$/g, "");
+  return row.split("|").map((c) => c.trim().replaceAll("\u0001", "|"));
+}
+
 /** The small part of Markdown that answers use: headings, lists, quotes, code, tables. */
 export function blocks(text) {
   const out = [];
@@ -437,27 +444,40 @@ export function blocks(text) {
     else out.push({ t, lines: [line], ...more });
   };
   let fence = "";
-  for (const line of text.replace(/\r\n?/g, "\n").split("\n")) {
-    const mark = /^\s{0,3}(`{3,}|~{3,})/.exec(line)?.[1] ?? "";
+  let margin = 0; // of a code block inside a list
+  let steps = []; // how far in each open level of a list begins
+  const lines = text.replace(/\r\n?/g, "\n").split("\n");
+  for (const [i, line] of lines.entries()) {
+    const mark = /^\s{0,12}(`{3,}|~{3,})/.exec(line)?.[1] ?? "";
     if (fence) {
       if (mark && mark[0] === fence[0] && mark.length >= fence.length) {
         fence = "";
         out.at(-1).done = true;
-      } else out.at(-1).lines.push(line);
+      } else out.at(-1).lines.push(line.slice(Math.min(margin, line.search(/\S|$/))));
       continue;
     }
     let m;
+    const item = /^(\s*)(?:[-*+]|(\d{1,9})[.)])\s+(.*)/.exec(line);
+    if (!item && /^\S/.test(line)) steps = [];
     if (mark) {
       fence = mark;
+      margin = line.indexOf(mark);
       out.push({ t: "code", lines: [] });
     } else if (!line.trim()) {
       if (out.length) out.at(-1).done = true;
     } else if ((m = /^#{1,6}\s+(.*)/.exec(line))) out.push({ t: "head", lines: [m[1]], done: true });
     else if (/^\s{0,3}([-*_])(\s*\1){2,}\s*$/.test(line)) out.push({ t: "rule", lines: [], done: true });
-    else if ((m = /^\s*[-*+]\s+(.*)/.exec(line))) add("list", m[1]);
-    else if ((m = /^\s*(\d{1,9})[.)]\s+(.*)/.exec(line))) add("steps", m[2], { from: Number(m[1]) });
+    else if (item) {
+      const [, before, number, rest] = item;
+      const far = before.replace(/\t/g, "    ").length;
+      while (steps.length && steps.at(-1) > far) steps.pop();
+      if (steps.at(-1) !== far) steps.push(far);
+      const deep = Math.min(steps.length - 1, 4);
+      if (out.length && (out.at(-1).deep ?? 0) !== deep) out.at(-1).done = true;
+      add(number ? "steps" : "list", rest, { ...(number && { from: Number(number) }), ...(deep && { deep }) });
+    }
     else if ((m = /^\s{0,3}>\s?(.*)/.exec(line))) add("quote", m[1]);
-    else if (/^\s*\|.*\|\s*$/.test(line)) {
+    else if (/^\s*\|.*\|\s*$/.test(line) || (line.includes("|") && (LINED.test(lines[i + 1] ?? "") || (out.at(-1)?.t === "table" && !out.at(-1).done)))) {
       if (!/^[\s|:-]+$/.test(line)) add("table", line);
     } else if (/^\s{2,}\S/.test(line) && ["list", "steps"].includes(out.at(-1)?.t)) out.at(-1).lines.push(`${out.at(-1).lines.pop()}\n${line.trim()}`);
     else add("text", line);

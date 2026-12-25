@@ -107,10 +107,14 @@ test("the next moment a number stops being current", () => {
   assert.equal(m.nextExpiry(s(win()), at("2026-12-25T10:00:00+08:00")), null);
 });
 
-test("sky follows the clock for all 24 hours", () => {
-  for (let h = 0; h < 24; h++) assert.ok(["dawn", "day", "dusk", "night"].includes(m.sky(h)));
-  assert.equal(m.sky(3), "night");
-  assert.equal(m.sky(12), "day");
+test("the line under the headline counts what goes on, late first", () => {
+  const now = new Date("2026-12-25T10:00:00+08:00").getTime();
+  const s = (work, due) => ({ work: { ok: true, items: work.map((state) => ({ state })) }, promises: { ok: true, items: due.map((d) => ({ due: d })) } });
+  assert.equal(m.summary(s([], []), now), "");
+  assert.equal(m.summary(s(["running", "new", "executed", "verified"], ["", "x"]), now), "1 件正在做，2 件做完等驗收");
+  const words = m.summary(s(["running"], ["2026-12-27T18:00:00+08:00", "2026-12-24T18:00:00+08:00", "2026-12-26T18:00:00+08:00"]), now);
+  assert.match(words, /^1 件過期了，1 件正在做，最近期限 /);
+  assert.ok(words.endsWith(m.clock("2026-12-26T18:00:00+08:00", now)));
 });
 
 // --- chat ---
@@ -205,9 +209,21 @@ test("the small part of Markdown", () => {
   assert.equal(m.gist("## 好了\n**重點** [看](https://a.example)\n```\nx\n```"), "好了 重點 看");
 });
 
+test("lists in lists, tables without outer bars, code in a list, marks in marks", () => {
+  const got = m.blocks("1. 一\n   - 甲\n     - 子\n   - 乙\n2. 二\n- 丙\n\t- 丁");
+  assert.deepEqual(got.map((b) => [b.t, b.deep ?? 0, b.lines]), [["steps", 0, ["一"]], ["list", 1, ["甲"]], ["list", 2, ["子"]], ["list", 1, ["乙"]], ["steps", 0, ["二"]], ["list", 0, ["丙"]], ["list", 1, ["丁"]]]);
+  assert.equal(got[4].from, 2);
+  assert.deepEqual(m.blocks("名稱 | 價格\n--- | ---:\n甲 | 1\n\n甲 | 乙"), [{ t: "table", lines: ["名稱 | 價格", "甲 | 1"] }, { t: "text", lines: ["甲 | 乙"] }]);
+  assert.deepEqual(m.cells("| a \\| b | c |"), ["a | b", "c"]);
+  assert.deepEqual(m.blocks("- 跑這個\n    ```sh\n    a\n      b\n    ```\n- 好"), [{ t: "list", lines: ["跑這個"] }, { t: "code", lines: ["a", "  b"] }, { t: "list", lines: ["好"] }]);
+  assert.deepEqual(m.inline("這是 *重點*，2*3*4").map((p) => p.t), ["text", "italic", "text"]);
+  assert.deepEqual(m.inline("* a * b"), [{ t: "text", text: "* a * b" }]);
+  assert.deepEqual(m.inline("**用 `x` 開**"), [{ t: "bold", text: "用 `x` 開" }]);
+});
+
 test("strange text does not take long", () => {
   const start = Date.now();
-  for (const s of ["[".repeat(40_000), "*".repeat(40_000), "`".repeat(39_999), "- ".repeat(20_000), " ".repeat(40_000) + "x", "https://" + "a".repeat(39_000), "[a](".repeat(10_000), "```".repeat(13_000)]) {
+  for (const s of ["[".repeat(40_000), "*".repeat(40_000), "`".repeat(39_999), "- ".repeat(20_000), " ".repeat(40_000) + "x", "https://" + "a".repeat(39_000), "[a](".repeat(10_000), "```".repeat(13_000), "*a".repeat(20_000), "|\n".repeat(20_000), "- \n  ".repeat(9_000), "-|".repeat(20_000)]) {
     m.inline(s);
     m.blocks(s);
     m.gist(s);
