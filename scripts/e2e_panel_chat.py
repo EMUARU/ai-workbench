@@ -147,9 +147,12 @@ def checks(port: int, cfg: SecretaryConfig, reset):
 
     q.post("send", message("第四句", q.talk["session"]))
     q.until(lambda: q.saying)
-    stopped = q.post("stop", {})
-    ok = q.until(lambda: not q.talk["busy"], 10)
-    yield "stop ends the answer", ok and stopped == (200, ""), str(stopped)
+    q.until(lambda: q.talk["run"])
+    q.post("send", message("排隊的一句", q.talk["session"]))
+    stopped = q.post("stop", {"run": q.talk["run"]})
+    ok = q.until(lambda: not q.talk["busy"] and "排隊的一句" in q.texts("me"), 15)
+    ok = ok and stopped == (200, "") and q.texts("them")[-2] != FULL and q.texts("them")[-1] == FULL
+    yield "stop ends the answer, the next message is still answered", ok, str(q.texts("them")[-2:])
 
     said = len(q.said)
     with _gateway(cfg) as gw:

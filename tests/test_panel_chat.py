@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import socket
 import threading
 import time
 import uuid
@@ -184,7 +185,8 @@ def test_words_come_once_and_other_conversations_never(gw, cfg):
     """docs/panel.md, invariant 5: an event of another conversation is dropped here."""
 
     def history(_):
-        for seq, word in ((1, "一"), (2, "二"), (3, "三")):  # 1 and 2 are in the picture
+        # The first two are in the picture. The numbers inside are per run and mean nothing.
+        for seq, word in ((7, "一"), (8, "二"), (1, "三")):
             gw.event("chat", sessionKey=KEY, runId="r", seq=seq, state="delta", deltaText=word)
         gw.event("chat", sessionKey="agent:private:main", state="delta", deltaText=MARK, seq=9)
         gw.event("chat", state="delta", deltaText=MARK, seq=9)
@@ -217,6 +219,15 @@ def test_the_end_of_an_answer_reads_the_conversation_again(gw, cfg):
     assert sum(m == "chat.history" for m, _ in gw.calls) == 2
 
 
+def test_a_message_that_was_accepted_and_then_dropped_is_said(gw, cfg):
+    def history(_):
+        gw.event("chat", sessionKey=KEY, state="error", runId="r1", errorMessage="C:/secret")
+        return {"messages": []}
+
+    gw.answers["chat.history"] = history
+    assert follow(cfg, 2)[1] == ("lost", {"id": "r1"})
+
+
 # --- sending ------------------------------------------------------------------------------
 
 
@@ -237,7 +248,7 @@ def test_a_message_goes_to_the_one_conversation_with_its_id_and_fence(gw, cfg):
 @pytest.mark.parametrize(
     "bad",
     [None, [], {}, {"id": "x"}, {"id": 5}, {"text": " "}, {"text": 5}, {"session": "a b"},
-     {"session": None}],
+     {"session": None}, {"text": "半個\ud83d"}],
 )  # fmt: skip
 def test_nonsense_is_not_passed_on(gw, cfg, bad):
     body = msg() | bad if isinstance(bad, dict) and bad else bad
@@ -252,6 +263,8 @@ def test_nonsense_is_not_passed_on(gw, cfg, bad):
         ({"code": "X", "details": {"reason": "session-incarnation-changed"}}, "moved"),
         ({"code": "UNAVAILABLE"}, "later"),
         ({"code": "X", "retryable": True}, "later"),
+        ({"code": "INVALID_REQUEST", "message": "session changed; retry the request"}, "later"),
+        ({"code": "X", "details": {"reason": "chat-input-cancelled"}}, "cancelled"),
         ({"code": "INVALID_REQUEST"}, "refused"),
         ("nonsense", "refused"),
     ],
@@ -261,6 +274,14 @@ def test_why_a_message_was_not_taken(gw, cfg, error, why):
     with pytest.raises(chat.ChatError) as e:
         chat.send(cfg, msg())
     assert e.value.why == why
+
+
+def test_stop_ends_one_answer_and_leaves_what_waits(gw, cfg):
+    chat.stop(cfg, {"run": "r1"})
+    assert gw.calls[-1] == ("chat.abort", {"sessionKey": KEY, "runId": "r1"})
+    for bad in ("a b", 5, ""):
+        with pytest.raises(chat.ChatError, match="bad"):
+            chat.stop(cfg, {"run": bad})
 
 
 # --- the site -----------------------------------------------------------------------------
@@ -307,6 +328,7 @@ def test_the_owner_can_send_and_stop(gw, site):
         ((), {"Host": "x.ts.net", "Tailscale-User-Login": "guest@example.com"}),
         ((), {"Host": "x.ts.net"}),
         ((), {"Host": "evil.example"}),
+        ((), {"Host": "evil.example", "Tailscale-User-Login": OWNER}),
         # The owner's own phone, but another web page asks:
         (("X-Panel",), SERVE),
         ((), SERVE | {"Content-Type": "text/plain"}),
@@ -347,6 +369,29 @@ def test_gateway_down_says_try_again_and_tells_nothing(gw, site):
     res = site("/api/chat/send", msg())
     assert res.status == 503 and json.loads(res.read()) == {"why": "away"}
     assert b"event: away\ndata: {}" in site("/api/chat").read()
+
+
+def test_a_silent_gateway_is_given_up_on(gw):
+    gw.answers["x"] = lambda _: None
+    with Gateway(gw.port, "t", wait_s=0.2) as g, pytest.raises(GatewayError, match="no answer"):
+        g.call("x", {})
+
+
+def test_a_phone_that_stops_reading_never_gets_a_broken_picture(gw, site, monkeypatch):
+    monkeypatch.setattr(server._Handler, "timeout", 0.3)
+    gw.answers["chat.history"] = {"messages": [answer("字" * 39_000) for _ in range(100)]}
+    with socket.socket() as phone:
+        phone.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 65536)  # or it all fits here
+        phone.settimeout(10)
+        phone.connect(site.server.server_address[:2])
+        phone.sendall(b"GET /api/chat HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        time.sleep(1)
+        text = b""
+        while piece := phone.recv(65536):
+            text += piece
+    head, _, text = text.partition(b"\r\n\r\n")
+    assert b" 200 " in head and text.startswith(b"event: talk")
+    assert b"event: away" not in text and text.count(b"\n\n") == 0  # cut off, nothing after
 
 
 def read_until(res, end):
@@ -408,6 +453,9 @@ def test_off_by_default_and_then_nothing_can_be_sent(gw, cfg):
         ("panel_chat", "yes"),
         ("panel_chat_session", "main"),
         ("panel_chat_session", "agent:private:main"),
+        ("panel_chat_session", "agent:-private:main"),
+        ("panel_chat_session", "agent:Private:main"),
+        ("panel_chat_session", "agent:main:Main"),  # events would come under another name
         ("panel_chat_session", 5),
         ("openclaw_config", ""),
     ],
@@ -427,9 +475,10 @@ def test_a_new_token_is_used_without_a_restart_and_never_shown(gw, cfg, capsys, 
     site("/api/chat/send", msg())
     tokens = [p["auth"]["token"] for m, p in gw.calls if m == "connect"]
     assert tokens == ["t0ken", "n3w"]
-    with open(path, "w", encoding="utf-8") as fh:
-        json.dump({"gateway": {"auth": {"token": {"source": "env", "id": "s3cret"}}}}, fh)
-    res = site("/api/chat/send", msg())
+    for other in ({"source": "env", "id": "s3cret"}, "${s3cret}"):  # not a plain token
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump({"gateway": {"port": gw.port, "auth": {"token": other}}}, fh)
+        res = site("/api/chat/send", msg())
+        assert res.status == 503 and b"s3cret" not in res.read()
     out = capsys.readouterr()
-    assert res.status == 503 and b"s3cret" not in res.read()
     assert "s3cret" not in out.err + out.out and "n3w" not in out.err + out.out

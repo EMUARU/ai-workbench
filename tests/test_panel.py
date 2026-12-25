@@ -347,6 +347,9 @@ def test_empty_laptop_creates_nothing(cfg, tmp_path):
         ({"Host": "localhost", "X-Forwarded-For": "203.0.113.9"}, False),  # forged Host
         ({"Host": "localhost", "Tailscale-User-Login": ""}, False),
         ({"Host": "evil.example"}, False),  # DNS rebinding
+        ({"Host": "evil.example", "Tailscale-User-Login": OWNER}, False),  # and forged
+        ({"Host": "x.ts.net.evil.example", "Tailscale-User-Login": OWNER}, False),
+        ({"Host": "localhost:8765", "Tailscale-User-Login": OWNER}, False),
         ({}, False),
     ],
 )

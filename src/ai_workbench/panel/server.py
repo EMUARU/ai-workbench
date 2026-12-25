@@ -57,6 +57,7 @@ CSP = (
 LOGIN = "tailscale-user-login"
 KEEP_S = 15.0  # several looks in a row read the records once
 MAX_BODY = 100_000  # bytes: chat.MAX_SEND characters fit
+PIECE = 16_384  # bytes written at a time, so a slow phone only has to keep moving
 MAX_OPEN = 4  # chats held open at once; a new one closes the oldest
 
 
@@ -90,13 +91,16 @@ def _file(path: str) -> bytes:
 
 def allowed(headers: Mapping[str, str], owner: str) -> bool:
     h = {k.lower(): v for k, v in headers.items()}
-    if any(k.startswith(("tailscale-", "x-forwarded-")) or k == "forwarded" for k in h):
-        login = h.get(LOGIN, "").strip()
-        return bool(owner.strip()) and login.casefold() == owner.strip().casefold()
     try:
-        host = urlsplit("//" + h.get("host", "")).hostname
+        host = urlsplit("//" + h.get("host", "")).hostname or ""
     except ValueError:
         return False
+    if any(k.startswith(("tailscale-", "x-forwarded-")) or k == "forwarded" for k in h):
+        # A page on a name that was turned towards this machine (DNS rebinding) can write
+        # these headers itself, but not the name it was opened with.
+        login = h.get(LOGIN, "").strip()
+        known = bool(owner.strip()) and login.casefold() == owner.strip().casefold()
+        return known and host.endswith(".ts.net")
     return host in ("localhost", "127.0.0.1")
 
 
@@ -159,9 +163,9 @@ class _Handler(BaseHTTPRequestHandler):
                 act(self.server.cfg, body)
             except chat.ChatError as exc:
                 self._say(HTTPStatus.CONFLICT, exc.why)
-            except (GatewayError, TimeoutError) as exc:
+            except GatewayError as exc:
                 # Not known whether it arrived; the page asks again with the same id.
-                print(f"panel: chat: {exc or type(exc).__name__}", file=sys.stderr, flush=True)
+                print(f"panel: chat: {exc}", file=sys.stderr, flush=True)
                 self._say(HTTPStatus.SERVICE_UNAVAILABLE, "away")
             else:
                 self._say(HTTPStatus.OK, "")
@@ -183,8 +187,8 @@ class _Handler(BaseHTTPRequestHandler):
                         self.wfile.write(b": \n\n")
                     else:
                         self._event(*item)
-            except (GatewayError, TimeoutError) as exc:
-                print(f"panel: chat: {exc or type(exc).__name__}", file=sys.stderr, flush=True)
+            except GatewayError as exc:
+                print(f"panel: chat: {exc}", file=sys.stderr, flush=True)
                 self._event("away", {})
         except OSError:
             pass  # the phone left
@@ -193,7 +197,9 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _event(self, name: str, data: dict) -> None:
         body = json.dumps(data, ensure_ascii=False).encode(errors="replace")
-        self.wfile.write(b"event: %s\ndata: %s\n\n" % (name.encode(), body))
+        whole = b"event: %s\ndata: %s\n\n" % (name.encode(), body)
+        for at in range(0, len(whole), PIECE):  # ``timeout`` counts for each piece
+            self.wfile.write(whole[at : at + PIECE])
 
     def _send(
         self,

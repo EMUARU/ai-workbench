@@ -29,6 +29,7 @@ class FakeGateway:
         self.answers: dict = {}
         self.accept = True  # False: a wrong proof in the upgrade
         self.conns: list[socket.socket] = []
+        self.sent = 0  # events so far; each carries its number, as the Gateway's do
         self._srv = socket.create_server(("127.0.0.1", 0))
         self.port = self._srv.getsockname()[1]
         threading.Thread(target=self._listen, daemon=True).start()
@@ -50,7 +51,9 @@ class FakeGateway:
             c.sendall(data)
 
     def event(self, name: str, **payload: object) -> None:
-        self.raw(self._text({"type": "event", "event": name, "payload": payload}))
+        self.sent += 1
+        m = {"type": "event", "event": name, "seq": self.sent, "payload": payload}
+        self.raw(self._text(m))
 
     @staticmethod
     def _text(m: dict) -> bytes:
@@ -95,9 +98,9 @@ class FakeGateway:
                 if a is None:
                     continue  # never answers
                 res = {"type": "res", "id": m["id"], "ok": "error" not in a}
-                conn.sendall(self._text(res | (a if "error" in a else {"payload": a})))
-                if m["method"] == "connect":
+                if m["method"] == "connect":  # before the answer: the caller may act on it
                     self.conns.append(conn)
+                conn.sendall(self._text(res | (a if "error" in a else {"payload": a})))
         except (OSError, ValueError, struct.error):
             pass
         finally:

@@ -32,7 +32,8 @@ MAX_SEND = 20_000  # characters
 MAX_SHOWN = 40_000  # characters of one message; longer ones say so
 BEAT_S = 15.0  # an empty line this often: finds out that a phone is gone
 REREAD_S = 0.4  # changes in a row are read once
-_KEY = re.compile(r"agent:[a-z0-9_-]+:[^\s]+")
+# As the Gateway writes keys itself; it folds other spellings, and events would not match.
+_KEY = re.compile(r"agent:([a-z0-9](?:[a-z0-9_-]*[a-z0-9])?):[a-z0-9][a-z0-9:._-]*")
 _ID = re.compile(r"[0-9a-f]{32}")
 _SESSION = re.compile(r"[A-Za-z0-9_-]{1,80}")
 
@@ -52,9 +53,10 @@ def check(cfg: SecretaryConfig) -> None:
     if not cfg.panel_chat:
         return
     key = cfg.panel_chat_session
-    if not isinstance(key, str) or not _KEY.fullmatch(key):
-        raise ValueError("panel_chat_session 要像 agent:main:main")
-    if key.split(":")[1] == "private":
+    found = _KEY.fullmatch(key) if isinstance(key, str) else None
+    if not found:
+        raise ValueError("panel_chat_session 要像 agent:main:main，全部小寫")
+    if found[1] == "private":
         raise ValueError("panel_chat_session 不能是私密代理的對話")
     if not isinstance(cfg.openclaw_config, str) or not cfg.openclaw_config:
         raise ValueError("開聊天要在 [paths] 寫 openclaw_config（openclaw.json 的位置）")
@@ -69,7 +71,7 @@ def _gateway(cfg: SecretaryConfig, scopes: tuple[str, ...] = SCOPES) -> Gateway:
         token = os.environ.get(TOKEN_ENV) or gw["auth"]["token"]
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         raise GatewayError(f"openclaw_config: {type(exc).__name__}") from None
-    if type(port) is not int or not isinstance(token, str) or not token:
+    if type(port) is not int or not isinstance(token, str) or not token or "${" in token:
         raise GatewayError("openclaw_config: no plain port and token")
     return Gateway(port, token, scopes)
 
@@ -156,17 +158,24 @@ def talk(history: dict) -> dict:
         "waiting": waiting,
         "more": history.get("hasMore") is True,
         "busy": busy or bool(run),
+        "run": str(run.get("runId") or ""),
         "saying": saying[:MAX_SHOWN],
     }
 
 
 def follow(cfg: SecretaryConfig, shown: int = SHOWN) -> Iterator[tuple[str, dict] | None]:
-    """("talk", whole picture), ("say", new words) as they come, None as a heartbeat."""
+    """("talk", whole picture), ("say", new words) as they come, None as a heartbeat.
+
+    ("lost", id): the run of that message ended in an error. The next picture shows
+    whether the message itself was kept; the Gateway can take a message and then drop it.
+    """
     key = cfg.panel_chat_session
     shown = max(1, min(shown, SHOWN_MAX))
     with _gateway(cfg) as gw:
         gw.call("sessions.messages.subscribe", {"key": key})
-        seen: dict[str, int] = {}  # run -> the last event already inside the picture
+        # The number of the last frame on this connection whose words are in the picture. It
+        # is the frame's own number: the one in the payload starts again with every run.
+        through = -1
         stale, beat = True, time.monotonic()
         due = 0.0
         while True:
@@ -175,7 +184,7 @@ def follow(cfg: SecretaryConfig, shown: int = SHOWN) -> Iterator[tuple[str, dict
                 history = gw.call("chat.history", {"sessionKey": key, "limit": shown})
                 run = history.get("inFlightRun")
                 if isinstance(run, dict) and type(run.get("textThroughEventSeq")) is int:
-                    seen[str(run.get("runId"))] = run["textThroughEventSeq"]
+                    through = run["textThroughEventSeq"]
                 stale, due = False, time.monotonic() + REREAD_S
                 yield "talk", talk(history)
                 continue
@@ -188,14 +197,15 @@ def follow(cfg: SecretaryConfig, shown: int = SHOWN) -> Iterator[tuple[str, dict
                 continue  # another conversation, or about none
             if event["event"] == "chat":
                 state = payload.get("state")
+                if state == "error":
+                    yield "lost", {"id": str(payload.get("runId"))}
                 if state != "delta":
                     stale |= state in ("final", "aborted", "error")
                     continue
-                run, seq = str(payload.get("runId")), payload.get("seq")
-                if type(seq) is int:
-                    if seq <= seen.get(run, -1):
-                        continue
-                    seen[run] = seq
+                seq = event.get("seq")
+                if type(seq) is int and seq <= through:
+                    continue
+                run = str(payload.get("runId"))
                 words = payload.get("deltaText")
                 if isinstance(words, str):
                     yield "say", {"run": run, "add": words, "anew": payload.get("replace") is True}
@@ -207,7 +217,12 @@ def follow(cfg: SecretaryConfig, shown: int = SHOWN) -> Iterator[tuple[str, dict
 
 
 def send(cfg: SecretaryConfig, body: object) -> dict:
-    """Hand one message to the conversation. Raises ChatError with the reason."""
+    """Hand one message to the conversation. Raises ChatError with the reason.
+
+    No error means the Gateway accepted it, not yet that it is in the conversation: that is
+    when a picture shows its id. While a conversation is new and has no ``session``, the
+    page must wait for that before it sends the next one.
+    """
     if not isinstance(body, dict):
         raise ChatError("bad")
     mid, text, session = body.get("id"), body.get("text"), body.get("session", "")
@@ -215,6 +230,8 @@ def send(cfg: SecretaryConfig, body: object) -> dict:
         raise ChatError("bad")
     if not isinstance(text, str) or not text.strip():
         raise ChatError("bad")
+    if any("\ud800" <= c <= "\udfff" for c in text):
+        raise ChatError("bad")  # half a character: cannot be sent as text
     if len(text) > MAX_SEND:
         raise ChatError("long")
     if not isinstance(session, str) or (session and not _SESSION.fullmatch(session)):
@@ -228,17 +245,24 @@ def send(cfg: SecretaryConfig, body: object) -> dict:
         except Refused as exc:
             if exc.reason == "session-incarnation-changed":
                 raise ChatError("moved") from None
+            if exc.reason == "chat-input-cancelled":
+                raise ChatError("cancelled") from None
             if exc.code == "UNAVAILABLE" or exc.retryable:
                 raise ChatError("later") from None
             raise ChatError("refused") from None
     return {"ok": True}
 
 
-def stop(cfg: SecretaryConfig, _: object = None) -> dict:
-    """End the answer in this one conversation, whoever asked for it."""
+def stop(cfg: SecretaryConfig, body: object = None) -> dict:
+    """End the answer in this one conversation, whoever asked for it. With ``run``, only
+    that answer: messages that wait behind it stay."""
+    run = body.get("run") if isinstance(body, dict) else None
+    if run is not None and not (isinstance(run, str) and _SESSION.fullmatch(run)):
+        raise ChatError("bad")
+    params = {"sessionKey": cfg.panel_chat_session} | ({"runId": run} if run else {})
     with _gateway(cfg, STOP) as gw:
         try:
-            gw.call("chat.abort", {"sessionKey": cfg.panel_chat_session})
+            gw.call("chat.abort", params)
         except Refused:
             raise ChatError("refused") from None
     return {"ok": True}

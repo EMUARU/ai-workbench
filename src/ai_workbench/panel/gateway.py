@@ -40,7 +40,8 @@ class Refused(GatewayError):
         details = e.get("details") if isinstance(e.get("details"), dict) else {}
         self.code = str(e.get("code") or "")
         self.reason = str(details.get("reason") or details.get("code") or "")
-        self.retryable = e.get("retryable") is True
+        # One refusal says so only in words: "session changed before chat.send; retry ..."
+        self.retryable = e.get("retryable") is True or "retry the request" in str(e.get("message"))
         super().__init__(f"{self.code} {self.reason}".strip() or "refused")
 
 
@@ -114,7 +115,10 @@ class Gateway:
         self._send(_TEXT, json.dumps(frame, ensure_ascii=False).encode())
         end = time.monotonic() + self.wait_s
         while True:
-            m = self._message(end)
+            try:
+                m = self._message(end)
+            except TimeoutError:
+                raise GatewayError("no answer") from None
             if m.get("type") == "event":
                 self._events.append(m)
             elif m.get("type") == "res" and m.get("id") == rid:
