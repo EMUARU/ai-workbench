@@ -7,9 +7,12 @@ from types import SimpleNamespace
 import pytest
 
 from ai_workbench import vendors
+from ai_workbench.doctor.system import CmdResult
+from ai_workbench.router.dispatch import ProviderRule, RouterConfig, choose, latest_quota
 from ai_workbench.secretary import cli
 from ai_workbench.secretary.config import SecretaryConfig
 
+TIMED_OUT = -2
 NOW = datetime(2026, 12, 22, 16, 6, tzinfo=UTC)
 # The shape seen on the laptop (Claude Code 2.1.353, 2026-12-22), without ids.
 LIMITS = [
@@ -43,21 +46,25 @@ def refresh(tmp_path, monkeypatch):
     path = tmp_path / "q.csv"
     monkeypatch.setattr(cli, "_ledgers", lambda cfg: (path, tmp_path / "s.csv"))
 
-    def run(openclaw_out, claude_out, rc=0):
+    def run(openclaw_out, claude_out, rc=0, claude=None):
         ran = []
 
         def call(cmd, timeout):
             ran.append(cmd)
             out = {"openclaw": openclaw_out, "claude": claude_out}.get(cmd[0], "{}")
+            if cmd[0] == "claude" and rc == TIMED_OUT:
+                return CmdResult(TIMED_OUT, err="timed out")  # as RealSystem: the output is lost
             bad = out is None or (cmd[0] == "claude" and rc)
-            return SimpleNamespace(rc=int(bool(bad)), out=out or "", err="", timed_out=False)
+            return CmdResult(int(bool(bad)), out or "")
 
-        cfg = SecretaryConfig(state_dir=str(tmp_path), openclaw="openclaw")
+        settings = {"claude": claude} if claude else {}
+        cfg = SecretaryConfig(state_dir=str(tmp_path), openclaw="openclaw", vendors=settings)
         note = cli.refresh_usage(SimpleNamespace(now=lambda: NOW, run=call), cfg)
         rows = [r for r in cli.usage._rows(path) if r["provider"] == "claude"]
         got = {(r["window"], r["used_pct"], r["source"]) for r in rows}
         return got, [c for c in ran if c[0] == "claude" and "/usage" in c], note
 
+    run.ledger = path
     return run
 
 
@@ -114,6 +121,58 @@ def test_a_model_turn_counts_even_when_the_command_fails_79(refresh):
     assert len(ran) == 1 and vendors.MODEL_TURN in note
     _, ran, _ = refresh(openclaw("openai"), lines())
     assert not ran
+
+
+def test_a_timeout_may_have_been_a_model_turn_79(refresh):
+    """A real report takes seconds; an answer from the model may not end in time."""
+    _, ran, note = refresh(openclaw("openai"), lines(), rc=TIMED_OUT)
+    assert len(ran) == 1 and "逾時" in note
+    got, ran, _ = refresh(openclaw("openai"), lines())
+    assert not ran and {p for _, p, _ in got} == {"unverified"}
+
+
+def test_the_day_off_also_holds_without_openclaw_79(refresh):
+    only_cli = {"openclaw": ""}
+    answer = '{"type": "result", "num_turns": 1}'
+    _, ran, _ = refresh(openclaw("openai"), answer, claude=only_cli)
+    assert len(ran) == 1
+    got, ran, note = refresh(openclaw("openai"), lines(), claude=only_cli)
+    assert not ran and {p for _, p, _ in got} == {"unverified"}
+    assert "先停一天" in note
+
+
+@pytest.mark.parametrize(
+    "session", [{"percent": 101}, {"percent": 100, "resets_at": None}], ids=["over", "no-reset"]
+)
+def test_a_full_window_blocks_dispatch_even_when_the_report_is_odd_79(refresh, session):
+    got, _, _ = refresh(openclaw("openai"), lines([{**LIMITS[0], **session}, LIMITS[1]]))
+    assert ("5h", "100", "claude /usage") in got
+    quotas = latest_quota(cli.usage._rows(refresh.ledger), NOW, 1)
+    cfg = RouterConfig(
+        routes={"hard": ["claude"]}, providers={"claude": ProviderRule(auto_dispatch=True)}
+    )
+    decision = choose("hard", quotas, cfg)
+    assert decision.provider is None and "5 小時額度已用 100%" in decision.skipped["claude"]
+
+
+def test_a_window_that_is_not_full_still_needs_its_reset_79(refresh):
+    got, _, _ = refresh(
+        openclaw("openai"), lines([{**LIMITS[0], "percent": 99, "resets_at": None}])
+    )
+    assert ("5h", "100", "claude /usage") not in got
+    assert {(w, p) for w, p, _ in got} == {("5h", "unverified"), ("weekly", "unverified")}
+
+
+def test_a_command_with_its_own_windows_is_read_as_before_79(refresh):
+    """Settings written before ``line`` existed name a command that prints one JSON object."""
+    own = {
+        "openclaw": "",
+        "usage_cmd": ["claude", "/usage", "--json"],
+        "windows": {"weekly": {"used": "week.used", "reset": "week.reset"}},
+    }
+    out = json.dumps({"week": {"used": 12, "reset": "2026-12-24T07:00:00Z"}}, indent=1)
+    got, _, _ = refresh(openclaw("openai"), out, claude=own)
+    assert got == {("weekly", "12", "claude /usage")}
 
 
 @pytest.mark.parametrize("providers", [("openai", "anthropic"), ("openai",)])

@@ -152,7 +152,10 @@ def resolve(overrides: dict | None = None) -> dict[str, Vendor]:
             raise ValueError(f"[vendors.{vid}] must be a table")
         if not _ID.fullmatch(vid) or vid == "local":
             raise ValueError(f"[vendors.{vid}] id must be lower-case letters, digits, _ or -")
-        out[vid] = _vendor(vid, {**BUILTIN.get(vid, {}), **raw})
+        base = dict(BUILTIN.get(vid, {}))
+        if {"usage_cmd", "windows"} <= raw.keys():
+            base.pop("line", None)  # how the built-in command prints, not the owner's
+        out[vid] = _vendor(vid, {**base, **raw})
     return out
 
 
@@ -226,10 +229,14 @@ def read(system: System, vendor: Vendor, openclaw: str) -> tuple[list[dict], str
         if res is not None:
             status = _status(vendor, res.rc, res.out + res.err)
             cmd = _label(vendor.usage_cmd)
-            if status == FAILED:
-                why = f"{vendor.short} 登入已失效"
-            elif vendor.line and _pick_line(res.out, vendor.line)[1]:
+            if vendor.line and _pick_line(res.out, vendor.line)[1]:
                 why = _turn_note(vendor)  # also when it failed: the turn was used all the same
+            elif status == FAILED:
+                why = f"{vendor.short} 登入已失效"
+            elif vendor.line and res.timed_out:
+                # The output is lost, and a real report takes seconds: it may be a question
+                # that the model was still answering.
+                why = f"{cmd} 逾時，可能{MODEL_TURN}，先停一天"
             elif res.rc != 0:
                 why = f"{cmd} 逾時" if res.timed_out else f"{cmd} 結束碼 {res.rc}"
             else:
@@ -336,7 +343,8 @@ def readings(vendor: Vendor, text: str, now: datetime) -> tuple[list[dict], str]
     """Ledger rows from the vendor's own JSON, and what is missing.
 
     No numbers means "unknown", never 0% (ADR 0003). The same goes for an old reading and
-    for a window whose reset time has passed.
+    for a window whose reset time has passed. A full window counts without a reset time:
+    leaving it out would let work through.
     """
     if not vendor.windows:
         return [], f"{vendor.short} 還沒設定要讀哪些欄位"
@@ -375,7 +383,8 @@ def readings(vendor: Vendor, text: str, now: datetime) -> tuple[list[dict], str]
             if pct > 100:
                 continue
             pct = 100 - pct
-        if reset is None or reset <= now:
+        pct = min(pct, 100)  # over the limit is still full; the router refuses to read 101
+        if (reset is None and pct < 100) or (reset is not None and reset <= now):
             continue
         rows.append(
             {
@@ -384,7 +393,7 @@ def readings(vendor: Vendor, text: str, now: datetime) -> tuple[list[dict], str]
                 "window": window,
                 "purpose": "daily",
                 "used_pct": f"{pct:g}",
-                "reset_at": reset.isoformat(timespec="minutes"),
+                "reset_at": reset.isoformat(timespec="minutes") if reset else "",
                 "source": _label(vendor.usage_cmd),
             }
         )

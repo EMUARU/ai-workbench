@@ -88,6 +88,7 @@ class RealSystem:
             proc = subprocess.Popen(  # noqa: S603
                 [exe, *cmd[1:]],
                 cwd=cwd,
+                stdin=subprocess.DEVNULL,  # nobody is there to answer a question
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,

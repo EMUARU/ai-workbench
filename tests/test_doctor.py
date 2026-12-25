@@ -486,6 +486,15 @@ def test_subprocess_has_no_window_flag_on_windows(monkeypatch):
     assert seen["creationflags"] == system_mod.NO_WINDOW
 
 
+def test_a_command_never_waits_for_typed_input_79():
+    from ai_workbench.doctor import system as system_mod
+
+    res = system_mod.RealSystem().run(
+        ["python3", "-c", "import sys; print(repr(sys.stdin.read()))"], 10
+    )
+    assert res.rc == 0 and res.out.strip() == "''"
+
+
 def test_timeout_stops_the_command():
     from ai_workbench.doctor import system as system_mod
 
