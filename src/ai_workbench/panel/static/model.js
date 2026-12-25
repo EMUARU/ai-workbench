@@ -196,16 +196,18 @@ export function withTask(state, { op, id, text, due, was }) {
   return put(op === "reopen" ? [...rest, was] : rest);
 }
 
-/** Whether the laptop has it as ``change`` wanted, when its answer was lost. */
-export function hasTask({ promises }, { op, id, key, due }) {
-  const t = promises.items.find((x) => (op === "add" ? x.key === key : x.id === id));
-  if (op === "due") return Boolean(t) && (due ? new Date(t.due).getTime() === new Date(due).getTime() : !t.due);
-  return Boolean(t) === ["add", "reopen"].includes(op);
+/** The list with what was added on this phone and is not on the laptop's list yet. */
+export function withAdds(state, adds) {
+  const known = new Set(state.promises.items.map((t) => t.key));
+  const mine = adds.filter((a) => !known.has(a.key)).map((a) => ({ id: `+${a.key}`, text: a.text, due: a.due, platform: false, waits: true }));
+  return mine.length ? { ...state, promises: { ...state.promises, items: [...state.promises.items, ...mine] } } : state;
 }
 
+/** Saved adds, checked one by one. */
+export const cleanAdds = (raw) => (Array.isArray(raw) ? raw : []).filter((a) => typeof a?.text === "string" && typeof a.due === "string" && /^[0-9a-f]{32}$/.test(a.key));
+
 export const UNCHANGED = {
-  away: "連不到筆電，沒有改到。",
-  unknown: "連不到筆電，還不知道有沒有改到。",
+  away: "連不到筆電，可能沒有改到，以清單為準。",
   gone: "清單裡已經沒有這件事。",
   long: "太長了，寫短一點。",
   broken: "清單的檔案現在讀寫不了，沒有改到。",

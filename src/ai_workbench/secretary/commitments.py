@@ -127,13 +127,8 @@ class CommitmentStore:
         self, text: str, now: datetime, due: str, owner: str, source: str, key: str
     ) -> Commitment:
         existing = self.all()
-        same = next((c for c in existing.values() if key and c.key == key), None)
-        if same:
-            # Asked again because the answer was lost: the newest words count, once.
-            if same.status == "open" and (same.text, same.due) != (text.strip(), due):
-                same.text, same.due = text.strip(), due
-                self._append({"op": "add", **same.__dict__})
-            return same
+        if key and (same := [c for c in existing.values() if c.key == key]):
+            return same[0]
         base = now.strftime("C%m%d")
         n = 1 + sum(1 for k in existing if k.startswith(base))
         c = Commitment(

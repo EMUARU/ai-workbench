@@ -59,17 +59,13 @@ def test_the_same_request_twice_changes_nothing_more(cfg):
         assert CommitmentStore(cfg.commitments_file).all() == one
 
 
-def test_asked_again_with_other_words_it_is_still_one_thing_with_the_newest(cfg):
+def test_a_late_repeat_of_an_add_does_not_bring_it_back(cfg):
     add = {"op": "add", "text": "買牛奶", "key": KEY}
     cid = tasks.change(cfg, add, NOW)["id"]
-    due = "2026-12-26T18:00+08:00"
-    assert tasks.change(cfg, {**add, "text": "買牛奶和蛋", "due": due}, NOW)["id"] == cid
-    assert shown(cfg) == [("買牛奶和蛋", due)]
     tasks.change(cfg, {"op": "done", "id": cid}, NOW)
-    tasks.change(cfg, add, NOW)  # a late repeat does not bring it back
-    assert shown(cfg) == []
-    with pytest.raises(ChatError, match="gone"):
-        tasks.change(cfg, {"op": "due", "id": cid, "due": due}, NOW)
+    assert tasks.change(cfg, add, NOW)["id"] == cid and shown(cfg) == []
+    with pytest.raises(ChatError, match="gone"):  # nor does putting it off
+        tasks.change(cfg, {"op": "due", "id": cid, "due": ""}, NOW)
 
 
 def test_a_last_line_without_its_end_does_not_swallow_the_next(cfg):

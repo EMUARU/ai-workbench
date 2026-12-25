@@ -97,6 +97,16 @@ test("the list by whose turn it is: due today or late waits for the owner, #63",
   assert.equal(state.promises.items.length, 5); // the old one stays, to go back to
 });
 
+test("what was added here shows until the laptop has it, #63", () => {
+  const key = "a".repeat(32);
+  const s = (items) => ({ promises: { ok: true, items } });
+  const add = { key, text: "x", due: "" };
+  assert.deepEqual(m.withAdds(s([]), [add]).promises.items.map((t) => [t.text, t.waits]), [["x", true]]);
+  assert.equal(m.withAdds(s([{ id: "C1", key, text: "x" }]), [add]).promises.items.length, 1);
+  assert.deepEqual(m.cleanAdds([add, null, { ...add, key: "x" }, { ...add, text: 1 }]), [add]);
+  assert.deepEqual(m.cleanAdds("x"), []);
+});
+
 test("a list cut at 30 never claims more than it knows, #63", () => {
   const now = new Date(2026, 11, 25, 10).getTime();
   const s = (due, platform) => ({ needs: { ok: true, items: [] }, promises: { ok: true, more: 5, items: [{ id: "a", due: due.toISOString(), platform }] } });

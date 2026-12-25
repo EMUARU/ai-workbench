@@ -12,7 +12,7 @@ Three scheduled jobs write a morning, an evening and a weekly report into the ch
 1. **The panel writes the owner's list, and only that**: `commitments.jsonl`, through the store the chief already uses, with add, done, due, drop and reopen. Decisions and finished work are still answered through the conversation (ADR 0025), where the chief acts on them.
 2. **Sorted by whose turn it is**: waiting for the owner (decisions, results, own things due today or late), being done (the team), later.
 3. **A change says how things are to be.** The same request twice ends the same; adding carries the tap's own key. All writers of the file share one lock.
-4. **No queue while offline.** A change that did not arrive is said and shown as not made. A late replay could undo what the chief did meanwhile.
+4. **While offline only new things wait.** Adding cannot undo anything, so it is kept on the phone and handed over later, once. Any other change that did not arrive is said and shown as not made: a late replay could undo what the chief did meanwhile.
 5. **No model is called** for a change. Handing a thing to the chief puts a sentence in the text box; the owner sends it.
 6. **The reports stop later**, once what they alone bring (mail, calendar, GitHub) arrives as things on the list. Until then they run beside the main conversation.
 

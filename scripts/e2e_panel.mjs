@@ -42,6 +42,13 @@ for w in ("5h", "weekly"):
 assert.equal(seeded.status, 0, seeded.stderr);
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+async function until(ok) {
+  for (let i = 0; i < 100; i++) {
+    if (await ok()) return;
+    await wait(50);
+  }
+  throw new Error(`never: ${ok}`);
+}
 let server;
 async function up() {
   server = spawn(python, ["-m", "ai_workbench.panel", "--config", join(dir, "secretary.toml")], { env, stdio: ["ignore", "ignore", "inherit"] });
@@ -101,48 +108,65 @@ const cases = {
     await p.click("#sheet >> text=不做了");
     await p.waitForSelector("text=拿掉了：交報告<b>");
   },
-  "with no laptop nothing is lost or pretended": async (p) => {
-    await p.click("#add-task");
-    await p.fill("#task-text", "先記著");
-    await p.click("#sheet >> text=加進去");
-    await p.waitForSelector(".task >> text=先記著");
+  "with no laptop: said, and new things wait on the phone, also when it is closed": async (p) => {
+    const put = async (words) => {
+      await p.click("#add-task");
+      await p.fill("#task-text", words);
+      await p.click("#sheet >> text=加進去");
+    };
+    const row = (words) => p.locator(".task", { hasText: words });
+    await put("先記著");
+    await row("先記著").locator(".ring[id]").waitFor();
     await down();
-    await p.click(".task .ring");
-    await p.waitForSelector("text=連不到筆電，還不知道有沒有改到");
-    assert.equal(await p.locator(".task").count(), 1);
-    await p.click("#add-task");
-    await p.fill("#task-text", "第二件");
-    await p.click("#sheet >> text=加進去");
-    await p.waitForSelector("#sheet >> text=連不到筆電");
-    assert.equal(await p.inputValue("#task-text"), "第二件");
+    await row("先記著").locator(".ring").click();
+    await p.waitForSelector("text=連不到筆電，可能沒有改到");
+    assert.equal(await row("先記著").count(), 1);
+    await put("第二件");
+    await put("不要了");
+    await row("第二件").getByText("連上筆電就加進去").waitFor();
+    await row("不要了").getByText("不加了").click();
+    await p.reload();
+    await row("第二件").getByText("連上筆電就加進去").waitFor();
+    assert.equal(await row("不要了").count(), 0);
     await up();
-    await p.click("#sheet >> text=加進去");
-    await p.waitForSelector(".task >> text=第二件");
+    await p.click("#refresh");
+    await row("第二件").locator(".ring[id]").waitFor();
+    assert.equal(await row("第二件").count(), 1);
   },
-  "an answer that is lost: one thing with the newest words, and what was done counts": async (p) => {
-    const lose = (yes) => (yes ? p.route("**/api/task", async (r) => { await r.fetch(); await r.abort(); }) : p.unroute("**/api/task"));
+  "answers that are lost: every thing once, with its own words; what was done counts": async (p) => {
     const texts = () => p.evaluate(() => fetch("api/state").then((r) => r.json()).then((s) => s.promises.items.map((t) => t.text)));
-    const old = (await texts()).length;
+    const old = await texts();
+    let lost = 0;
+    await p.route("**/api/task", async (r) => { await r.fetch(); lost++; await r.abort(); });
+    for (const words of ["買牛奶", "買蛋"]) {
+      await p.click("#add-task");
+      await p.fill("#task-text", words);
+      await p.click("#sheet >> text=加進去");
+    }
+    await until(() => lost >= 2);
+    assert.equal(await p.locator(".task", { hasText: "買牛奶" }).count(), 1);
+    await p.unroute("**/api/task");
+    await p.click("#refresh");
+    await until(async () => (await p.locator(".waits").count()) === 0);
+    assert.deepEqual((await texts()).slice().sort(), [...old, "買牛奶", "買蛋"].sort());
+    await p.route("**/api/task", async (r) => { await r.fetch(); await r.abort(); }, { times: 1 });
+    await p.locator(".task", { hasText: "買蛋" }).locator(".ring").click();
+    await until(async () => !(await texts()).includes("買蛋"));
+    assert.match(await p.innerText("#undo-line"), /做完了：買蛋/);
+  },
+  "the preview works without a laptop": async (p) => {
+    const file = join(dir, "preview.html");
+    assert.equal(spawnSync(python, ["-m", "ai_workbench.panel", "--preview", file], { env }).status, 0);
+    await p.goto(`file://${file}`);
+    await p.waitForSelector(".task");
+    const n = await p.locator(".task").count();
+    await p.locator(".task .ring").first().click();
+    assert.equal(await p.locator(".task").count(), n - 1);
+    await p.click("#undo-task");
     await p.click("#add-task");
-    await p.fill("#task-text", "買牛奶");
-    await p.route("**/api/state", (r) => r.abort()); // and the list cannot be asked
-    await lose(true);
+    await p.fill("#task-text", "新的");
     await p.click("#sheet >> text=加進去");
-    await p.waitForSelector("#sheet >> text=還不知道有沒有改到");
-    await p.click("#close-sheet");
-    await p.click("#add-task");
-    assert.equal(await p.inputValue("#task-text"), "買牛奶");
-    await p.fill("#task-text", "買牛奶和蛋");
-    await lose(false);
-    await p.unroute("**/api/state");
-    await p.click("#sheet >> text=明天");
-    await p.waitForSelector("text=加進去了：買牛奶和蛋");
-    assert.deepEqual([(await texts()).length, (await texts()).includes("買牛奶和蛋")], [old + 1, true]);
-    await lose(true);
-    await p.locator(".task", { hasText: "買牛奶和蛋" }).locator(".ring").click();
-    await wait(500);
-    assert.match(await p.innerText("#undo-line"), /做完了：買牛奶和蛋/); // it did arrive
-    assert.equal((await texts()).length, old);
+    assert.equal(await p.locator(".task").count(), n + 1);
   },
   "undo right after done, slow network: the undo wins; a look from before a tap changes nothing": async (p) => {
     await p.click("#add-task");
@@ -168,11 +192,12 @@ const cases = {
     await p.click("#add-task");
     await p.fill("#task-text", "秘密");
     await p.click("#sheet >> text=加進去");
-    await p.locator(".task", { hasText: "秘密" }).waitFor();
+    await p.locator(".task", { hasText: "秘密" }).locator(".ring[id]").waitFor();
     await p.route("**/api/**", (r) => r.fulfill({ status: 403, body: '{"why":"owner"}' }));
     await p.locator(".task", { hasText: "秘密" }).locator(".ring").click();
     await p.waitForSelector("text=只給主人看");
     assert.doesNotMatch(await text(p), /秘密/);
+    assert.doesNotMatch(await p.evaluate(() => JSON.stringify(localStorage)), /秘密/);
   },
   "data is text, never markup": async (p) => {
     assert.match(await text(p), /<b>MARK<\/b>/);
