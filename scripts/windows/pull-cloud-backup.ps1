@@ -4,7 +4,7 @@
 
 .DESCRIPTION
   加 -Install 會建立每天的工作排程；那時筆電關著，就等下次開機後補跑。
-  只有筆電連去雲端，雲端連不到筆電。備份含雲端那邊的登入資料，只放這台電腦，不進任何 repo。
+  用哪一把 SSH 金鑰寫在 ~/.ssh/config 的 aiw-cloud（docs/cloud-trial.md）。只有筆電連去雲端，雲端連不到筆電。備份含雲端那邊的登入資料，只放這台電腦，不進任何 repo。
   每次都寫進記錄檔。抓不到，或雲端自己停止備份，超過 3 天沒有新的備份就推播，之後每 3 天提醒一次。
 
 .EXAMPLE
@@ -15,6 +15,7 @@ param(
   [string] $Dest      = 'D:\AI_Workbench\backups\cloud',
   [string] $Secretary = 'D:\AI_Workbench\bin\secretary.cmd',
   [int]    $Keep      = 7,
+  [int]    $RetryWaitSec = 60,
   [switch] $Install,
   [switch] $WriteLauncher   # 只產生 pull.vbs 就結束（測試用）
 )
@@ -28,7 +29,7 @@ if (-not (Test-Path $since)) { Set-Content $since $today }
 
 if ($Install -or $WriteLauncher) {
   # 工作排程直接開 powershell.exe 會閃一下黑視窗，所以由 wscript 用隱藏視窗啟動
-  $run = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -CloudHost $CloudHost -Dest `"$Dest`" -Secretary `"$Secretary`" -Keep $Keep"
+  $run = "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$PSCommandPath`" -CloudHost $CloudHost -Dest `"$Dest`" -Secretary `"$Secretary`" -Keep $Keep"
   $launcher = Join-Path $Dest 'pull.vbs'
   # 引號要在外面先換好：寫在字串裡的 $(...) 時，PowerShell 5.1 不會變成兩個
   $quoted = $run.Replace('"', '""')
@@ -46,14 +47,23 @@ if ($Install) {
 
 $log = Join-Path $Dest 'pull.log'
 $part = Join-Path $Dest '.part'
-$opts = @('-o', 'BatchMode=yes', '-o', 'ConnectTimeout=20')
+$opts = @('-o', 'BatchMode=yes', '-o', 'ConnectTimeout=20', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=4')
 $pack = '^aiw-[0-9]{8}-[0-9]{6}$'
 function Get-Packs { @(Get-ChildItem $Dest -Directory | Where-Object { $_.Name -cmatch $pack } | Sort-Object Name) }
 
 $failed = $false
 try {
-  $name = & ssh @opts "aiw@$CloudHost" 'ls -1 backups | grep -E ''^aiw-[0-9]{8}-[0-9]{6}$'' | tail -n 1'
-  if ($LASTEXITCODE -ne 0 -or $name -cnotmatch $pack) { throw '連不上雲端主機，或那邊還沒有備份' }
+  # 筆電剛醒來時 Tailscale 可能還沒連上，所以試 3 次
+  foreach ($try in 1..3) {
+    $names = @(& ssh @opts "aiw@$CloudHost" 'ls -1 backups | grep -E ''^aiw-[0-9]{8}-[0-9]{6}$'' | tail -n 1')
+    if ($LASTEXITCODE -eq 0) { break }
+    if ($try -eq 3) { throw '連不上雲端主機' }
+    Start-Sleep -Seconds $RetryWaitSec
+  }
+  if ($names.Count -ne 1 -or $names[0] -cnotmatch $pack) { throw '雲端還沒有備份，或回傳的名稱不對' }
+  $name = $names[0]
+  # 日期在未來的會永遠排最後：不會被刪，也讓「太久沒備份」永遠不通知。差一天以內當作時鐘誤差
+  if ($name.Substring(4, 8) -gt (Get-Date).AddDays(1).ToString('yyyyMMdd')) { throw "$name 的日期在未來" }
   if (-not (Test-Path (Join-Path $Dest $name))) {
     if (Test-Path $part) { Remove-Item $part -Recurse -Force }
     & scp @opts -q -r "aiw@${CloudHost}:backups/$name" $part
@@ -84,7 +94,7 @@ if ($newest -lt (Get-Date).AddDays(-3).ToString('yyyyMMdd')) {
   $failed = $true
   Add-Content $log "$(Get-Date -Format s) 超過 3 天沒有新的備份" -Encoding UTF8
   $told = Join-Path $Dest 'told'
-  if (-not (Test-Path $told) -or (Get-Item $told).LastWriteTime -lt (Get-Date).AddDays(-3)) {
+  if (-not (Test-Path $told) -or (Get-Item $told).LastWriteTime.Date -le (Get-Date).Date.AddDays(-3)) {
     & $Secretary push '雲端主機超過 3 天沒有新的備份' | Out-Null
     if ($LASTEXITCODE -eq 0) { Set-Content $told '' }   # 沒送到就明天再試
   }

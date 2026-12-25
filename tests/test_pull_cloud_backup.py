@@ -16,6 +16,8 @@ pytestmark = pytest.mark.skipif(not SHELL, reason="needs PowerShell")
 
 SSH = """
 import os, sys
+with open(os.environ["STUB_PUSHES"] + ".ssh", "a", encoding="utf-8") as f:
+    f.write("ssh\\n")
 if not os.environ["STUB_PACK"]:
     sys.exit(255)
 print(os.environ["STUB_PACK"])
@@ -84,9 +86,12 @@ class Laptop:
     def run(self, pack: str = "", *extra: str, **exits: int) -> int:
         push = self.bin / ("push.cmd" if os.name == "nt" else "push")
         command = [SHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(SCRIPT)]
-        command += ["-Dest", str(self.dest), "-Secretary", str(push), *extra]
+        command += ["-Dest", str(self.dest), "-Secretary", str(push)]
+        command += ["-RetryWaitSec", "0", *extra]
         env = self.env(pack, **exits)
-        return subprocess.run(command, env=env, capture_output=True, timeout=90).returncode
+        return subprocess.run(
+            command, env=env, capture_output=True, stdin=subprocess.DEVNULL, timeout=90
+        ).returncode
 
     @property
     def pushed(self) -> int:
@@ -219,3 +224,26 @@ def test_an_old_pack_counts_even_without_a_waiting_date(laptop):
     (laptop.dest / pack_name(5)).mkdir()
     assert laptop.run() == 1
     assert laptop.pushed == 1
+
+
+def test_two_names_from_the_host_are_refused(laptop):
+    names = laptop.remote_pack(0) + "\n" + laptop.remote_pack(1)
+    assert laptop.run(names) == 1
+    assert laptop.packs == []
+    assert "回傳的名稱不對" in (laptop.dest / "pull.log").read_text(encoding="utf-8-sig")
+
+
+def test_a_pack_from_the_future_is_refused(laptop):
+    """It would sort last for ever: never pruned, and no old backup would be reported."""
+    laptop.waiting_for(4)
+    assert laptop.run(laptop.remote_pack(-3)) == 1
+    assert laptop.packs == []
+    assert laptop.pushed == 1
+    assert laptop.run(laptop.remote_pack(-1)) == 0  # clocks and time zones may differ a little
+
+
+def test_an_unreachable_host_is_tried_three_times(laptop):
+    """The laptop may have just woken up, before Tailscale is connected."""
+    assert laptop.run() == 1
+    tries = Path(f"{laptop.pushes}.ssh").read_text().splitlines()
+    assert len(tries) == 3
