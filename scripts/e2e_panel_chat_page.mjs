@@ -196,6 +196,26 @@ async function reader(p) {
 }
 
 const cases = {
+  "the empty box is as high as its line, from the start and in every text size": async (p) => {
+    const fits = () => p.evaluate(() => {
+      const box = document.querySelector("#say");
+      return box.clientHeight >= 44 && box.scrollHeight <= box.clientHeight && box.scrollTop === 0;
+    });
+    await until(() => p.isVisible("#say"), "the box");
+    assert.ok(await fits(), "opened");
+    await p.reload();
+    await p.waitForSelector("#say");
+    assert.ok(await fits(), "opened again");
+    for (const size of ["大", "小"]) {
+      await p.click("#open-look");
+      await p.click(`#sheet label:has(input[name="size"]):has-text("${size}")`);
+      await p.keyboard.press("Escape");
+      await until(fits, size);
+    }
+    await p.fill("#say", "一行\n".repeat(30));
+    await p.fill("#say", "");
+    assert.ok(await fits(), "emptied");
+  },
   "from the home view: one line typed is one message, and the chat opens": async (p, l) => {
     await write(p, "<b>早</b>");
     await until(() => mine(l, "<b>早</b>") === 1, "sent");

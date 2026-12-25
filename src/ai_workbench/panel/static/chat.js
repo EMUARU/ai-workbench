@@ -2,7 +2,7 @@
 // Rules without a page are in model.js; what holds and why is in docs/panel.md.
 import { base64, makePhotos, shrink } from "./photos.js";
 import { makeReader, makeVoice } from "./voice.js";
-import { saidSince, UNHEARD, HEAR_MAX_S, MAX_PHOTOS, MAX_SEND, UNDO_MS, UNSEEN_MS, WHY, afterTry, again, ago, askOld, blocks, cleanOutbox, clock, delivered, gist, inline, missing, nextToSend, openAnswers, paused, sayLine } from "./model.js";
+import { cells, saidSince, UNHEARD, HEAR_MAX_S, MAX_PHOTOS, MAX_SEND, UNDO_MS, UNSEEN_MS, WHY, afterTry, again, ago, askOld, blocks, cleanOutbox, clock, delivered, gist, inline, missing, nextToSend, openAnswers, paused, sayLine } from "./model.js";
 
 const KEYS = { outbox: "panel-outbox", draft: "panel-draft", shots: "panel-shots", talk: "panel-talk", answers: "panel-answers", seen: "panel-seen" };
 const KEEP = 40; // messages in the copy for offline
@@ -388,17 +388,16 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
 
   // --- the screen ---------------------------------------------------------------------
 
-  const INK = { code: "code", bold: "b" };
-  const words = (text) => inline(text).map((p) => (p.t === "text" ? p.text : p.t === "link" ? h("a", { href: p.href, target: "_blank", rel: "noopener noreferrer" }, p.text) : h(INK[p.t], null, p.text)));
-  const cells = (line) => line.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+  const INK = { code: "code", bold: "b", italic: "em" };
+  const words = (text) => inline(text).map((p) => (p.t === "text" ? p.text : p.t === "link" ? h("a", { href: p.href, target: "_blank", rel: "noopener noreferrer" }, p.text) : h(INK[p.t], null, p.t === "code" ? p.text : words(p.text))));
   const DRAW = {
     text: (b) => h("p", null, words(b.lines.join("\n"))),
     head: (b) => h("p", { class: "head" }, words(b.lines[0])),
     rule: () => h("hr"),
     quote: (b) => h("blockquote", null, words(b.lines.join("\n"))),
     code: (b) => h("pre", { tabindex: "0" }, h("code", null, b.lines.join("\n"))),
-    list: (b) => h("ul", null, b.lines.map((l) => h("li", null, words(l)))),
-    steps: (b) => h("ol", { start: b.from }, b.lines.map((l) => h("li", null, words(l)))),
+    list: (b) => h("ul", { class: b.deep && `deep${b.deep}` }, b.lines.map((l) => h("li", null, words(l)))),
+    steps: (b) => h("ol", { start: b.from, class: b.deep && `deep${b.deep}` }, b.lines.map((l) => h("li", null, words(l)))),
     table: (b) => h("div", { class: "wide", tabindex: "0" }, h("table", null, b.lines.map((l, i) => h("tr", null, cells(l).map((c) => h(i ? "td" : "th", null, words(c))))))),
   };
   const rich = (text) => blocks(text).map((b) => DRAW[b.t](b));
@@ -589,9 +588,15 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
   function typed() {
     if (!box.value) dictated = false;
     if (!sample) store(KEYS.draft, box.value || null);
+    dock(); // first: a hidden box has no height to measure
+    fit();
+  }
+
+  /** The box is as high as its words. New browsers do that alone (field-sizing in app.css). */
+  function fit() {
+    if (CSS.supports("field-sizing", "content") || !box.offsetParent) return;
     box.style.height = "auto";
     box.style.height = `${Math.min(box.scrollHeight, innerHeight * 0.35)}px`;
-    dock();
   }
 
   // --- photos ---------------------------------------------------------------------------
@@ -757,6 +762,7 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
     if (end) toEnd();
   };
   view?.addEventListener("resize", lift);
+  addEventListener("resize", fit);
   view?.addEventListener("scroll", lift);
   document.addEventListener("visibilitychange", () => (document.visibilityState === "visible" ? (listen(), takeShared()) : leave()));
   addEventListener("pagehide", leave);
@@ -792,7 +798,10 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
       sync();
       if (!sample) answers = openAnswers(answers, outbox, Date.now()); // old ones stop counting
       if (!offered || !mouth) voice.cancel(); // its buttons are gone
-      if (offered === on) return dock();
+      if (offered === on) {
+        dock();
+        return fit(); // the text size may have changed
+      }
       on = offered;
       if (on) {
         listen();

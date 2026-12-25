@@ -1,5 +1,5 @@
 import { makeChat } from "./chat.js";
-import { DEFAULT_LOOK, PALETTES, QUOTAS, SCHEMES, SECTIONS, SIZES, READS, STARTS, VERSION, WINDOWS, WORK_STATES, ago, cleanLook, clock, dueWords, greeting, headline, nextExpiry, quotaView, sayLine, shiftTimes, sky, vendorView, webLink } from "./model.js";
+import { DEFAULT_LOOK, PALETTES, QUOTAS, SCHEMES, SECTIONS, SIZES, READS, STARTS, VERSION, WINDOWS, WORK_STATES, ago, cleanLook, clock, dueWords, headline, nextExpiry, quotaView, sayLine, shiftTimes, summary, vendorView, webLink } from "./model.js";
 
 const LOOK_KEY = "panel-look";
 const COPY_KEY = "panel-last";
@@ -65,7 +65,6 @@ function applyLook() {
   else root.style.removeProperty("--font");
   root.style.colorScheme = dark ? "dark" : "light";
   root.dataset.size = look.size;
-  document.body.classList.toggle("no-scene", !look.scene);
   document.querySelector('meta[name="theme-color"]').content = c.bg;
 }
 
@@ -136,7 +135,8 @@ function quotaRow(vendor, now) {
 }
 
 const BUILD = {
-  needs: () => part("needs", state.needs.items.length ? h("div", null, state.needs.items.map(needCard)) : empty("needs", "都處理好了，去忙你的吧。")),
+  // Nothing to decide: the first line of the page says so already.
+  needs: () => (state.needs.items.length || !state.needs.ok) && part("needs", state.needs.items.length ? h("div", null, state.needs.items.map(needCard)) : empty("needs", "")),
   quota: (now) => part("quota", state.quota.items.length ? h("div", { class: "card rows" }, state.quota.items.map((v) => quotaRow(v, now))) : empty("quota", "沒有開啟的廠商。"), look.quota === "left" ? "每家最緊的那一格" : "每家用最多的那一格"),
   work: (now) => part("work", state.work.items.length ? h("ul", { class: "card rows" }, state.work.items.map((w) => {
     const s = WORK_STATES[w.state];
@@ -153,13 +153,8 @@ const BUILD = {
 
 function render() {
   const now = Date.now();
-  const hour = new Date(now).getHours();
-  const scene = $("scene");
-  scene.dataset.sky = sky(hour);
-  scene.classList.toggle("away", Boolean(away));
-  scene.classList.toggle("has-mail", Boolean(state?.needs.items.length));
-  $("hello").textContent = state ? `${greeting(hour)}，${state.owner}` : greeting(hour);
-  $("headline").textContent = state ? headline(state) : away ? "" : "正在打開…";
+  $("headline").textContent = state ? headline(state) : away ? "現在看不到筆電" : "正在打開…";
+  $("summary").textContent = state ? summary(state, now) : "";
   $("chief").textContent = state?.chief ?? "總管";
   $("stamp").textContent = state ? `${clock(state.at, now)} 更新` : "";
   const why = away || (loading && state && now - new Date(state.at).getTime() > OLD_MS ? "正在連筆電。" : "");
@@ -189,7 +184,7 @@ function render() {
   const waits = state.needs.items.length + (state.needs.more ?? 0);
   $("switch").dataset.count = view === "chat" && waits ? String(waits) : "";
   $("switch").classList.toggle("news", view === "home" && Boolean(news));
-  $("parts").replaceChildren(...look.order.filter((id) => !look.hidden.includes(id)).map((id) => BUILD[id](now)));
+  $("parts").replaceChildren(...look.order.filter((id) => !look.hidden.includes(id)).map((id) => BUILD[id](now)).filter(Boolean));
   if (focus && !document.activeElement?.id) $(focus)?.focus({ preventScroll: true });
   const { ok, items } = state.platform;
   $("foot").textContent = sampleNode ? "示範資料，不是你的真實紀錄" : items.length ? `平台：${items.map((i) => i.text).join("；")}${ok ? "" : "；有些紀錄讀不到"}` : ok ? "平台過去一天沒有出狀況" : "平台狀況讀不到";
@@ -294,7 +289,6 @@ function lookSheet(focus) {
       state.voice && h("div", { class: "line" }, h("span", null, "說完直接送出，不先看文字"), toggle("說完直接送出，不先看文字", look.handsfree, (on) => setLook({ handsfree: on })))),
     h("fieldset", null, h("legend", null, "首頁放什麼"),
       h("div", { class: "card" },
-        h("div", { class: "line" }, h("span", null, "窗景"), toggle("顯示窗景", look.scene, (on) => setLook({ scene: on }))),
         look.order.map((id, i) => h("div", { class: "line" }, h("span", null, SECTIONS[id]), arrow(id, -1, i), arrow(id, 1, i),
           id === "needs" ? h("span", { class: "small fixed" }, "固定") : toggle(`顯示${SECTIONS[id]}`, !look.hidden.includes(id), (on) => setLook({ hidden: on ? look.hidden.filter((x) => x !== id) : [...look.hidden, id] })))))),
     h("p", { class: "small" }, "設定只存在這支手機。"),
