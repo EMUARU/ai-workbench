@@ -49,6 +49,7 @@ All records were checked against what is built and running on 2026-12-26: [what 
 | [0029](0029-agents-and-skills.md) | Agents and skills: few, checked, and only where they earn their place | Accepted; amends 0014 |
 | [0030](0030-skills-that-learn.md) | Skills that learn: drafts from experience, a trial before use, and a small shelf | Accepted |
 | [0032](0032-one-agent-whoever-answers.md) | One agent for the owner, whichever vendor answers: a used-up vendor is not a failed chat | Accepted |
+| [0033](0033-anyone-can-install-it.md) | Anyone can install it: one installer, one page of questions, the full feature set | Accepted; amends 0017 and 0019 |
 
 0031 is kept for the sealed memory backup (#155).
 

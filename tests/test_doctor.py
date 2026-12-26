@@ -131,6 +131,9 @@ class FakeSystem:
 @pytest.fixture
 def cfg(tmp_path):
     return DoctorConfig(
+        # what doctor.toml on the first laptop says; the defaults name nobody's computer (ADR 0033)
+        gh_login_script=r"D:\AI_Workbench\scripts\gh-login.ps1",
+        disk_paths=["C:\\", "D:\\"],
         state_dir=str(tmp_path / "state"),
         incident_dir=str(tmp_path / "data" / "incidents"),
         notify_toast=True,
