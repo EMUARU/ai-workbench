@@ -152,7 +152,19 @@ secretary work list | show <ID>
 2. 匯出成 `work-export.jsonl`（放在 `work_file` 旁邊），並當場還原一次比對。還原：`secretary backup --restore <匯出檔> <新檔名>`，不會覆蓋既有檔案。
 3. `backup_push = true` 才會上傳：把 `data_repo` 的 `config/`、`ledger/`、`incidents/`、`secretary/` 送到同一個私有 repo 的 `laptop` 分支。不碰 main、不強制推送，也不動正在用的資料夾。確認不了 repo 是私有的、裡面有連結或不是文字的檔案，內容像登入資料（只認得常見格式），或工作紀錄少了那個分支已有的內容，就不上傳。
 
-失敗會在下一輪再試；到了晨報還沒恢復，晨報會寫出來，自己恢復的就不提。沒打開上傳時，備份只留在這台電腦：擋得住誤刪和檔案壞掉，擋不住硬碟壞掉。OpenClaw 的狀態、登入和記憶檔不在範圍內（見 `docs/data-boundary.md`）。
+失敗會在下一輪再試；到了晨報還沒恢復，晨報會寫出來，自己恢復的就不提。沒打開上傳時，備份只留在這台電腦：擋得住誤刪和檔案壞掉，擋不住硬碟壞掉。OpenClaw 的狀態和登入不在範圍內（見 `docs/data-boundary.md`）。
+
+### 記憶（ADR 0031，預設關）
+
+設了 `[backup] memory_files` 和 `[paths] memory_key`，每日備份會把記憶加密，每個範圍（一般、私密）一個檔，放在 `work_file` 旁邊的 `memory/`，跟著上面第 3 步上傳。沒有鑰匙的人，包括看得到 repo 的程式，都打不開。
+
+1. **做鑰匙**：`secretary memory-key new`。只做一次，不會覆蓋。
+2. **存第二把**：主人在筆電前時跑 `secretary memory-key show`，記事本打開後把那一行存進密碼管理器。**沒存的話，筆電壞了備份就打不開。** 鑰匙不會印在畫面上，也不要貼進對話。
+3. **確認存對**：`secretary memory-key check`，從密碼管理器貼回來比對。
+
+內容沒變就不重傳；寫完當場打開比對；記憶檔不見或變空時停下並報失敗，不蓋掉舊的。舊版本留在 git 紀錄裡，所以說「忘掉」的事仍在舊的加密備份裡。
+
+**筆電不見時**：在新電腦裝好 OpenClaw（帶有 Node）和 ai-workbench，把 `laptop` 分支拉下來，鑰匙那一行存成 `memory_key` 指的檔案，再跑 `secretary backup --restore-memory <general.sealed> <新資料夾>`，每個範圍一次。不會覆蓋既有檔案。最多少掉最後一次備份之後的事，平常不超過一天。
 
 ## 安裝（筆電）
 

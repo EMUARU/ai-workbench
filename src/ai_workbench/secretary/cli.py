@@ -16,6 +16,8 @@
     work add|check|start|executed|verify|reopen|deliver|accept|list|show   done on evidence
     orders [--write AGENTS.md]   standing orders for the OpenClaw workspace
     backup [--restore EXPORT NEW_FILE]   copy the work record now, or rebuild one
+    backup --restore-memory SEALED NEW_FOLDER   open a memory backup with the key
+    memory-key new|show|check   the key of the memory backup; it is never printed
     usage [--refresh]  whole-service usage and spend in plain language
     usage quota PROVIDER WINDOW PCT [--reset ISO] [--source S]   add a reading
     usage spend ITEM KIND AMOUNT_USD [--personal] [--month YYYY-MM] [--on DATE]   add money
@@ -26,6 +28,7 @@ The config path can also come from AI_WORKBENCH_SECRETARY_CONFIG.
 from __future__ import annotations
 
 import argparse
+import getpass
 import json
 import os
 import sqlite3
@@ -48,6 +51,7 @@ from ai_workbench.secretary import (
     claude_login,
     claude_reminder,
     jobs,
+    memory_backup,
     orders,
     outbox,
     persona,
@@ -78,6 +82,9 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_parser("watch")
     bk = sub.add_parser("backup")
     bk.add_argument("--restore", nargs=2, metavar=("EXPORT", "NEW_FILE"))
+    bk.add_argument("--restore-memory", nargs=2, metavar=("SEALED", "NEW_FOLDER"))
+    mk = sub.add_parser("memory-key")
+    mk.add_argument("action", choices=["new", "show", "check"])
     b = sub.add_parser("brief")
     b.add_argument("--kind", choices=["morning", "evening", "weekly"], default="morning")
     rp = sub.add_parser("reply")
@@ -574,8 +581,18 @@ def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[in
             except (sqlite3.Error, KeyError, TypeError) as exc:
                 return 1, f"還原失敗：匯出檔內容不對（{type(exc).__name__}）"
             return 0, f"已還原 {n} 筆到 {args.restore[1]}"
+        if args.restore_memory:
+            sealed, folder = map(Path, args.restore_memory)
+            try:
+                done = memory_backup.restore(cfg, sealed, folder)
+            except (memory_backup.MemoryBackupError, OSError, ValueError, KeyError) as exc:
+                return 1, f"還原失敗：{exc}"
+            return 0, f"已還原到 {folder}：{'、'.join(p.name for p in done)}"
         ok, note = backup.run(system, cfg)
         return (0 if ok else 1), note
+
+    if args.cmd == "memory-key":
+        return _memory_key(args.action, cfg)
 
     if args.cmd == "watch":
         try:
@@ -855,6 +872,23 @@ def main(argv: list[str] | None = None) -> int:
     code, out = run(argv, RealSystem(), cfg)
     print(out, file=sys.stdout if code == 0 else sys.stderr)
     return code
+
+
+def _memory_key(action: str, cfg: SecretaryConfig) -> tuple[int, str]:
+    """The key itself is never printed: what a program prints can end up in a chat."""
+    try:
+        if action == "new":
+            return 0, f"鑰匙做好了，放在 {memory_backup.new_key(cfg)}"
+        key = memory_backup.load_key(cfg)
+        if action == "show":
+            if sys.platform != "win32":
+                return 1, f"請自己打開 {cfg.memory_key}"
+            os.startfile(cfg.memory_key)  # noqa: S606  # opens in the owner's editor
+            return 0, "已經用記事本打開，請把那一行存進密碼管理器"
+        same = memory_backup.read_key(getpass.getpass("貼上密碼管理器裡的鑰匙：")) == key
+        return (0, "對，這把打得開備份") if same else (1, "不是同一把，請重新存一次")
+    except (memory_backup.MemoryBackupError, OSError) as exc:
+        return 1, str(exc)
 
 
 def run(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[int, str]:

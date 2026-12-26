@@ -45,6 +45,7 @@ The current direction is in four records. Read them first; the rest explain how 
 | [0028](0028-one-line-per-fact.md) | Memory is one line per fact, and a turn gets only the few that fit | Accepted; amends 0002 for memory |
 | [0029](0029-agents-and-skills.md) | Agents and skills: few, checked, and only where they earn their place | Accepted; amends 0014 |
 | [0030](0030-skills-that-learn.md) | Skills that learn: drafts from experience, a trial before use, and a small shelf | Accepted |
+| [0031](0031-memory-backup-is-sealed.md) | The memory backup is sealed on the owner's computer, with the owner's own key | Accepted |
 
 ## Plans that were dropped
 

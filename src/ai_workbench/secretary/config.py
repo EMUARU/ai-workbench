@@ -30,6 +30,8 @@ class SecretaryConfig:
     # Daily copy of the work record; empty: off
     backup_dir: str = ""
     data_repo: str = ""  # only used by backup_push
+    memory_key: str = ""  # opens the memory backup; must lie outside data_repo and backup_dir
+    node: str = "node"  # OpenClaw's Node, used to seal the memory backup
 
     # [time]
     timezone: str = "Asia/Taipei"
@@ -110,6 +112,8 @@ class SecretaryConfig:
     # [backup]
     backup_keep_days: int = 14
     backup_push: bool = False  # an outward action: only with the owner's yes
+    # scope -> facts file, sealed every day (ADR 0031); empty: off
+    memory_files: dict[str, str] = field(default_factory=dict)
 
     # [quota]
     claude_login_renew: bool = False  # renew the Claude Code sign-in before it expires
@@ -158,6 +162,8 @@ _SECTIONS = {
         "openclaw_config",
         "backup_dir",
         "data_repo",
+        "memory_key",
+        "node",
     },
     "time": {"timezone", "quiet_start", "quiet_end"},
     "github": {"github_enabled", "github_login", "github_repos"},
@@ -195,7 +201,7 @@ _SECTIONS = {
     },
     "rules": {"auto", "ask", "never"},
     "prep": {"prep_enabled", "prep_hours", "brief_times", "prep_routines", "prep_agent"},
-    "backup": {"backup_keep_days", "backup_push"},
+    "backup": {"backup_keep_days", "backup_push", "memory_files"},
     "persona": {"theme", "owner_title", "names"},
     "panel": {
         "panel_port",

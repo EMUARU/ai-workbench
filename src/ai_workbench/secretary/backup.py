@@ -11,6 +11,9 @@
    forced. This happens in a new temporary clone, so the live folder is not touched. A
    repo that is not private, a link, or text that looks like a sign-in stops it.
 
+The owner's memory is sealed first and goes along (memory_backup.py). When that fails the
+rest is still done, and the run counts as failed.
+
 One backup runs at a time. The last result is kept in ``state_dir/backup.json``.
 The brief names a failure that is still there; one that a later try fixed is not news.
 """
@@ -30,6 +33,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from ai_workbench.doctor.system import System
+from ai_workbench.secretary import memory_backup
 from ai_workbench.secretary.config import SecretaryConfig
 from ai_workbench.secretary.prep import locked
 from ai_workbench.secretary.work import APP_ID, FORMAT, WorkStore
@@ -240,7 +244,7 @@ def _keeps_uploaded(new: Path, rows: list[tuple[int, str]]) -> None:
             )
 
 
-def _push(system: System, cfg: SecretaryConfig, lines: Path | None) -> str:
+def _push(system: System, cfg: SecretaryConfig, lines: Path | None, sealed: list[Path]) -> str:
     repo = Path(cfg.data_repo).resolve()
 
     def git(at: Path, *args: str, ok: tuple[int, ...] = (0,)):
@@ -307,6 +311,11 @@ def _push(system: System, cfg: SecretaryConfig, lines: Path | None) -> str:
             staged = git(new, "show", f":{inside}", ok=(0, 128))
             if staged.rc or staged.out != lines.read_text(encoding="utf-8"):
                 raise BackupError("工作紀錄沒有排進要上傳的內容（.gitignore 擋掉？），沒有上傳")
+        for path in sealed:
+            name = path.resolve().relative_to(repo).as_posix()
+            staged = git(new, "show", f":{name}", ok=(0, 128))
+            if staged.rc or staged.out != path.read_text(encoding="utf-8"):
+                raise BackupError("記憶的備份沒有排進要上傳的內容（.gitignore 擋掉？），沒有上傳")
         same = git(new, "diff", "--cached", "--quiet", ok=(0, 1)).rc == 0
         if same and start == BRANCH:
             return "沒有新的資料要上傳"
@@ -370,10 +379,20 @@ def _run(system: System, cfg: SecretaryConfig) -> tuple[bool, str]:
             _prove(copy, lines)
             drop_old(cfg, today)
             notes.append("工作紀錄已備份，也確認還原得回來")
+        sealed, trouble = [], ""
+        try:
+            sealed, said = memory_backup.backup(cfg)
+            notes += [said] if said else []
+        except (memory_backup.MemoryBackupError, OSError) as exc:
+            # The rest is still backed up; the run counts as failed at the end.
+            known = isinstance(exc, memory_backup.MemoryBackupError)
+            trouble = str(exc) if known else f"記憶備份出錯（{type(exc).__name__}）"
         if cfg.backup_push:
             if not cfg.data_repo:
                 raise BackupError("要上傳就要設 [paths] data_repo")
-            notes.append(_push(system, cfg, lines))
+            notes.append(_push(system, cfg, lines, sealed))
+        if trouble:
+            raise BackupError(trouble)
         ok = True
     except BackupError as exc:
         ok, notes = False, [*notes, str(exc)]

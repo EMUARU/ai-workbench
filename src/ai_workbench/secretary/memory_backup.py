@@ -1,0 +1,228 @@
+"""The owner's memory, sealed, beside the work record's export (ADR 0031).
+
+Each scope (general, private, …) becomes one text file ``memory/<scope>.sealed`` next to
+``work_file``. The daily upload takes it to the private repo like the other files there.
+Only the key opens it. The key stays on this computer, and the owner keeps a second copy
+elsewhere: without that copy the backup is useless once this computer is gone.
+
+A sealed file is three plain lines (format, scope, key id) and base64 of nonce (12 bytes),
+tag (16) and AES-256-GCM ciphertext; the three lines are authenticated too. Inside is JSON
+with every file of the scope.
+"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import hashlib
+import json
+import os
+import re
+import secrets
+import subprocess
+import textwrap
+from pathlib import Path
+
+from ai_workbench.secretary.config import SecretaryConfig
+
+FORMAT = "ai-workbench memory 1"
+LOG = "facts-log.jsonl"  # beside the facts; it lets the owner undo
+_SCOPE = re.compile(r"[a-z][a-z0-9-]{0,30}")
+_SEAL = Path(__file__).with_name("seal.mjs")
+_KEY_NOTE = """\
+這是記憶備份的鑰匙。請把下面那一行存進你的密碼管理器。
+這台電腦壞掉或不見時，要有它才打得開備份。不要傳給別人，也不要貼進對話。
+
+"""
+
+
+class MemoryBackupError(RuntimeError):
+    """Its text is shown to the owner. It never holds memory or the key."""
+
+
+class OtherKeyError(MemoryBackupError):
+    pass
+
+
+# --- the key -----------------------------------------------------------------
+
+
+def _text(raw: bytes) -> str:
+    """32 bytes and a check, in letters and digits that survive copying by hand."""
+    body = base64.b32encode(raw + hashlib.sha256(raw).digest()[:3]).decode()
+    return "AIWB-" + "-".join(textwrap.wrap(body, 7))
+
+
+def read_key(text: str) -> bytes:
+    found = re.search(r"AIWB[-\s]*((?:[A-Z2-7][-\s]*){56})(?![A-Z2-7])", text.upper())
+    raw = base64.b32decode(re.sub(r"[-\s]", "", found[1])) if found else b""
+    if len(raw) != 35 or hashlib.sha256(raw[:32]).digest()[:3] != raw[32:]:
+        raise MemoryBackupError("鑰匙不對，可能少了或打錯了字")
+    return raw[:32]
+
+
+def key_id(key: bytes) -> str:
+    return hashlib.sha256(b"id" + key).hexdigest()[:8]
+
+
+def _key_file(cfg: SecretaryConfig) -> Path:
+    if not cfg.memory_key:
+        raise MemoryBackupError("還沒設 [paths] memory_key（放鑰匙的檔案）")
+    path = Path(cfg.memory_key).expanduser().absolute()
+    for name in (cfg.data_repo, cfg.backup_dir):
+        if name and path.resolve().is_relative_to(Path(name).resolve()):
+            raise MemoryBackupError("鑰匙不能和備份放在一起，請換一個資料夾")
+    return path
+
+
+def new_key(cfg: SecretaryConfig) -> Path:
+    """Makes the key once. An existing one is never replaced: old backups need it."""
+    path = _key_file(cfg)
+    if any(_folder(cfg).glob("*.sealed")):
+        raise MemoryBackupError("已經有備份了，要用原來的鑰匙；從密碼管理器放回那個檔案")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        raise MemoryBackupError("鑰匙已經有了，不會換掉") from None
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(_KEY_NOTE + _text(secrets.token_bytes(32)) + "\n")
+    return path
+
+
+def load_key(cfg: SecretaryConfig) -> bytes:
+    try:
+        return read_key(_key_file(cfg).read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        raise MemoryBackupError("找不到記憶備份的鑰匙，沒有備份記憶") from None
+
+
+# --- sealing -----------------------------------------------------------------
+
+
+def _node(node: str, action: str, key: bytes, head: str, data: bytes) -> bytes:
+    ask = {"action": action, "key": key.hex(), "head": head}
+    ask["data"] = base64.b64encode(data).decode()
+    try:
+        done = subprocess.run(  # noqa: S603
+            [node, str(_SEAL)],
+            input=json.dumps(ask).encode(),
+            capture_output=True,
+            timeout=60,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        raise MemoryBackupError(f"跑不了 Node（[paths] node = {node}）") from None
+    if done.returncode:  # Node's own message can hold parts of the request
+        raise MemoryBackupError("加密失敗" if action == "seal" else "打不開：鑰匙不對，或檔案壞了")
+    return base64.b64decode(done.stdout)
+
+
+def seal(node: str, key: bytes, scope: str, files: dict[str, str]) -> str:
+    head = f"{FORMAT}\n{scope}\nkey {key_id(key)}\n"
+    inside = json.dumps({"files": files}, ensure_ascii=False).encode()
+    body = base64.b64encode(_node(node, "seal", key, head, inside)).decode()
+    return head + "\n".join(textwrap.wrap(body, 76)) + "\n"
+
+
+def unseal(node: str, key: bytes, text: str) -> tuple[str, dict[str, str]]:
+    lines = text.replace("\r\n", "\n").split("\n")
+    if lines[0] != FORMAT or len(lines) < 4:
+        raise MemoryBackupError("這不是記憶的備份檔，或是比較新的格式")
+    if lines[2] != f"key {key_id(key)}":
+        raise OtherKeyError("這份備份要用另一把鑰匙")
+    try:
+        body = base64.b64decode("".join(lines[3:]), validate=True)
+    except binascii.Error:
+        raise MemoryBackupError("備份檔壞了") from None
+    inside = json.loads(_node(node, "open", key, "\n".join(lines[:3]) + "\n", body))
+    return lines[1], inside["files"]
+
+
+# --- every day ---------------------------------------------------------------
+
+
+def _folder(cfg: SecretaryConfig) -> Path:
+    return Path(cfg.work_file).with_name("memory")
+
+
+def _scopes(cfg: SecretaryConfig) -> dict[str, Path]:
+    if not isinstance(cfg.memory_files, dict):
+        raise MemoryBackupError("[backup] memory_files 要寫成 { general = '檔案' }")
+    out = {}
+    for scope, name in cfg.memory_files.items():
+        path = Path(str(name)).expanduser()
+        if not _SCOPE.fullmatch(scope) or not path.is_absolute():
+            raise MemoryBackupError(f"memory_files 的 {scope} 要寫完整路徑，名稱用小寫英文")
+        out[scope] = path
+    return out
+
+
+def _read(facts: Path) -> dict[str, str]:
+    if not facts.is_file():
+        return {}
+    files = {facts.name: facts.read_bytes().decode("utf-8")}
+    log = facts.with_name(LOG)
+    if log.is_file():
+        files[LOG] = log.read_bytes().decode("utf-8")
+    return files
+
+
+def _held(node: str, key: bytes, target: Path) -> tuple[str, dict[str, str]] | None:
+    """What the last backup holds; None when there is none, or it is damaged."""
+    if not target.exists():
+        return None
+    try:
+        return unseal(node, key, target.read_text(encoding="utf-8"))
+    except OtherKeyError:
+        raise  # sealing with a new key would hide that the old one is gone
+    except (MemoryBackupError, ValueError):
+        return None
+
+
+def backup(cfg: SecretaryConfig) -> tuple[list[Path], str]:
+    """Seals each scope that changed, and opens what it wrote. (files to upload, a note)"""
+    scopes = _scopes(cfg)
+    if not scopes:
+        return [], ""
+    key, kept, waiting = load_key(cfg), [], []
+    for scope, facts in scopes.items():
+        target = _folder(cfg) / f"{scope}.sealed"
+        try:
+            now = _read(facts)
+        except UnicodeDecodeError:
+            raise MemoryBackupError(f"{scope} 的記憶檔不是文字，沒有備份") from None
+        if not now.get(facts.name, "").strip():
+            if target.exists():  # lost, not forgotten: the plugin always leaves its heading
+                raise MemoryBackupError(f"{scope} 的記憶不見了，舊的備份留著，可以還原")
+            waiting.append(scope)
+            continue
+        if _held(cfg.node, key, target) != (scope, now):
+            text = seal(cfg.node, key, scope, now)
+            if unseal(cfg.node, key, text) != (scope, now):
+                raise MemoryBackupError(f"{scope} 的備份打開後不一樣，沒有存")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            part = target.with_name(target.name + ".part")
+            part.unlink(missing_ok=True)
+            part.write_text(text, encoding="utf-8", newline="\n")
+            part.replace(target)
+        kept.append(target)
+    note = f"記憶已加密備份（{'、'.join(p.stem for p in kept)}）" if kept else ""
+    if waiting:
+        note += f"{'，' if note else ''}{'、'.join(waiting)} 還沒有記憶"
+    return kept, note
+
+
+def restore(cfg: SecretaryConfig, sealed: Path, folder: Path) -> list[Path]:
+    """Writes the files of one scope into `folder`. Never over an existing file."""
+    _, files = unseal(cfg.node, load_key(cfg), sealed.read_text(encoding="utf-8"))
+    targets = {folder / name: text for name, text in files.items()}
+    if any(Path(name).name != name or name in ("", ".", "..") for name in files):
+        raise MemoryBackupError("備份裡的檔名不對")
+    if there := [t.name for t in targets if t.exists()]:
+        raise MemoryBackupError(f"{'、'.join(there)} 已經存在，不覆蓋；請換一個資料夾")
+    folder.mkdir(parents=True, exist_ok=True)
+    for target, text in targets.items():
+        with target.open("xb") as fh:
+            fh.write(text.encode("utf-8"))
+    return list(targets)
