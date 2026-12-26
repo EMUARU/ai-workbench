@@ -437,6 +437,33 @@ def _about(cfg: SecretaryConfig, body: object, *, note: bool = False) -> str:
     return key
 
 
+def spent(cfg: SecretaryConfig, card: str) -> dict | None:
+    """What the conversation about ``card`` used so far, as OpenClaw counted it; None when
+    nothing was said or OpenClaw does not know."""
+    # From its beginning: OpenClaw itself would count 30 days, and only since a reset.
+    ask = {"key": cards.key(cfg, card), "range": "all", "groupBy": "family"}
+    with _gateway(cfg) as gw:
+        try:
+            found = gw.call("sessions.usage", ask).get("sessions")
+        except Refused:
+            return None
+    use = found[0].get("usage") if isinstance(found, list) and found else None
+    if not isinstance(use, dict):
+        return None
+
+    def count(of: object, name: str) -> int:
+        n = of.get(name) if isinstance(of, dict) else None
+        return round(n) if isinstance(n, int | float) and n > 0 else 0
+
+    wait = use.get("latency")
+    return {
+        "answers": count(use.get("messageCounts"), "assistant"),
+        "tokens": count(use, "totalTokens"),
+        "again": count(use, "cacheRead"),  # read before, and cheap
+        "seconds": round(count(wait, "avgMs") / 1000),
+    }
+
+
 def send(cfg: SecretaryConfig, body: object) -> dict:
     """Hand one message to the conversation. Raises ChatError with the reason.
 

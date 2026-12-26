@@ -1,8 +1,10 @@
 """A card's own conversation, shown in the one chat (#63, ADR 0027)."""
 
+import http.client
 import json
 import shutil
 import subprocess
+import threading
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -11,10 +13,11 @@ from zoneinfo import ZoneInfo
 import pytest
 from fake_gateway import FakeGateway
 
-from ai_workbench.panel import chat, tasks
+from ai_workbench.panel import chat, server, tasks, view
 from ai_workbench.secretary import cards, cli
 from ai_workbench.secretary.commitments import CommitmentStore
 from ai_workbench.secretary.config import SecretaryConfig
+from ai_workbench.secretary.prep import DecisionStore
 
 NOW = datetime(2026, 12, 25, 10, 0, tzinfo=ZoneInfo("Asia/Taipei"))
 MAIN = "agent:main:main"
@@ -249,6 +252,117 @@ def test_a_new_thing_can_go_into_a_project(cfg, store):
     for space, why in (("S9", "gone"), (5, "bad")):
         with pytest.raises(chat.ChatError, match=why):
             tasks.change(cfg, new | {"space": space, "key": "0e" * 16}, NOW)
+
+
+def test_a_decision_about_a_card_ends_on_its_page(cfg, store, tmp_path):
+    cid = store.add("找房子", NOW).id
+    key = cards.note(cfg, cid, NOW)
+    toml = tmp_path / "secretary.toml"
+    where = {"commitments_file": cfg.commitments_file, "decisions_file": str(tmp_path / "d.jsonl")}
+    lines = [f"{k} = {json.dumps(v)}" for k, v in where.items()]
+    toml.write_text("\n".join(["[paths]", *lines]), "utf-8")
+
+    def run(*args):
+        return cli.main(["--config", str(toml), "decide", *args])
+
+    ask = ("add", "選哪間？" + "很長" * 150, "--option", "山腳", "--option", "河邊" * 150, "--card")
+    assert run(*ask, "C1111-1") == 1  # no such thing on the list
+    assert run(*ask, cid) == 0
+    known = view.snapshot(SecretaryConfig(**(cfg.__dict__ | where)), NOW)
+    asked = known["needs"]["items"]
+    assert [(n["card"], n["kind"]) for n in asked] == [(cid, "decision")]
+    assert run("answer", asked[0]["id"], "2") == 0  # its words are longer than a line may be
+    assert "很長：河邊河邊" in sessions(cfg)[key]["page"]
+
+
+def test_an_answer_that_missed_the_page_gets_there_the_next_time(
+    cfg, store, tmp_path, monkeypatch, capsys
+):
+    cid = store.add("找房子", NOW).id
+    toml = tmp_path / "secretary.toml"
+    where = {"commitments_file": cfg.commitments_file, "decisions_file": str(tmp_path / "d.jsonl")}
+    toml.write_text("[paths]\n" + "\n".join(f"{k} = {json.dumps(v)}" for k, v in where.items()))
+
+    def run(*args):
+        return cli.main(["--config", str(toml), "decide", *args])
+
+    assert run("add", "選哪間？", "--option", "山腳", "--option", "河邊", "--card", cid) == 0
+    did = DecisionStore(where["decisions_file"]).open()[0].id
+
+    def busy(*args, **kw):
+        raise TimeoutError
+
+    with monkeypatch.context() as m:
+        m.setattr(CommitmentStore, "write_page", busy)
+        assert run("answer", did, "2") == 1
+    assert "再執行一次" in capsys.readouterr().err
+    assert run("answer", did, "1") == 1  # another answer is not taken
+    for _ in range(2):  # and twice the same is one line
+        assert run("answer", did, "2") == 0
+        assert [d.partition(" ")[2] for d in store.all()[cid].decided] == ["選哪間？：河邊"]
+    for choice in "12":  # asked again, and he changed his mind twice
+        assert run("add", "選哪間？", "--option", "山腳", "--option", "河邊", "--card", cid) == 0
+        assert run("answer", DecisionStore(where["decisions_file"]).open()[0].id, choice) == 0
+    said = [d.partition("：")[2] for d in store.all()[cid].decided]
+    assert said == ["河邊", "山腳", "河邊"]
+
+
+def test_a_card_tells_how_it_went(cfg, store):
+    cid = store.add("找房子", NOW).id
+    store.write_page(cid, NOW, stands="看了一間", decided="要能養貓")
+    store.write_page(cid, NOW + timedelta(hours=1), stands="看了三間")
+    store.done(cid, NOW + timedelta(hours=2))
+    before = sorted(p.name for p in store.path.parent.iterdir())
+    c = view.card(cfg, cid)
+    assert sorted(p.name for p in store.path.parent.iterdir()) == before  # only looks
+    assert [(s["kind"], s["text"]) for s in c["story"]] == [
+        ("new", ""), ("decided", "要能養貓"), ("now", "看了一間"), ("now", "看了三間"),
+        ("done", ""),
+    ]  # fmt: skip
+    assert c["status"] == "done" and view.card(cfg, "C1111-1") is None
+
+
+def test_only_the_owner_reads_a_card(gw, cfg, store):
+    cid = store.add("找房子", NOW).id
+    site = server.make(cfg, 0)
+    threading.Thread(target=site.serve_forever, daemon=True).start()
+
+    def get(card, path="/api/card", **headers):
+        con = http.client.HTTPConnection("127.0.0.1", site.server_address[1], timeout=20)
+        con.request("GET", f"{path}?id={card}", headers=headers)
+        res = con.getresponse()
+        body = res.read()
+        return res.status, json.loads(body) if body.startswith(b"{") else None
+
+    try:
+        for path in ("/api/card", "/api/card/spent"):
+            assert get(cid, path, Host="evil.example")[0] == 403
+            assert get(cid, path, **{"Tailscale-User-Login": "x@example.com"})[0] == 403
+        for bad in ("C1111-1", "..%2Fx", ""):
+            assert get(bad) == (404, {"why": "gone"})
+        status, card = get(cid)
+        assert (status, card["text"]) == (200, "找房子")
+        gw.close()  # OpenClaw is down: the card is still there
+        assert get(cid)[0] == 200 and get(cid, "/api/card/spent") == (200, None)
+        cfg.panel_cards = False
+        assert get(cid)[0] == 404
+    finally:
+        site.shutdown()
+        site.server_close()
+
+
+def test_what_a_card_used_comes_from_openclaw(gw, cfg, store):
+    cid = store.add("找房子", NOW).id
+    use = {
+        "totalTokens": 52000, "cacheRead": 37000.4, "messageCounts": {"assistant": 4},
+        "latency": {"avgMs": 5600},
+    }  # fmt: skip
+    gw.answers["sessions.usage"] = {"sessions": [{"usage": use}]}
+    assert chat.spent(cfg, cid) == {"answers": 4, "tokens": 52000, "again": 37000, "seconds": 6}
+    assert gw.calls[-1][1]["key"] == cards.key(cfg, cid)
+    for odd in ({}, {"sessions": []}, {"sessions": [{"usage": None}]}, {"error": {"code": "NO"}}):
+        gw.answers["sessions.usage"] = odd
+        assert chat.spent(cfg, cid) is None
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")

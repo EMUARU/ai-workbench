@@ -282,6 +282,16 @@ const ANSWER_MS = 10 * MINUTE; // then a card that is still there can be answere
 export const CARD = /^(C\d{4}-\d{1,6}|S\d{1,6})$/; // as in cards.py; S: a project's own talk
 const FRESH_MS = 30 * MINUTE; // as long as the line "a pause" in the chat
 
+const SPENT = (n) => (n >= 10_000 ? `${(n / 10_000).toFixed(n < 100_000 ? 1 : 0)} 萬` : String(n));
+/** What a matter used, in words. A token is about one Chinese sign. */
+export function spentWords(s) {
+  if (!s?.answers) return "";
+  const again = s.tokens ? Math.round((100 * s.again) / s.tokens) : 0;
+  return [`回答 ${s.answers} 次`, s.seconds && `平均 ${s.seconds} 秒`, s.tokens && `用了約 ${SPENT(s.tokens)} token${again >= 10 ? `，其中 ${again}% 是重複讀的，比較省` : ""}`].filter(Boolean).join("，");
+}
+
+export const STORY = { new: "開始", now: "", decided: "決定", done: "完成", drop: "不做了", reopen: "放回清單" };
+
 /** The conversations of one space by time, as one. Each keeps its own order. ``gap``: before
  *  this row its conversation has more that did not come along, and other words stand above:
  *  the page has to say so, or a hole looks like silence. */

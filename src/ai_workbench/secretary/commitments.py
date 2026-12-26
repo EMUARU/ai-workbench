@@ -238,6 +238,27 @@ class CommitmentStore:
                     c.decided += ev.get("decided", [])
         return items
 
+    def story(self, cid: str) -> list[dict]:
+        """What happened to it, oldest first: each time it stood somewhere new, and each
+        decision. The page has only the last of these; the file kept them all."""
+        out = []
+        for ev in self._events():
+            if ev.get("id") != cid:
+                continue
+            at, op = ev.get("at", ""), ev.get("op")
+            if op == "add":
+                out.append({"at": ev.get("created", ""), "kind": "new", "text": ""})
+            elif op == "page":
+                out += [
+                    {"at": at, "kind": "decided", "text": d.partition(" ")[2] or d}
+                    for d in ev.get("decided", [])
+                ]
+                if ev.get("now"):
+                    out.append({"at": at, "kind": "now", "text": ev["now"]})
+            elif op in ("done", "drop", "reopen"):
+                out.append({"at": at, "kind": op, "text": ""})
+        return out
+
     def open(self) -> list[Commitment]:
         def order(c: Commitment) -> tuple[int, str]:
             return (0 if c.due else 1, c.due or c.created)
@@ -323,8 +344,10 @@ class CommitmentStore:
         next: str | None = None,  # noqa: A002
         turn: str | None = None,
         decided: str = "",
+        ref: str = "",
     ) -> Commitment:
-        """Change what is given and leave the rest. The same decision twice is one line."""
+        """Change what is given and leave the rest. The same decision twice is one line.
+        ``ref`` is the question it answers: written once, whatever its words are."""
         if turn not in (None, "", "me", "platform"):
             raise ValueError("輪到誰只能是 me 或 platform")
         event: dict = {
@@ -337,8 +360,14 @@ class CommitmentStore:
         decided = one_line(decided)
         with filelock.locked(self.path, self.wait_s):
             c = self._require(cid)
-            if decided and decided not in (d.split(" ", 1)[1] for d in c.decided[-1:]):
+            if ref:
+                new = all(e.get("id") != cid or e.get("ref") != ref for e in self._events())
+            else:
+                new = decided not in (d.partition(" ")[2] for d in c.decided[-1:])
+            if decided and new:
                 event["decided"] = [f"{now:%m-%d} {decided}"]
+                if ref:
+                    event["ref"] = ref
             if event:
                 at = now.isoformat(timespec="minutes")
                 self._append({"op": "page", "id": cid, "at": at, **event})
