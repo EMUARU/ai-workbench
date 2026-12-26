@@ -28,7 +28,11 @@ QUIT_S = 1800.0
 
 
 def door(home: Path) -> str:
-    """One for each installation. Not inside HOME: a socket's path may only be ~100 long."""
+    """One for each installation: a file in HOME, where other users cannot put one, unless its
+    path is longer than a socket's may be."""
+    inside = home.resolve() / "ear.sock"
+    if not WINDOWS and len(os.fsencode(inside)) <= 100:
+        return str(inside)
     name = "ai-workbench-ear-" + hashlib.sha256(os.fsencode(home.resolve())).hexdigest()[:16]
     return rf"\\.\pipe\{name}" if WINDOWS else str(Path(tempfile.gettempdir(), name))
 
@@ -142,7 +146,8 @@ def open_door(home: Path) -> Listener | None:
     if not WINDOWS and Path(where).exists():
         if call(home, {"ping": True}) is not None:
             return None
-        Path(where).unlink(missing_ok=True)  # left by one that was killed
+        with contextlib.suppress(OSError):
+            Path(where).unlink(missing_ok=True)  # left by one that was killed
     try:
         return Listener(where, KIND, authkey=key(home))
     except OSError:

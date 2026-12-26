@@ -153,6 +153,9 @@ def download(url: str, to: Path, sha256: str, say: Callable[[str], None]) -> Non
     if part.is_file() and (got := part.stat().st_size):
         with part.open("rb") as old:
             digest = hashlib.file_digest(old, "sha256")
+        if digest.hexdigest() == sha256:
+            part.replace(to)
+            return
     ask = urllib.request.Request(url, headers={"Range": f"bytes={got}-"} if got else {})  # noqa: S310
     try:
         with urllib.request.urlopen(ask, timeout=60) as src:  # noqa: S310
@@ -171,7 +174,8 @@ def download(url: str, to: Path, sha256: str, say: Callable[[str], None]) -> Non
         if got < total:
             raise ConnectionError("斷線了")
     except urllib.error.HTTPError as exc:
-        part.unlink(missing_ok=True)  # it does not want to go on from where we are
+        if exc.code == http.client.REQUESTED_RANGE_NOT_SATISFIABLE:
+            part.unlink(missing_ok=True)  # longer than the real one
         raise SetupError(f"下載不了，請看看網路：{exc.reason}") from None
     except (urllib.error.URLError, http.client.HTTPException, OSError) as exc:
         why = getattr(exc, "reason", exc)
@@ -273,10 +277,15 @@ def _claude_done(c: Ctx) -> bool:
 
 
 def _voice_wanted() -> str:
-    """Changes when the packages or the model do."""
-    packages = resources.files("ai_workbench.voice").joinpath("requirements.txt").read_bytes()
+    """Changes when Python, the packages or the model do."""
     model = json.dumps(render.VERSIONS["voice"], sort_keys=True).encode()
-    return hashlib.sha256(packages + model).hexdigest()
+    return f"{_voice_packages()} {hashlib.sha256(model).hexdigest()}"
+
+
+def _voice_packages() -> str:
+    """Compiled for one version of Python, so they go with it."""
+    wanted = resources.files("ai_workbench.voice").joinpath("requirements.txt").read_bytes()
+    return "{}.{} {}".format(*sys.version_info[:2], hashlib.sha256(wanted).hexdigest())
 
 
 def _voice_done(c: Ctx) -> bool:
@@ -288,22 +297,37 @@ def _voice_done(c: Ctx) -> bool:
 
 
 def _voice_files() -> dict[str, str]:
-    return render.VERSIONS["voice"]["sha256"]
+    """Name -> SHA-256."""
+    rows = render.VERSIONS["voice"]["files"].split("\n")
+    return {name: sha256 for sha256, _, name in (r.partition("  ") for r in rows if r)}
 
 
 def _voice(c: Ctx) -> None:
     if not ear.stop(c.at.voice):
         raise SetupError("聽寫還在執行，請稍後再試")
-    if shutil.disk_usage(c.at.root).free < VOICE_GB * 1e9:
-        raise SetupError(f"聽寫要再 {VOICE_GB:.0f} GB 的硬碟空間（{c.at.root}）")
     c.forget("voice")
     venv = c.at.voice / "venv"
-    _discard(venv)
-    c.run([c.python, "-m", "venv", venv], 600, "準備聽寫的 Python ")
-    c.say("安裝辨識程式，通常幾分鐘")
-    with resources.as_file(resources.files("ai_workbench.voice") / "requirements.txt") as wanted:
-        pip = [c.at.voice_python, "-I", "-m", "pip", "install", "--no-cache-dir"]
-        c.run([*pip, "--only-binary", ":all:", "-r", wanted], 1800, "安裝辨識程式")
+    ready = venv / "packages.txt"  # written last: a retry only does what is missing
+    if not _is(ready, _voice_packages()):
+        _discard(venv)
+    there = sum(p.stat().st_size for p in c.at.voice.rglob("*") if p.is_file())
+    if shutil.disk_usage(c.at.root).free + there < VOICE_GB * 1e9:
+        raise SetupError(f"聽寫一共要 {VOICE_GB:.0f} GB 的硬碟空間（{c.at.root}）")
+    if not ready.is_file():
+        c.run([c.python, "-m", "venv", venv], 600, "準備聽寫的 Python ")
+        c.say("安裝辨識程式，通常幾分鐘")
+        with resources.as_file(resources.files("ai_workbench.voice") / "requirements.txt") as file:
+            pip = [c.at.voice_python, "-I", "-m", "pip", "install", "--no-cache-dir"]
+            c.run([*pip, "--only-binary", ":all:", "-r", file], 1800, "安裝辨識程式")
+        res = c.system.run([str(c.at.voice_python), "-I", "-c", "import faster_whisper"], 300)
+        if res.rc and WINDOWS:  # the usual reason on a new computer
+            raise SetupError(
+                "這台電腦少了微軟的 Visual C++ 執行元件。請從微軟下載、裝好，再按一次："
+                f"https://aka.ms/vs/17/release/vc_redist.x64.exe（{_tail(res)}）"
+            )
+        if res.rc:
+            raise SetupError(f"辨識程式打不開：{_tail(res)}")
+        answers.write(ready, _voice_packages())
     for name, sha256 in _voice_files().items():
         to = c.at.voice / "model" / name
         if not to.is_file() or _sha256(to) != sha256:

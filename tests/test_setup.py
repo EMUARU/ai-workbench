@@ -802,6 +802,63 @@ def test_a_broken_download_goes_on_where_it_was(tmp_path):
     assert asked == [None, "bytes=600000-"] and len(list(tmp_path.iterdir())) == 1
 
 
+def test_a_busy_server_does_not_cost_what_was_downloaded(tmp_path):
+    answer = [503]
+
+    class Busy(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_error(answer[0])
+
+        def log_message(self, *args):
+            pass
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Busy)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    url, part = f"http://127.0.0.1:{srv.server_port}/", tmp_path / "m.part"
+    part.write_bytes(b"half")
+    right = hashlib.sha256(b"half and the rest").hexdigest()
+    for code, kept in ((503, True), (416, False)):
+        answer[0] = code
+        with pytest.raises(steps.SetupError, match="網路"):
+            steps.download(url, tmp_path / "m", right, print)
+        assert part.exists() is kept
+    part.write_bytes(b"half and the rest")  # stopped just before it got its name
+    steps.download(url, tmp_path / "m", right, print)
+    srv.shutdown()
+    assert (tmp_path / "m").read_bytes() == b"half and the rest"
+
+
+def test_a_retry_of_dictation_only_does_what_is_missing(tmp_path, monkeypatch):
+    c = ctx(tmp_path, voice=True)
+    ran, broken = [], [True]
+
+    class Machine:
+        def run(self, cmd, timeout_s, cwd=None):
+            ran.append(cmd[-2] if "pip" in cmd else cmd[-1])
+            if cmd[1:3] == ["-m", "venv"]:
+                Path(cmd[3]).mkdir(parents=True)
+            return CmdResult(0, "")
+
+    def download(url, to, sha256, say):
+        if broken[0] and to.name == "model.bin":
+            raise steps.SetupError("網路")
+        answers.write(to, to.name)
+
+    c.system = Machine()
+    monkeypatch.setattr(steps, "download", download)
+    with pytest.raises(steps.SetupError):
+        steps._voice(c)
+    assert not steps._voice_done(c) and "-r" in ran
+    broken[0] = False
+    ran.clear()
+    steps._voice(c)
+    assert steps._voice_done(c) and "-r" not in ran
+    monkeypatch.setattr(steps.sys, "version_info", (3, 99, 0))  # an update brought a new Python
+    assert not steps._voice_done(c)
+    steps._voice(c)
+    assert steps._voice_done(c) and "-r" in ran
+
+
 def test_dictation_is_our_own_program_or_nothing(tmp_path):
     c = ctx(tmp_path, voice=True)
     tools = render.openclaw(c.a, c.at, "p")["tools"]
