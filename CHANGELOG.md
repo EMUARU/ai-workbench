@@ -7,6 +7,7 @@
 ### Added
 
 - 私密對話可以在最後一次用過 30 天後自動刪掉，或馬上刪（#154，ADR 0008）：`[private] private_keep_days`（預設 0，不刪）、`secretary private list|expire|forget`；`scopes audit` 會說還沒設
+- 小窗釘住的話不跟著每日備份上傳，因為是聊天原話而備份沒有加密（#63）；「外面的事」先列 5 件，其他按「還有 N 件」打開（#157）
 - 外面的事直接在小窗的清單上（#157，ADR 0026）：GitHub、行程、重要的信由祕書檢查時寫下，不用等報告；`[checkin] reports = false` 拿掉晨報、晚間收尾、週回顧，改成早晚各最多響一次「有 N 件新的」，沒有新事就不響，不用模型。預設不變
 - 小窗可以釘住聊天裡的一段話，或只複製那一段（#63，ADR 0027）
 - 安裝的核心 `python -m ai_workbench.setup`（ADR 0033，`docs/setup.md`）：從空的電腦裝好 Node、OpenClaw、Claude Code、三個外掛、一般／私密、技能關卡、祕書、doctor、小窗和自動啟動，可以中斷、可以重跑；自己改過的設定留著。設定頁（`wizard`）在瀏覽器裡問問題、看進度、開官方登入。doctor 多一個 `gateway_restart_file`，用安裝程式裝的才有。

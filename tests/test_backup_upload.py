@@ -193,6 +193,19 @@ def test_an_exception_made_only_on_the_laptop_is_uploaded(cfg, repo, tmp_path):
     assert "config/b1.toml" in files and "config/b2.toml" not in files
 
 
+def test_pinned_words_of_the_chat_are_not_uploaded_63(cfg, repo, tmp_path, monkeypatch):
+    def files():
+        return git(repo, "ls-tree", "-r", "--name-only", "laptop").split("\n")
+
+    (tmp_path / "data" / "secretary" / "pins.json").write_text("[]", encoding="utf-8")
+    with monkeypatch.context() as before:
+        before.setattr(backup, "AT_HOME", ())
+        assert backup.run(Machine(), cfg)[0]
+    assert "secretary/pins.json" in files()
+    assert backup.run(Machine(), cfg)[0]  # one that went up earlier leaves the branch
+    assert "secretary/pins.json" not in files()
+
+
 def test_a_file_deleted_on_the_laptop_leaves_the_branch(cfg, repo, tmp_path):
     (tmp_path / "data" / "config" / "a.toml").unlink()
     ok, note = backup.run(Machine(), cfg)
