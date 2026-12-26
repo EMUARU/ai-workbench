@@ -314,12 +314,14 @@ a.file { min-height: 44px; display: inline-flex; align-items: center; color: var
 [data-layout="letter"] body { display: flex; flex-direction: column; }
 [data-layout="letter"] :is(h1, h2, #chief, #spaces button, .top h2) { font-family: var(--hand); }
 [data-layout="letter"] :is(#stamp, .bar .round, #summary, #foot, #line, #aim-to, #aim-off, #gate p) { color: var(--paper-sub); }
+[data-layout="letter"] :is(.bar, #foot, #gate) .act:not(.main) { color: var(--paper-sub); }
+[data-layout="letter"] :is(.bar, #foot, #gate) .act:not(.main, .plain) { box-shadow: inset 0 0 0 1.5px currentColor; }
 [data-layout="letter"] #notice, [data-layout="letter"] .bar .round:active { background: var(--card); }
 [data-layout="letter"] :is(#parts, #talk) { background: var(--bg); border-radius: 18px; margin-inline: -6px; padding: 16px 14px; }
 [data-layout="letter"] #talk { flex: 1; }
 [data-layout="letter"] :is(header, .bar) { margin-inline: -6px; padding-inline: 6px; }
 [data-layout="letter"] header .bar { margin-inline: 0; padding-inline: 0; }
-[data-layout="letter"][data-layout] #parts:empty { display: none; }
+[data-layout="letter"] #parts:empty, [data-layout="letter"] [data-view="private"] #talk:empty { display: none; }
 [data-layout="letter"] section:last-child { margin-bottom: 0; }
 [data-layout="letter"] #foot { margin-top: 14px; }
 [data-layout="letter"] :is(.card, .say) { border-radius: 14px; box-shadow: inset 0 0 0 1px var(--track); }

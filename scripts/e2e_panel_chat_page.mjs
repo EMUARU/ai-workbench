@@ -80,7 +80,7 @@ class Laptop {
   async serve(q, r) {
     const url = new URL(q.url, "http://x");
     if (!url.pathname.startsWith("/api/")) {
-      const name = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
+      const name = { "/": "index.html", "/private": "private.html" }[url.pathname] ?? url.pathname.slice(1); // as server.py
       try {
         const body = readFileSync(`${root}src/ai_workbench/panel/static/${name}`);
         if (name === "sw.js") r.setHeader("Cache-Control", "no-cache");
@@ -275,6 +275,9 @@ const cases = {
       await p.click("#open-look");
       await choose("size", "大");
       await choose("layout", layout);
+      const listed = await p.$$eval('#sheet [id^="move-"][id$="--1"]', (all) => all.map((b) => b.id.split("-")[1]));
+      assert.equal(listed[0], layout === "圓環" ? "quota" : "needs", "the list in the sheet is the order on the page");
+      assert.equal(await p.evaluate(() => document.activeElement.name), "layout");
       await p.keyboard.press("Escape");
       await p.reload();
       await p.waitForSelector(shape);

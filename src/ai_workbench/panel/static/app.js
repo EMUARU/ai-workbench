@@ -651,10 +651,10 @@ function quotaSheet(vendor) {
     split && live && h("div", { class: "card block" }, h("b", null, "這週是誰用的"), split.map(([k, v]) => h("div", { class: "pair" }, h("span", null, k), h("span", null, v))), !s.exact && h("div", { class: "small" }, "這是估計。")));
 }
 
-function choices(name, legend, table, extra, change = (id) => ({ [name]: id })) {
+function choices(name, legend, table, extra, change = (id) => setLook({ [name]: id })) {
   return h("fieldset", null, h("legend", null, legend),
     h("div", { class: Object.keys(table).length === 2 ? "choices two" : "choices" }, Object.entries(table).map(([id, label]) =>
-      h("label", null, h("input", { type: "radio", name, value: id, checked: look[name] === id, onchange: () => setLook(change(id)) }),
+      h("label", null, h("input", { type: "radio", id: `${name}-${id}`, name, value: id, checked: look[name] === id, onchange: () => change(id) }),
         h("span", null, extra?.(id), label)))));
 }
 
@@ -679,7 +679,7 @@ function lookSheet(focus) {
   const arrow = (id, by, i) => h("button", { class: "round", id: `move-${id}-${by}`, disabled: i + by < 0 || i + by >= look.order.length, "aria-label": `${SECTIONS[id]}往${by < 0 ? "上" : "下"}移`, onclick: () => move(id, by) }, by < 0 ? "↑" : "↓");
   const at = sheet.open ? sheet.scrollTop : 0;
   openSheet("look", "外觀",
-    choices("layout", "版面", LAYOUTS, null, (id) => withLayout(look, id)),
+    choices("layout", "版面", LAYOUTS, null, (id) => { setLook(withLayout(look, id)); lookSheet(`layout-${id}`); }), // the order below may be another one now
     choices("palette", "配色", Object.fromEntries(Object.entries(PALETTES).map(([id, p]) => [id, p.name])), swatch),
     choices("scheme", "亮或暗", SCHEMES),
     choices("size", "字的大小", SIZES),
