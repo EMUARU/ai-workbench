@@ -17,7 +17,7 @@ const SHOWN_MAX = 500; // as in chat.py
  * view shows may be different, ``look`` opens a photo, ``open`` a card, ``choose`` asks what
  * the next words are about. ``sample`` is a made-up conversation for the preview.
  */
-export function makeChat({ h, stored, store, changed, look, open, choose, sample }) {
+export function makeChat({ h, stored, store, changed, look, open, choose, pins, sample }) {
   const $ = (id) => document.getElementById(id);
   const box = $("say");
   const photos = makePhotos();
@@ -521,6 +521,40 @@ export function makeChat({ h, stored, store, changed, look, open, choose, sample
   const weigh = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : n ? `${Math.ceil(n / 1000)} KB` : "");
   const addressOf = (card, g) => `api/file?${new URLSearchParams({ card, id: g.file })}`;
 
+  /** A tap on something said: pin or copy just that paragraph. Selecting words, links and
+   *  what else can be pressed work as always. */
+  function touched(e, m) {
+    const row = e.currentTarget.parentElement;
+    const piece = e.target.closest("p, li, h3, h4, h5, h6, td, th, pre, blockquote");
+    const had = row.querySelector(".piece");
+    if (e.target.closest("a, button, summary, .small") || !document.getSelection().isCollapsed) return;
+    for (const x of document.querySelectorAll(".piece")) x.classList.remove("piece");
+    for (const x of document.querySelectorAll(".touch")) x.remove();
+    if (!piece || !e.currentTarget.contains(piece) || had === piece) return;
+    const text = piece.innerText.trim();
+    if (!text) return;
+    piece.classList.add("piece");
+    const say = h("span", { class: "small", role: "status" });
+    const card = m.card ?? "";
+    const pinned = pins.find(card, m.id, text);
+    const pin = h("button", { class: "act", onclick: async () => {
+      pin.disabled = true;
+      const why = await (pinned ? pins.drop(pinned.id) : pins.add({ id: newId(), card, message: m.id, session: m.session ?? of(card)?.session ?? "", who: m.who, said: m.at, text }));
+      pin.hidden = !why;
+      pin.disabled = false;
+      say.textContent = why || (pinned ? "拿下了" : "釘住了，在右上角的放大鏡裡");
+    } }, pinned ? "拿下" : "釘住");
+    const copy = h("button", { class: "act", onclick: async () => {
+      try {
+        await navigator.clipboard.writeText(text);
+        say.textContent = "複製了";
+      } catch {
+        say.textContent = "複製不了，長按那句就能選起來";
+      }
+    } }, "複製");
+    row.append(h("div", { class: "acts touch" }, m.id && m.at && pin, copy, say));
+  }
+
   /** A file the chief made: a picture to look at, anything else to save and open. */
   function given(card, g, back) {
     const words = [g.name, weigh(g.size)].filter(Boolean).join("，");
@@ -561,7 +595,7 @@ export function makeChat({ h, stored, store, changed, look, open, choose, sample
     const names = m.names ?? []; // not in what an older version kept
     const gifts = m.given ?? [];
     const extra = [m.who !== "them" && m.files > names.length && `附了 ${m.files} 個檔案`, m.who === "them" && m.photos + m.files > gifts.length && "有檔案在筆電上，這裡打不開", m.cut && "後面太長，沒有顯示", m.failed && "這次回覆中途出錯了"].filter(Boolean);
-    return h("li", { class: m.who }, h("div", { class: "bubble" }, m.who !== "them" && pictures(m.sent, m.photos), gifts.length > 0 && h("div", { class: "files" }, gifts.map((g) => given(m.card ?? "", g))), names.length > 0 && h("div", { class: "files" }, names.map(chip)), m.who === "me" ? m.text && h("p", null, m.text) : rich(plain(m.text)), extra.map((x) => h("p", { class: "small" }, x))));
+    return h("li", { class: m.who }, h("div", { class: "bubble", onclick: (e) => touched(e, m) }, m.who !== "them" && pictures(m.sent, m.photos), gifts.length > 0 && h("div", { class: "files" }, gifts.map((g) => given(m.card ?? "", g))), names.length > 0 && h("div", { class: "files" }, names.map(chip)), m.who === "me" ? m.text && h("p", null, m.text) : rich(plain(m.text)), extra.map((x) => h("p", { class: "small" }, x))));
   }
 
   function outRow(m) {
@@ -1082,6 +1116,7 @@ export function makeChat({ h, stored, store, changed, look, open, choose, sample
       box.focus();
     },
     titleOf,
+    homeOf,
     spaces: () => (carded && spaces.length ? [{ id: "", name: "日常" }, ...spaces] : []),
     /** One message as the chat shows it, for a page of older ones. */
     row: rowOf,

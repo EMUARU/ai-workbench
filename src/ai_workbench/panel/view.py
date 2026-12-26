@@ -20,7 +20,7 @@ from urllib.parse import urlsplit
 
 from ai_workbench import vendors
 from ai_workbench.doctor.system import RealSystem
-from ai_workbench.panel import facts
+from ai_workbench.panel import facts, pins
 from ai_workbench.router import attribution, dispatch, usage
 from ai_workbench.secretary import persona, sources
 from ai_workbench.secretary.commitments import MAX_DECIDED, OPS, CommitmentStore
@@ -310,5 +310,6 @@ def snapshot(cfg: SecretaryConfig, now: datetime) -> dict:
         "work": _part(lambda: _work(cfg)),
         "promises": _part(lambda: _promises(cfg)),
         "spaces": _part(lambda: _spaces(cfg)),
+        "pins": _part(lambda: (True, pins.shown(cfg) if cfg.panel_chat else [])),
         "platform": _part(lambda: _platform(cfg, now)),
     }

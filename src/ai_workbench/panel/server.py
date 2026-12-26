@@ -33,7 +33,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from ai_workbench.panel import chat, facts, files, find, tasks, view
+from ai_workbench.panel import chat, facts, files, find, pins, tasks, view
 from ai_workbench.panel.gateway import GatewayError
 from ai_workbench.secretary import cards
 from ai_workbench.secretary.config import SecretaryConfig
@@ -177,6 +177,7 @@ class _Handler(BaseHTTPRequestHandler):
             "/api/fact": (facts.change, MAX_BODY),
             "/api/chat/hear": (chat.hear, MAX_SOUND_BODY),
             "/api/task": (self.server.task, MAX_BODY),
+            "/api/pin": (self.server.pin, MAX_BODY),
         }
         act, most = acts.get(self.path, (None, MAX_BODY))
         # Read before anything is refused: closing with unread bytes resets the connection,
@@ -355,9 +356,15 @@ class _Server(ThreadingHTTPServer):
             if conn in self._open:
                 self._open.remove(conn)
 
+    def pin(self, cfg: SecretaryConfig, body: object) -> dict:
+        return self._change(pins.change, cfg, body)
+
     def task(self, cfg: SecretaryConfig, body: object) -> dict:
+        return self._change(tasks.change, cfg, body)
+
+    def _change(self, change: Callable, cfg: SecretaryConfig, body: object) -> dict:
         try:
-            return tasks.change(cfg, body, self.clock())
+            return change(cfg, body, self.clock())
         except (
             OSError,
             ValueError,

@@ -38,6 +38,7 @@ class Laptop {
     this.stops = [];
     this.finds = [];
     this.facts = [];
+    this.pins = [];
     this.opened = [];
     this.listed = { items: [], more: false };
     this.heard = [];
@@ -136,6 +137,12 @@ class Laptop {
       const what = url.pathname.slice(10);
       this.finds.push([what, body]);
       return this.found?.[what] ? r.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ why: "", ...this.found[what] })) : this.quiet || r.socket.destroy();
+    }
+    if (url.pathname === "/api/pin") {
+      this.pins.push(body);
+      const { op, ...pin } = body;
+      this.state.pins.items = op === "pin" ? [pin, ...this.state.pins.items] : this.state.pins.items.filter((x) => x.id !== body.id);
+      return why("");
     }
     if (url.pathname === "/api/files") return r.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ why: "", ...this.listed }));
     if (["/api/facts", "/api/fact"].includes(url.pathname)) {
@@ -1548,6 +1555,31 @@ const carded = {
     await p.click("#files .picture");
     await p.click("#sheet button:text-is('回到檔案')");
     await p.waitForSelector("#files a.file:has-text('片.mp4')");
+  },
+  "pin: a tap on one paragraph pins or copies just that; it is found again and taken down": async (p, l) => {
+    l.state.pins = { ok: true, more: 0, items: [] };
+    l.addTo("C1226-1", "them", "看完了。\n\n- 一共 **14 張**\n- 兩張看不清楚");
+    await p.click("#talk .them li:has-text('14 張')");
+    await p.waitForSelector("#talk .touch >> text=複製");
+    assert.equal(await p.locator("#talk .piece").count(), 1);
+    await p.click("#talk .touch button:text-is('釘住')");
+    await p.waitForSelector("#talk .touch:has-text('釘住了')");
+    const { id, said, session, ...what } = l.pins[0];
+    assert.deepEqual(what, { op: "pin", card: "C1226-1", message: l.about["C1226-1"].messages.at(-1).id, who: "them", text: "一共 14 張" });
+    assert.match(id, /^[0-9a-f]{32}$/);
+    await p.click("#talk .them li:has-text('看不清楚')"); // another piece: the buttons are about that one
+    assert.equal(await p.locator("#talk .touch").count(), 1);
+    await p.click("#talk .them li:has-text('14 張')");
+    await p.waitForSelector("#talk .touch button:text-is('拿下')");
+    await p.click("#talk .them li:has-text('14 張')"); // the same again: away
+    assert.equal(await p.locator("#talk .touch, #talk .piece").count(), 0);
+    await p.click("#open-find");
+    await p.click("#found .pinned .what:has-text('一共 14 張')");
+    await p.waitForSelector("#talk .hit:has-text('14 張')");
+    await p.click("#open-find");
+    await p.click("#found .pinned .down");
+    await p.waitForSelector("#found .pinned:has-text('拿下了')");
+    assert.deepEqual(l.pins.at(-1), { op: "unpin", id });
   },
   "kept: what the chief remembers is looked at by space, moved, removed and brought back": async (p, l) => {
     const topics = ["家裡", "專案：春天的旅行"];
