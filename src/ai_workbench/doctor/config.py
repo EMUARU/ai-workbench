@@ -20,6 +20,10 @@ class DoctorConfig:
     # secretary.toml: keep the secretary's background watcher running. Empty: do not check.
     secretary_config: str = ""
 
+    # Skill folders to compare with the record of read skills (docs/skills.md). Empty: do not check.
+    skill_dirs: list[str] = field(default_factory=list)
+    skills_home: str = ""
+
     gateway_url: str = "http://127.0.0.1:18789"
     slow_s: float = 5.0
     timeout_s: float = 20.0
@@ -70,6 +74,8 @@ _SECTIONS = {
         "gh_login_script",
         "git",
         "secretary_config",
+        "skill_dirs",
+        "skills_home",
     },
     "gateway": {
         "gateway_url",

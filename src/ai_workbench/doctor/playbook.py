@@ -13,11 +13,18 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from ai_workbench.doctor.checks import check_gateway, check_secretary
+from ai_workbench.doctor.checks import (
+    SKILL_ERRORS,
+    check_gateway,
+    check_secretary,
+    plain,
+    skill_reviews,
+)
 from ai_workbench.doctor.config import DoctorConfig
 from ai_workbench.doctor.model import Status
 from ai_workbench.doctor.state import DoctorState, save_state
 from ai_workbench.doctor.system import System
+from ai_workbench.skills.review import bundled
 
 
 @dataclass
@@ -214,6 +221,28 @@ def _start_secretary(ctx: Ctx) -> tuple[bool, str]:
     return False, "啟動了但馬上結束"
 
 
+def _move_out_skills(ctx: Ctx) -> tuple[bool, str]:
+    """An unread skill becomes a draft; it is used again once it was read (docs/skills.md)."""
+    moved, left = [], []
+    try:
+        reviews, dirs = skill_reviews(ctx.cfg)
+        for root in filter(Path.is_dir, dirs):
+            fixed = bool(bundled(root))  # taking away what OpenClaw ships would break it
+            for state, folder in reviews.check([root]):
+                if fixed or state not in ("unread", "changed"):
+                    left.append(plain(folder.name))
+                    continue
+                try:
+                    reviews.move_out(folder)
+                    moved.append(plain(folder.name))
+                except (OSError, ValueError):  # one that is in use does not protect the others
+                    left.append(plain(folder.name))
+    except SKILL_ERRORS as exc:
+        return False, f"移不走（{type(exc).__name__}）"
+    text = f"移到待讀區：{'、'.join(moved)}" if moved else "沒有移動"
+    return not left, text + (f"；要人看：{'、'.join(left)}" if left else "")
+
+
 RESTART = Step("重啟 Gateway", 1, _restart_gateway, restarts_gateway=True)
 # Not budgeted as a step: waiting for one that is already booting is always allowed.
 START = Step("啟動 Gateway", 1, _start_if_absent)
@@ -221,6 +250,7 @@ DOCTOR = Step("openclaw doctor --fix 後重啟", 2, _doctor_fix_then_restart, re
 TAILSCALE_UP = Step("tailscale up 重新連線", 2, _tailscale_up)
 INSTALL_GH = Step("用 winget 重新安裝 gh", 2, _install_gh)
 START_SECRETARY = Step("啟動祕書背景程序", 1, _start_secretary)
+MOVE_OUT_SKILLS = Step("沒讀過的技能移到待讀區", 1, _move_out_skills)
 CLEANUP = Step("清理暫存檔", 2, _cleanup)
 
 
@@ -230,6 +260,10 @@ def _reboot(cfg: DoctorConfig) -> str:
 
 def _ask_claude_secretary(cfg: DoctorConfig) -> str:
     return "在對話裡跟 Claude 說「祕書背景程序起不來，幫我在筆電上修」。"
+
+
+def _ask_about_skills(cfg: DoctorConfig) -> str:
+    return "在對話裡說「有技能沒檢查過，先停用，讀過再決定」。"
 
 
 PLAYBOOK: dict[str, Plan] = {
@@ -273,6 +307,8 @@ PLAYBOOK: dict[str, Plan] = {
     "gh_offline": Plan(act_when_degraded=False),
     "secretary_down": Plan([START_SECRETARY], _ask_claude_secretary),
     "secretary_config_bad": Plan([], _ask_claude_secretary),
+    "skills_unread": Plan([MOVE_OUT_SKILLS], _ask_about_skills),
+    "skills_unreadable": Plan([], _ask_about_skills),
     "disk_low": Plan([CLEANUP], act_when_degraded=True),
     "disk_full": Plan(
         [CLEANUP],

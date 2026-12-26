@@ -6,6 +6,7 @@
 
 ### Added
 
+- 外來技能要先整份讀過、登記，才裝得進去（`python -m ai_workbench.skills`，`docs/skills.md`）：接 OpenClaw 的 `security.installPolicy`，沒讀過或內容變了就擋下；doctor 會把繞過安裝放進來的、裝好後被改過的移到待讀區，不刪。要設定才會用。
 - 小窗的聊天分成「日常」和各個專案，每件事在同一段聊天裡有自己的名字（#63，ADR 0027，`panel_cards` 預設關）：送出前看得到「歸到：…」，按一下就能換或開成新的一件事；猜是哪件事在手機上算，不花額度；點名字看目前、下一步和已決定的事。專案也有自己的對話。打開後總管的規則多一段「每件事的紀錄和專案」。
 - Each thing on the owner's list is a card with a short page (decided, where it stands, next, whose turn), and can belong to a project space: `secretary commit page|show|move`, `secretary space` (#63, ADR 0027). Behind the panel's chat a card can have a short OpenClaw conversation of its own that starts from its page (`panel_cards`, off; plugin `card-page`).
 - 小窗的任務清單可以直接改（#63，ADR 0026）：完成、復原、延後、不做、加一件事、交給總管；分成「等你」「正在做」「之後」。改清單不花額度。
