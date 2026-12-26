@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- doctor 不再每 5 分鐘查一次模型登入（#63）：查一次約 30 秒，會和聊天搶電腦。正常時 2 小時查一次（`[schedule] model_auth_every_min`），壞掉時照舊每輪查
+
 ## [0.6.0] - 2026-12-27
 
 第一個有安裝檔的版本。Windows 下載 `AI-Workbench.exe`，Linux 下載 `install.sh`，步驟在 [docs/setup.md](https://github.com/EMUARU/ai-workbench/blob/main/docs/setup.md)。

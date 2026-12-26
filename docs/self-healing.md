@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | Gateway | `/healthz`（活著）、`/readyz`（可以收訊息）、回應時間 | 連不上＝沒在跑；20 秒沒回＝卡住；超過 5 秒＝變慢；重啟後 3 分鐘內＝啟動中，不算故障；剛登入時最多先等 15 分鐘（`boot_grace_s`），讓開機啟動項自己跑完 |
 | Tailscale | `tailscale status`、`tailscale serve status` | 沒連線、登入過期、手機網址不見 |
-| 模型登入 | `openclaw models status --json`（不呼叫模型、不花額度） | 只有登入資料真的失效（`refresh_failed`、`expired`、`missing`），而且同一家沒有其他可用的登入，才請主人重新登入；快到期、執行路線不可用、讀不懂輸出都只記錄 |
+| 模型登入 | `openclaw models status --json`（不呼叫模型、不花額度） | 只有登入資料真的失效（`refresh_failed`、`expired`、`missing`），而且同一家沒有其他可用的登入，才請主人重新登入；快到期、執行路線不可用、讀不懂輸出都只記錄。這項一次要約 30 秒，每輪都查會佔掉約 9% 的時間（30 ÷ 330 秒）、拖慢聊天，所以正常時 2 小時查一次（`model_auth_every_min`），佔 0.4%；壞掉時每輪都查，修好後 5 分鐘內知道。代價：登入失效最晚 2 小時後才發現 |
 | GitHub | `gh auth status` | 程式不見、登入失效、暫時連不上 |
 | 祕書背景程序 | 它活著時一直握著的檔案鎖（`secretary_config` 有設才檢查） | 鎖沒人握＝已經結束，不論原因 |
 | 技能 | 每個裝好的技能的內容指紋（`skill_dirs`、`skills_home` 有設才檢查，[skills.md](skills.md)） | 沒讀過、讀過之後又被改過：移到待讀區變成草稿，不刪；移不走才通知 |
