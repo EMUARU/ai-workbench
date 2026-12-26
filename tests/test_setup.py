@@ -669,6 +669,9 @@ def test_only_our_own_address_is_taken_away(tmp_path, monkeypatch):
         assert ran[0] == "autostart"
     a = server.prepare(at, {"phone": False, "tailscale_port": 8443})
     assert server.learn_phone(a)[1]["tailscale_port"] == 0 and ran[-1][-1] == "off"
+    ts.web = None  # Tailscale does not answer: not forgotten
+    monkeypatch.setattr(phone, "_json", lambda *a: None)
+    assert server.learn_phone(a)[1] == {}
     answers.write(server.answers_file(at), "{")
     ran.clear()
     assert cli.main(["--root", str(at.root), "remove"]) == 0 and ran == ["autostart"]
@@ -687,6 +690,11 @@ def test_an_update_closes_the_setup_page(tmp_path, monkeypatch):
     with service.window(at) as asked:  # a sign-in: only its owner can end it
         assert not asked()
         assert not service.close_windows(at, 0.3) and asked()
+        stopped = []
+        monkeypatch.setattr(service, "close_windows", lambda at: False)
+        monkeypatch.setattr(service, "stop", lambda at: stopped.append(1) or True)
+        assert cli.main(["--root", str(at.root), "stop"]) == cli.RUNNING and stopped
+        monkeypatch.undo()
     assert service.close_windows(at, 0.3)
 
 

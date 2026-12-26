@@ -114,6 +114,8 @@ jobs:
           Must 'nothing runs any more' (-not $left)
           $run = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
           Must 'nothing starts by itself any more' (-not $run.'AI Workbench')
+          $p = Start-Process $exe -ArgumentList $quiet -Wait -PassThru
+          Must 'installed again where the settings were kept' ($p.ExitCode -eq 0)
       - name: Logs
         if: failure()
         shell: bash

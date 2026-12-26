@@ -4,6 +4,7 @@
 
 #define Name "AI Workbench"
 #define Page Name + " 設定"
+#define Marker "ai-workbench.txt"
 
 [Setup]
 AppId={{5B0C7C0E-6B0B-4A59-9C0D-0B6E6D6C3A51}
@@ -68,6 +69,8 @@ UninstalledAll=%1 已經移除。
 [Files]
 Source: "{#Stage}\python\*"; DestDir: "{app}\app\python"; Flags: recursesubdirs ignoreversion
 Source: "{#Stage}\app.ico"; DestDir: "{app}\app"; Flags: ignoreversion
+; says that this folder is ours, also after an uninstall that kept the settings
+Source: "{#Stage}\{#Marker}"; DestDir: "{app}"; Flags: ignoreversion uninsneveruninstall
 
 [InstallDelete]
 ; an older version's files that the new one no longer has
@@ -103,7 +106,7 @@ begin
       Result := '資料夾的名稱不能有 ' + Dir[I] + '，請選別的，例如 C:\AIWorkbench。';
       exit;
     end;
-  if FileExists(Dir + '\app\python\python.exe') or DirExists(Dir + '\data\config') then
+  if FileExists(Dir + '\{#Marker}') then
     exit;  { ours }
   if FindFirst(Dir + '\*', Found) then
   try
@@ -135,20 +138,34 @@ begin
   end;
 end;
 
-function PrepareToInstall(var NeedsRestart: Boolean): String;
+{ Asks everything of ours to stop. False only when something is still running (3): with any
+  other answer the old version is broken, and installing again is what repairs it. }
+function Stopped: Boolean;
 var
   Python: String;
   Code: Integer;
 begin
-  Result := Trouble(ExpandConstant('{app}'));
-  if Result <> '' then
-    exit;
   Python := ExpandConstant('{app}\app\python\python.exe');
-  { An update: Windows cannot replace a program that is running. Only 3 means that; with any
-    other answer the old version is broken, and installing again is what repairs it. }
+  Result := True;
   if FileExists(Python) then
     if Exec(Python, '-m ai_workbench.setup --root "' + ExpandConstant('{app}') + '" stop',
-                '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 3) then
+            '', SW_HIDE, ewWaitUntilTerminated, Code) then
+      Result := Code <> 3;
+end;
+
+function InitializeUninstall: Boolean;
+begin
+  Result := Stopped;
+  if not Result then
+    SuppressibleMsgBox('設定頁還在安裝，或登入的視窗還開著。做完或關掉後，再移除一次。',
+                       mbError, MB_OK, IDOK);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  Result := Trouble(ExpandConstant('{app}'));
+  if Result = '' then
+    if not Stopped then
       Result := '設定頁還在安裝，或登入的視窗還開著。做完或關掉後，再執行一次安裝檔。';
 end;
 
@@ -162,6 +179,7 @@ begin
       DelTree(ExpandConstant('{app}\data'), True, True, True);
       DelTree(ExpandConstant('{app}\state'), True, True, True);
       DelTree(ExpandConstant('{app}\workspaces'), True, True, True);
+      DeleteFile(ExpandConstant('{app}\{#Marker}'));
       RemoveDir(ExpandConstant('{app}'));
       DelTree(ExpandConstant('{%USERPROFILE}\.openclaw-ai-workbench'), True, True, True);
     end;

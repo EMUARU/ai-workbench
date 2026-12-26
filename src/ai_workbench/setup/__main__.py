@@ -77,7 +77,8 @@ def _connect(at: Layout, vendor: str) -> int:
 
 def _stop(at: Layout) -> bool:
     """The windows first: an open setup page could start the others again."""
-    return service.close_windows(at) and service.stop(at)
+    closed = service.close_windows(at)
+    return service.stop(at) and closed
 
 
 def _remove(at: Layout) -> int:

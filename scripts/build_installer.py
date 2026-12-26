@@ -60,6 +60,8 @@ def main() -> None:
     run(sys.executable, "-m", "pip", "wheel", "--no-deps", "-w", wheels, ROOT)
     run(exe, "-m", "pip", "install", "--no-compile", *wheels.glob("*.whl"))
     icon(ROOT / "src/ai_workbench/panel/static/icon-192.png", stage / "app.ico")
+    note = "這個資料夾是 AI Workbench 的。安裝程式靠這個檔案認得它，請不要刪。\r\n"
+    (stage / "ai-workbench.txt").write_bytes(note.encode("utf-8-sig"))
     iscc = next(p for p in ISCC if Path(p).exists())
     iss = ROOT / "installer" / "ai-workbench.iss"
     run(iscc, "/Qp", f"/DVersion={version}", f"/DStage={stage}", f"/O{dist}", iss)

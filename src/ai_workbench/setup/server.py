@@ -147,8 +147,8 @@ def learn_phone(a: dict) -> tuple[phone.Phone, dict]:
     if not a["phone"]:
         if not a["tailscale_port"]:
             return phone.Phone(""), {}
-        if exe:
-            phone.stop(system, exe, a["tailscale_name"], a["tailscale_port"])
+        if exe and not phone.stop(system, exe, a["tailscale_name"], a["tailscale_port"]):
+            return phone.Phone(""), {}  # still remembered: tried again the next time
         return phone.Phone(""), {"tailscale_login": "", "tailscale_name": "", "tailscale_port": 0}
     found = phone.look(system, exe)
     if found.state != "ready":
