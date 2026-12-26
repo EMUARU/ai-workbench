@@ -43,6 +43,20 @@ def tree(folder: Path) -> str:
     return digest.hexdigest()
 
 
+KILLED = """
+import os, sys, time
+from pathlib import Path
+from ai_workbench.setup import service
+keep = service.end_together()
+sleeper = "import time; time.sleep(3); open(sys.argv[1], 'w').close()"
+child = service._Child(
+    [sys.executable, "-c", "import sys;" + sleeper, sys.argv[1]], Path(sys.argv[1] + ".log")
+)
+child.start()
+os._exit(1)
+"""
+
+
 def main() -> None:
     at = Layout(Path(sys.argv[1]).resolve())
     at.root.mkdir(parents=True, exist_ok=True)
@@ -104,6 +118,11 @@ def main() -> None:
     jobs = json.dumps(openclaw("automations", "list", "--all"), ensure_ascii=False)
     check("the reports are gone", "祕書：" not in jobs)
     check("nothing to do after that", apply() == 0)
+
+    late = at.root / "still-alive"
+    subprocess.call([sys.executable, "-c", KILLED, str(late)])  # noqa: S603
+    time.sleep(5)
+    check("what we start ends when we are killed", not late.exists())
 
     check("somebody else's OpenClaw is untouched", tree(theirs) == before)
     check("remove works", setup(["--root", str(at.root), "remove"]) == 0)

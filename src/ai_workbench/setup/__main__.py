@@ -104,6 +104,7 @@ def main(argv: list[str] | None = None) -> int:
             return _connect(at, args.vendor)
         if args.command == "start":
             os.environ.update(steps.environment(at))
+            keep = service.end_together()  # noqa: F841
             return 0 if service.serve(at, sys.executable, args.gateway_port) else 1
         if args.command == "stop":
             return 0 if service.stop(at) else 1

@@ -119,6 +119,59 @@ def test_comments_and_several_lines_survive():
     assert tomledit.edit(text, {"a": {"y": None}}) == text.replace("y = 1  # why\n", "")
 
 
+def test_a_file_saved_on_windows_keeps_its_line_ends():
+    text = "# 我的\r\n[a]\r\nx = 1\r\n"
+    assert tomledit.edit(text, {"a": {"x": 2}}) == text.replace("1", "2")
+    assert tomledit.edit(text, {"a": {"x": 1}}) == text
+    assert tomledit.edit("\ufeff[a]\nx = 1\n", {"a": {"x": 2}}) == "[a]\nx = 2\n"
+
+
+def test_a_file_in_another_encoding_is_not_taken_for_an_empty_one(tmp_path):
+    c = ctx(tmp_path)
+    steps._settings(c)
+    rules = c.at.workspace("main") / "AGENTS.md"
+    rules.parent.mkdir(parents=True)
+    mine = "# 我的規則\n".encode("cp950")
+    rules.write_bytes(mine)
+    with pytest.raises(steps.SetupError, match="UTF-8"):
+        steps._write_rules(c)
+    assert rules.read_bytes() == mine
+    c.at.secretary_toml.write_bytes(mine)
+    c.a["quiet_end"] = "07:00"
+    with pytest.raises(steps.SetupError, match="UTF-8"):
+        steps._settings(c)
+    assert c.at.secretary_toml.read_bytes() == mine
+
+
+def test_a_deleted_profile_is_set_up_again(tmp_path, monkeypatch):
+    c = ctx(tmp_path)
+    for name in ("openclaw", "audit", "plugins", "jobs", "running", "secretary.toml"):
+        c.remember(name, name)
+    monkeypatch.setattr(Layout, "openclaw_json", property(lambda at: at.root / "gone.json"))
+    monkeypatch.setattr(steps.Ctx, "openclaw", lambda *a, **k: "")
+    steps._onboard(c)
+    assert c.applied() == {"secretary.toml": "secretary.toml"}
+
+
+def test_an_unfinished_or_older_openclaw_is_installed_again(tmp_path):
+    c = ctx(tmp_path)
+    want = render.VERSIONS["openclaw"]["version"]
+    c.at.openclaw_package.mkdir(parents=True)
+    (c.at.openclaw_package / "package.json").write_text(json.dumps({"version": want}))
+    assert not steps._openclaw_done(c)  # npm did not say it finished
+    c.remember("openclaw@npm", want)
+    assert steps._openclaw_done(c)
+    c.remember("openclaw@npm", "2026.1.1")
+    assert not steps._openclaw_done(c)
+
+
+@pytest.mark.skipif(steps.WINDOWS, reason="Windows keeps a user's folder to that user")
+def test_other_users_of_the_computer_cannot_look_in(tmp_path):
+    c = ctx(tmp_path)
+    steps.apply(c, [])
+    assert c.at.root.stat().st_mode & 0o077 == 0
+
+
 def test_a_broken_file_is_left_alone_and_named(tmp_path):
     c = ctx(tmp_path)
     steps._settings(c)

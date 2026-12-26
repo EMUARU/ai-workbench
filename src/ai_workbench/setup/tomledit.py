@@ -78,6 +78,11 @@ def _span(lines: list[str], first: int, end: int, key: str) -> tuple[int, int] |
 
 
 def edit(text: str, changes: Values) -> str:
+    if "\r\n" in text:  # saved on Windows
+        plain = text.replace("\r\n", "\n")
+        out = edit(plain, changes)
+        return text if out == plain else out.replace("\n", "\r\n")
+    text = text.removeprefix("\ufeff")  # Notepad may put this in front; TOML has none
     try:
         want = deepcopy(tomllib.loads(text))
     except tomllib.TOMLDecodeError as exc:

@@ -69,6 +69,7 @@ class _Child:
                 stdout=out,
                 stderr=subprocess.STDOUT,
                 creationflags=_QUIET,
+                preexec_fn=_die_with_parent if sys.platform == "linux" else None,  # noqa: PLW1509
             )
         self.started = time.monotonic()
 
@@ -96,6 +97,51 @@ class _Child:
                 self.proc.wait(20)
                 return
         kill_tree(self.proc)
+
+
+def end_together() -> object:
+    """What we start ends with us, also when we are killed: otherwise the next start would
+    find the old ones still there. Returns what has to stay open."""
+    if not WINDOWS:
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    class Limits(ctypes.Structure):  # JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+        _fields_ = (
+            ("times", ctypes.c_int64 * 2),
+            ("flags", wintypes.DWORD),
+            ("working_set", ctypes.c_size_t * 2),
+            ("processes", wintypes.DWORD),
+            ("affinity", ctypes.c_size_t),
+            ("classes", wintypes.DWORD * 2),
+            ("io", ctypes.c_uint64 * 6),
+            ("memory", ctypes.c_size_t * 4),
+        )
+
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateJobObjectW.restype = k32.GetCurrentProcess.restype = wintypes.HANDLE
+    k32.CreateJobObjectW.argtypes = (wintypes.LPVOID, wintypes.LPCWSTR)
+    k32.SetInformationJobObject.argtypes = (
+        *(wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD),
+    )
+    k32.AssignProcessToJobObject.argtypes = (wintypes.HANDLE, wintypes.HANDLE)
+    job = k32.CreateJobObjectW(None, None)
+    limits = Limits(flags=0x2000)  # KILL_ON_JOB_CLOSE
+    if not (
+        job
+        and k32.SetInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits))
+        and k32.AssignProcessToJobObject(job, k32.GetCurrentProcess())
+    ):
+        print(f"no job object: {ctypes.get_last_error()}", file=sys.stderr)
+    return job
+
+
+def _die_with_parent() -> None:
+    import ctypes
+    import signal
+
+    ctypes.CDLL(None).prctl(1, signal.SIGTERM)  # PR_SET_PDEATHSIG
 
 
 def serve(at: Layout, python: str, gateway_port: int = 0, poll_s: float = 1.0) -> bool:
@@ -159,7 +205,7 @@ def command(at: Layout, python: str, gateway_port: int = 0) -> list[str]:
 def start(at: Layout, python: str, gateway_port: int = 0) -> None:
     """Start it apart from this program, so that closing setup does not stop it."""
     if systemd() and _unit_file().is_file():
-        subprocess.run(["systemctl", "--user", "restart", UNIT], check=False)  # noqa: S603,S607
+        _systemctl("restart", UNIT)
         return
     flags = 0
     if WINDOWS:
@@ -194,6 +240,15 @@ def systemd() -> bool:
     return res.returncode == 0
 
 
+def _systemctl(*args: str) -> bool:
+    res = subprocess.run(  # noqa: S603
+        ["systemctl", "--user", *args],  # noqa: S607
+        capture_output=True,
+        check=False,
+    )
+    return res.returncode == 0
+
+
 def _unit_file() -> Path:
     home = os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"
     return Path(home) / "systemd" / "user" / UNIT
@@ -225,9 +280,10 @@ def autostarts(at: Layout, python: str) -> bool:
         except OSError:
             return False
     try:
-        return _unit_file().read_text("utf-8") == _unit(at, python)
+        same = _unit_file().read_text("utf-8") == _unit(at, python)
     except OSError:
         return False
+    return same and _systemctl("is-enabled", UNIT)
 
 
 def set_autostart(at: Layout, python: str) -> None:
@@ -240,8 +296,8 @@ def set_autostart(at: Layout, python: str) -> None:
         return
     _unit_file().parent.mkdir(parents=True, exist_ok=True)
     _unit_file().write_text(_unit(at, python), encoding="utf-8")
-    for args in (["daemon-reload"], ["enable", UNIT]):
-        subprocess.run(["systemctl", "--user", *args], check=False, capture_output=True)  # noqa: S603,S607
+    if not (_systemctl("daemon-reload") and _systemctl("enable", UNIT)):
+        raise OSError("systemctl --user enable")
 
 
 def clear_autostart() -> None:
@@ -255,9 +311,5 @@ def clear_autostart() -> None:
             winreg.DeleteValue(key, NAME)
         return
     if _unit_file().is_file():
-        subprocess.run(  # noqa: S603
-            ["systemctl", "--user", "disable", UNIT],  # noqa: S607
-            check=False,
-            capture_output=True,
-        )
+        _systemctl("disable", UNIT)
         _unit_file().unlink()

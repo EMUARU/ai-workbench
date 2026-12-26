@@ -7,6 +7,7 @@ So setup can stop anywhere and start over, and a second run does nothing.
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import os
 import platform
@@ -79,6 +80,10 @@ class Ctx:
             self.applied_file, json.dumps(self.applied() | {name: value}, ensure_ascii=False)
         )
 
+    def forget(self, *names: str) -> None:
+        left = {k: v for k, v in self.applied().items() if k not in names}
+        answers.write(self.applied_file, json.dumps(left, ensure_ascii=False))
+
     def run(self, cmd: list[str], timeout_s: float, what: str) -> str:
         res = self.system.run([str(c) for c in cmd], timeout_s)
         if res.rc != 0:
@@ -149,7 +154,7 @@ def download(url: str, to: Path, sha256: str, say: Callable[[str], None]) -> Non
         if digest.hexdigest() != sha256:
             raise SetupError("下載到的檔案不對，已經刪掉。請再按一次；一直這樣就換個網路")
         part.replace(to)
-    except (urllib.error.URLError, OSError) as exc:
+    except (urllib.error.URLError, http.client.HTTPException, OSError) as exc:
         raise SetupError(f"下載不了，請看看網路：{getattr(exc, 'reason', exc)}") from None
     finally:
         part.unlink(missing_ok=True)
@@ -161,6 +166,29 @@ def _node_version(c: Ctx) -> str:
 
 def _node_done(c: Ctx) -> bool:
     return _node_version(c) == f"v{render.VERSIONS['node']['version']}" and c.at.npm_cli.is_file()
+
+
+def _halt(c: Ctx) -> None:
+    """Before programs are replaced: Windows cannot replace what is running."""
+    if not c.at.openclaw.is_file():
+        return
+    c.forget("running")
+    if not service.stop(c.at):
+        raise SetupError("舊的背景程式關不掉，請重新開機後再試")
+    if not _own_gateway(c):
+        c.system.run([str(c.at.openclaw), "gateway", "stop"], 180)
+
+
+def _discard(folder: Path) -> None:
+    """Out of the way in one move, so a half-deleted folder is never taken for the real one."""
+    if folder.exists():
+        old = folder.with_name(f"{folder.name}-old-{time.time_ns()}")
+        try:
+            folder.rename(old)
+        except OSError:
+            raise SetupError(f"{folder} 還在使用中，請重新開機後再試") from None
+    for old in folder.parent.glob(f"{folder.name}-old-*"):
+        shutil.rmtree(old, ignore_errors=True)
 
 
 def _node(c: Ctx) -> None:
@@ -179,14 +207,15 @@ def _node(c: Ctx) -> None:
     else:
         with tarfile.open(file) as t:
             t.extractall(fresh, filter="data")
-    if c.at.node_home.exists():
-        shutil.rmtree(c.at.node_home)
+    _halt(c)
+    _discard(c.at.node_home)
     (fresh / name).rename(c.at.node_home)
     shutil.rmtree(fresh, ignore_errors=True)
     file.unlink()
 
 
 def _npm(c: Ctx, package: str, version: str) -> None:
+    _halt(c)
     c.say("下載和安裝，通常幾分鐘")
     cache = c.at.root / "runtime" / "npm-cache"
     c.run(
@@ -199,6 +228,7 @@ def _npm(c: Ctx, package: str, version: str) -> None:
         f"安裝 {package} ",
     )
     shutil.rmtree(cache, ignore_errors=True)
+    c.remember(f"{package}@npm", version)  # only now: npm links a program before it is complete
 
 
 def _openclaw_done(c: Ctx) -> bool:
@@ -206,15 +236,17 @@ def _openclaw_done(c: Ctx) -> bool:
         meta = json.loads((c.at.openclaw_package / "package.json").read_text("utf-8"))
     except (OSError, ValueError):
         return False
-    # npm writes this one last, so a half-finished install does not have it
-    whole = (c.at.openclaw_package / "openclaw.mjs").is_file() and (
-        c.at.npm_bin / ("openclaw.cmd" if WINDOWS else "openclaw")
-    ).exists()
-    return whole and meta.get("version") == render.VERSIONS["openclaw"]["version"]
+    want = render.VERSIONS["openclaw"]["version"]
+    return meta.get("version") == want == c.applied().get("openclaw@npm")
 
 
 def claude(at: Layout) -> str | None:
     return shutil.which("claude", path=environment(at)["PATH"])
+
+
+def _claude_done(c: Ctx) -> bool:
+    found = claude(c.at)
+    return found is not None and c.system.run([found, "--version"], 60).rc == 0
 
 
 # --- files --------------------------------------------------------------------------------
@@ -260,14 +292,26 @@ def _sh(text: str) -> str:
 
 
 def _read(p: Path) -> str:
+    """ "" only when there is no file: one we cannot read is never taken for an empty one."""
     try:
         return p.read_bytes().decode("utf-8")
-    except (OSError, UnicodeDecodeError):
+    except FileNotFoundError:
         return ""
+    except UnicodeDecodeError:
+        raise SetupError(f"{p} 不是 UTF-8，沒有動它。請用記事本另存，編碼選 UTF-8") from None
+    except OSError as exc:
+        raise SetupError(f"讀不到 {p}（{type(exc).__name__}）") from None
+
+
+def _is(p: Path, text: str) -> bool:
+    try:
+        return p.read_bytes() == text.encode("utf-8")
+    except OSError:
+        return False
 
 
 def _wrappers_done(c: Ctx) -> bool:
-    return all(_read(p) == text for p, text in _wrappers(c).items())
+    return all(_is(p, text) for p, text in _wrappers(c).items())
 
 
 def _write_wrappers(c: Ctx) -> None:
@@ -337,6 +381,8 @@ def _onboard_done(c: Ctx) -> bool:
 
 
 def _onboard(c: Ctx) -> None:
+    if not c.at.openclaw_json.is_file():  # new, or somebody deleted it: nothing is in it yet
+        c.forget("openclaw", "audit", "plugins", "jobs", "running")
     c.openclaw(
         *("onboard", "--non-interactive", "--accept-risk", "--skip-health", "--mode", "local"),
         *("--auth-choice", "skip", "--gateway-bind", "loopback", "--gateway-auth", "token"),
@@ -383,7 +429,11 @@ def _skill_dirs(c: Ctx) -> list[Path]:
 def _patch_done(c: Ctx) -> bool:
     if not all(p.is_dir() for p in _skill_dirs(c)):
         return False
-    return c.applied().get("openclaw") == render.openclaw(c.a, c.at, c.python)
+    known = c.applied()
+    return (
+        known.get("openclaw") == render.openclaw(c.a, c.at, c.python)
+        and known.get("skills") == render.VERSIONS["openclaw"]["version"]
+    )
 
 
 def _patch(c: Ctx) -> None:
@@ -396,6 +446,7 @@ def _patch(c: Ctx) -> None:
     answers.write(file, json.dumps(change, ensure_ascii=False))
     c.openclaw("config", "patch", "--file", str(file), what="寫入 OpenClaw 的設定")
     c.remember("openclaw", new)
+    c.remember("skills", render.VERSIONS["openclaw"]["version"])  # those it ships are recorded
     file.unlink()
 
 
@@ -429,7 +480,7 @@ def _rules(c: Ctx) -> dict[Path, str]:
 
 def _rules_done(c: Ctx) -> bool:
     asks = c.at.workspace("main") / "BOOTSTRAP.md"
-    return not asks.exists() and all(_read(p) == text for p, text in _rules(c).items())
+    return not asks.exists() and all(_is(p, text) for p, text in _rules(c).items())
 
 
 def _write_rules(c: Ctx) -> None:
@@ -490,7 +541,10 @@ def _start(c: Ctx) -> None:
             *("--wrapper", str(c.at.openclaw)),
             what="讓 OpenClaw 自動啟動",
         )
-        service.set_autostart(c.at, c.python)
+        try:
+            service.set_autostart(c.at, c.python)
+        except OSError as exc:
+            raise SetupError(f"沒辦法設定自動啟動：{exc}") from None
     service.start(c.at, c.python, own)
     c.say("第一次啟動要一兩分鐘")
     end = time.monotonic() + START_S
@@ -502,7 +556,11 @@ def _start(c: Ctx) -> None:
 
 
 def _audit(c: Ctx) -> None:
-    if scopes(["audit", "--openclaw", str(c.at.openclaw)]) != 0:
+    try:
+        clean = scopes(["audit", "--openclaw", str(c.at.openclaw)]) == 0
+    except RuntimeError as exc:
+        raise SetupError(f"隔離檢查讀不到設定：{exc}") from None
+    if not clean:
         raise SetupError("私密和一般對話的隔離檢查沒有過，先不要用私密對話")
     c.remember("audit", c.applied().get("openclaw"))
 
@@ -529,6 +587,9 @@ STEPS: list[Step] = []
 def apply(c: Ctx, steps: list[Step] | None = None, report=lambda step, state: None) -> int:
     """Do what is not done yet. Returns how many steps had work; raises SetupError."""
     os.environ.update(environment(c.at))
+    c.at.root.mkdir(parents=True, exist_ok=True)
+    if not WINDOWS:
+        c.at.root.chmod(0o700)  # memory and records are for this user only
     worked = 0
     for step in STEPS if steps is None else steps:
         if not step.needed(c) or step.done(c):
@@ -546,7 +607,6 @@ def apply(c: Ctx, steps: list[Step] | None = None, report=lambda step, state: No
 def _space(c: Ctx) -> bool:
     if _openclaw_done(c):
         return True
-    c.at.root.mkdir(parents=True, exist_ok=True)
     return shutil.disk_usage(c.at.root).free >= NEED_GB * 1e9
 
 
@@ -562,7 +622,7 @@ STEPS += [
         lambda c: _npm(c, "openclaw", render.VERSIONS["openclaw"]["version"]),
     ),
     Step(
-        "claude", "安裝 Claude Code", lambda c: claude(c.at) is not None,
+        "claude", "安裝 Claude Code", _claude_done,
         lambda c: _npm(c, "@anthropic-ai/claude-code", "latest"), lambda c: c.a["claude"],
     ),
     Step("commands", "準備指令", _wrappers_done, _write_wrappers),
