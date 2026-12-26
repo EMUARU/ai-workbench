@@ -37,6 +37,7 @@ class Laptop {
     this.tasks = [];
     this.stops = [];
     this.finds = [];
+    this.facts = [];
     this.heard = [];
     this.words = "改成長條圖";
     this.state.voice = true;
@@ -128,6 +129,11 @@ class Laptop {
       const what = url.pathname.slice(10);
       this.finds.push([what, body]);
       return this.found?.[what] ? r.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ why: "", ...this.found[what] })) : this.quiet || r.socket.destroy();
+    }
+    if (["/api/facts", "/api/fact"].includes(url.pathname)) {
+      this.facts.push(body);
+      const got = await this.kept(body);
+      return r.writeHead(got.why ? 409 : 200, { "Content-Type": "application/json" }).end(JSON.stringify({ why: "", ...got }));
     }
     if (url.pathname === "/api/chat/hear") {
       this.heard.push(Buffer.from(body.sound, "base64"));
@@ -1497,6 +1503,67 @@ const carded = {
     assert.equal(await p.locator("#sheet[open]").count(), 0);
     const box = await p.locator("#talk .hit").boundingBox();
     assert.ok(box.y > 0 && box.y < 844, "on the screen");
+  },
+  "kept: what the chief remembers is looked at by space, moved, removed and brought back": async (p, l) => {
+    const topics = ["家裡", "專案：春天的旅行"];
+    let all = [
+      { name: "路由器", text: "ASUS <b>BE92U</b>", topic: "家裡", date: "2026-12-26", also: ["wifi"] },
+      { name: "車站", text: "走路 10 分鐘", topic: "專案：春天的旅行", date: "", also: [] },
+    ];
+    const first = all;
+    l.kept = ({ op, name, topic }) => {
+      if (op === "remove") all = all.filter((f) => f.name !== name);
+      if (op === "undo") all = first;
+      if (op === "move") all = all.map((f) => (f.name === name ? { ...f, topic } : f));
+      return { facts: all, topics };
+    };
+    await p.click("#open-find");
+    await p.click("#sheet button:has-text('總管記住的事')");
+    await p.waitForSelector("#kept :text('ASUS <b>BE92U</b>')");
+    await p.click("#kept .act:text-is('春天的旅行')");
+    assert.equal(await p.locator("#kept .what").count(), 1);
+    await p.click("#kept .act:text-is('全部')");
+    await p.click("#kept .what:has-text('路由器')");
+    await p.click("#kept .act:text-is('專案：春天的旅行')");
+    await p.waitForSelector("#kept [role=status]:has-text('換到「專案：春天的旅行」了')");
+    assert.deepEqual(l.facts.at(-1), { op: "move", name: "路由器", seen: { topic: "家裡", text: "ASUS <b>BE92U</b>" }, topic: "專案：春天的旅行" });
+    await p.click("#kept .what:has-text('路由器')");
+    await p.click("#kept .act:text-is('刪掉')");
+    await p.click("#kept .act:text-is('復原')");
+    await p.waitForSelector("#kept .what:has-text('路由器')");
+    assert.deepEqual(l.facts.at(-1), { op: "undo", name: "路由器", seen: null });
+    // Taking back the first thing it wrote down removes it: said, and one tap brings it back.
+    l.kept = () => ({ facts: first.slice(1), topics });
+    await p.click("#kept .what:has-text('路由器')");
+    await p.click("#kept .act:text-is('回到上一次')");
+    await p.waitForSelector("#kept:has-text('刪掉了「路由器」')");
+    l.kept = () => ({ facts: first, topics });
+    await p.click("#kept .act:text-is('復原')");
+    // The chief wrote something else meanwhile: that is shown, and nothing is changed.
+    l.kept = ({ op }) => (op ? { why: "changed" } : { facts: [{ ...first[0], text: "新的路由器" }], topics });
+    await p.click("#kept .what:has-text('路由器')");
+    await p.click("#kept .act:text-is('刪掉')");
+    await p.waitForSelector("#kept [role=status]:has-text('剛剛被改過')");
+    await p.click("#kept .what:has-text('新的路由器')");
+    await p.click("#kept .act:text-is('改內容')");
+    assert.equal(await p.locator("#sheet[open]").count(), 0);
+    assert.ok((await p.inputValue("#say")).startsWith("把你記住的「路由器」改成"));
+    assert.ok((await p.innerText("#aim-to")).includes("日常"), "a project's chat may not change another's");
+    // Closed before the laptop answered: it stays closed.
+    let free;
+    l.kept = () => new Promise((r) => (free = () => r({ facts: first, topics })));
+    await p.click("#open-find");
+    await p.click("#sheet button:has-text('總管記住的事')");
+    await until(() => free, "asked");
+    await p.click("#close-sheet");
+    free();
+    await p.waitForTimeout(300);
+    assert.equal(await p.locator("#sheet[open]").count(), 0);
+    l.state.facts = false; // no plugin on the laptop
+    await p.reload();
+    await p.waitForSelector("#talk > li");
+    await p.click("#open-find");
+    assert.equal(await p.locator("#sheet button:has-text('總管記住的事')").count(), 0);
   },
   "find: the laptop is asked, and a place not on this phone opens with what stood around it": async (p, l) => {
     const at = "2026-11-03T02:00:00Z";
