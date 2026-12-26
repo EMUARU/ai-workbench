@@ -2,7 +2,7 @@
 
 - Status: Accepted (2026-12-19; the owner asked to replace the secretary concept, then approved merging the ADR and its implementation in PRs #93, #95 and #100–#102; reviewed across vendors, see Review)
 - Builds on: [0013](0013-reliability-first-and-delivery-metric.md) (delivery metric), [0014](0014-vendor-native-first.md) (vendor-native first)
-- Related open decisions: ADR 0017 (zero-based strategy, phone panel), ADR 0018 (boss layer above Orca), ADR 0019 (product goal), all in open PRs on 2026-12-19
+- Related: [0017](0017-zero-based-2027-strategy.md) (strategy), [0018](0018-boss-layer-above-orca.md) (boss layer above Orca), [0019](0019-position-as-a-product.md) (product goal), [0026](0026-the-list-is-changed-from-the-phone.md) (the list takes the place of reports)
 
 ## Context
 
@@ -76,3 +76,9 @@ The owner's standing rule (2026-12-19): imagine the scenario, then prove the des
 - Cross-vendor review (ADR 0005): GPT (`gpt-6.3-astra`, Codex CLI 0.174.0, read-only), 2026-12-19, verdict *accept with changes*. Adopted: responsibilities separate from components with stable ids (3); outcome ownership and initiative (2); separate enforcement inside permissions (3); standing authority counts as agreement (4); four work states (5); explanations from records (6); four customization layers, themes cosmetic only (7); job names kept, fixing a contradiction in the first draft (8); regression tests (9); broader success measures (Consequences).
 - Not adopted: relaxing "unknown quota does not dispatch" per resource class. That rule belongs to ADR 0003 and 0010 and is out of scope here; a change would need its own decision with data.
 - Changed from the review's suggestion: neutral default names are short Chinese job titles (資源, 專員, 權限, 維運) rather than English titles, because the owner reads Chinese; English ids stay in config.
+
+## Update (2026-12-26)
+
+- All three build steps are merged. Prepared work runs on the laptop since 2026-12-22, through an agent that has only web search and page reading.
+- **When the reports stop (0026), two promises here lose their carrier:** ordinary items wait for "the next brief" instead of a push, and prepared decisions are shown there. Both must appear under "waiting for you" in the panel first, and the interruption bound must be stated again without briefs.
+- The question "does it feel like a team takes care of your work?" is due on 2027-01-05, two weeks after prepared work was switched on.

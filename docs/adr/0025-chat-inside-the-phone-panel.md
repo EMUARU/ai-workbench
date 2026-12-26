@@ -1,6 +1,7 @@
 # 0025. The owner chats inside the phone panel
 
 - Status: Accepted (2026-12-25; asked whether the panel could hold the chat, the owner answered 「至少想要超越 duet 的方便度」, and then to compare with Hermes and Orca as well)
+- Amended by: [0027](0027-one-stream-per-space-short-sessions-behind.md) (points 1 and 2: with cards on, a card has its own session, and the page merges them)
 - Amends: [0017](0017-zero-based-2027-strategy.md) (own chat UI was to wait for the Q2 review), [0024](0024-phone-panel-looks-first.md) (the panel only looks)
 
 ## Context

@@ -20,3 +20,8 @@ Three scheduled jobs write a morning, an evening and a weekly report into the ch
 
 - The panel's server can now change one file. The same checks as for the chat apply: the owner's Tailscale login, a header other sites cannot add, a `*.ts.net` name.
 - The chief learns of a change when it next reads the list, not at once.
+
+## Update (2026-12-26)
+
+- The three jobs run beside the main chat since 2026-12-26, so the owner's messages no longer wait for them. `secretary jobs --recreate` would put them back; that is fixed first (#157).
+- **Point 6 is closer than it reads.** In the laptop's settings mail and calendar are switched off, so of the three sources only GitHub has to move. What also has to move is listed in 0020 and 0014: ordinary items and prepared decisions that wait for a brief, and the checks that were planned for the weekly review. Connecting mail and calendar is a separate step for the owner, not a condition for ending the reports.

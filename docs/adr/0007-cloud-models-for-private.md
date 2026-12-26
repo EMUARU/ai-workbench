@@ -1,6 +1,6 @@
 # 0007. Private chats use cloud subscription models, not local models
 
-- Status: Accepted (2026-12-12). Supersedes the "private data only to the local model" rule in the router. That rule remains as an off-by-default option (`private_local_only`), not as the plan.
+- Status: Accepted (2026-12-12). Supersedes the "private data only to the local model" rule in the router. That rule remains as an off-by-default option (`private_local_only`), not as the plan. "No local models" is about the model that answers: dictation runs on the laptop since 2026-12-26, with the owner's consent, because speech then never leaves it ([0025](0025-chat-inside-the-phone-panel.md)).
 
 ## Context
 
