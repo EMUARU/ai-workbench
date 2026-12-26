@@ -251,6 +251,14 @@ const cases = {
     await p.click("#all-outside");
     assert.equal(await rows.count(), 30);
     assert.match(await text(p), /還有 4 件，看過上面的就會出現/);
+    // All of them ask for the owner: nothing is folded, and the rest is still named.
+    found(Array.from({ length: 34 }, (_, n) => ({ ...row, id: `u${n}`, source: "github", text: `[急件] ${n}`, urgency: 2 })));
+    await down();
+    await up();
+    await p.reload();
+    await rows.first().waitFor();
+    assert.equal(await rows.count(), 30);
+    assert.match(await text(p), /還有 4 件，看過上面的就會出現/);
     found([]);
   },
   "undo right after done, slow network: the undo wins; a look from before a tap changes nothing": async (p) => {
