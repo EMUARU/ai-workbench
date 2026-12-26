@@ -196,6 +196,12 @@ legend { padding: 0; margin-bottom: 8px; font-weight: 600; }
 .page p b { margin-inline-end: 8px; }
 .page p + *, .page b + ul { margin-top: 6px; }
 .page ul { padding-inline-start: 1.2em; margin-bottom: 0; }
+.page summary { min-height: 44px; display: flex; flex-wrap: wrap; align-items: center; column-gap: 10px; font-weight: 600; cursor: pointer; }
+.page summary span { font-weight: 400; }
+.story { list-style: none; margin: 6px 0 0; padding: 0; }
+.story li { padding: 8px 0 8px 14px; border-inline-start: 2px solid var(--track); overflow-wrap: anywhere; }
+.story li span { display: block; }
+#card-ask > * { margin: 12px 0; }
 .pick > li { padding: 0; }
 .pick .what { width: 100%; padding-inline: 16px; }
 .pick [aria-pressed="true"] > span:first-child { color: var(--me); font-weight: 600; }

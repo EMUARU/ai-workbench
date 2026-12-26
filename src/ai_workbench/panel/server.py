@@ -35,6 +35,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from ai_workbench.panel import chat, tasks, view
 from ai_workbench.panel.gateway import GatewayError
+from ai_workbench.secretary import cards
 from ai_workbench.secretary.config import SecretaryConfig
 
 STATIC = Path(__file__).with_name("static")
@@ -138,6 +139,11 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send(HTTPStatus.INTERNAL_SERVER_ERROR, "現在讀不到。".encode())
                 return
             self._send(HTTPStatus.OK, body, "application/json; charset=utf-8")
+        elif path in ("/api/card", "/api/card/spent") and self.server.cfg.panel_cards:
+            if allowed(self.headers, self.server.owner):
+                self._card(path.endswith("/spent"))
+            else:
+                self._send(HTTPStatus.FORBIDDEN, "這個小窗只給主人看。".encode())
         elif path == "/api/chat" and self.server.cfg.panel_chat:
             home = self.headers.get("Sec-Fetch-Site", "same-origin") == "same-origin"
             if home and allowed(self.headers, self.server.owner):
@@ -196,6 +202,24 @@ class _Handler(BaseHTTPRequestHandler):
         self._send(
             status, json.dumps({"why": why} | more).encode(), "application/json; charset=utf-8"
         )
+
+    def _card(self, spent: bool) -> None:
+        """One card, or what OpenClaw counted for it: asked for apart, because it may be slow."""
+        cid = parse_qs(urlsplit(self.path).query).get("id", [""])[0]
+        try:
+            found = view.card(self.server.cfg, cid) if cards.ID.fullmatch(cid) else None
+        except Exception as exc:  # noqa: BLE001 - never show the inside
+            print(f"panel: card: {type(exc).__name__}", file=sys.stderr, flush=True)
+            return self._say(HTTPStatus.INTERNAL_SERVER_ERROR, "broken")
+        if found is None:
+            return self._say(HTTPStatus.NOT_FOUND, "gone")
+        if spent:
+            try:
+                found = chat.spent(self.server.cfg, cid)
+            except (GatewayError, OSError):
+                found = None
+        body = json.dumps(found, ensure_ascii=False).encode(errors="replace")
+        self._send(HTTPStatus.OK, body, "application/json; charset=utf-8")
 
     def _follow(self) -> None:
         """Server-sent events until the phone leaves or the Gateway does."""
