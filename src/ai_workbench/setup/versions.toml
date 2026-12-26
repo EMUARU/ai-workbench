@@ -1,0 +1,19 @@
+# What setup installs. Raise a version only after the end-to-end checks passed with it
+# (docs/setup.md). Node's hashes are from https://nodejs.org/dist/v<version>/SHASUMS256.txt
+
+[node]
+version = "24.24.0"
+
+[node.sha256]
+win-x64 = "97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc"
+win-arm64 = "e182bd1026a6811c5ef22d8380dcc0bbb78006f752ee911f830f9b418e0da22f"
+linux-x64 = "e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17"
+linux-arm64 = "1d72b6c0f94bed300f455af7a57c373b1b899cf6768c51176b336a200db5de31"
+
+[openclaw]
+version = "2026.12.10"
+
+# The models a new installation starts with; each can be changed on the setup page.
+[models]
+chatgpt = "openai/gpt-6.2-astra"
+claude = "anthropic/claude-opus-5-5"

@@ -2,7 +2,20 @@
 
 別人裝好、登入自己的帳號、看過客製化，就有完整功能（[ADR 0033](adr/0033-anyone-can-install-it.md)）。這份是設計：盤點、情境、證明。
 
-狀態：設計。安裝程式的進度見 `CHANGELOG.md`。
+狀態：核心做好了（指令列），設定頁和安裝檔還沒有。
+
+## 現在怎麼用
+
+要有 Python 3.12，`ai-workbench` 裝在自己的 venv 裡（Linux 用 `--copies`，OpenClaw 不接受連結的 Python）。
+
+```
+python -m ai_workbench.setup questions                  每一題和預設
+python -m ai_workbench.setup apply --answers 答案.json   裝好，或照新的答案改；例：{"claude": true, "timezone": "Asia/Taipei"}
+python -m ai_workbench.setup connect chatgpt|claude     開官方的登入
+python -m ai_workbench.setup remove                     停掉、不再自動啟動；設定和記憶留著
+```
+
+在乾淨的電腦上從頭跑一次的測試是 `scripts/e2e_setup.py`（CI：Installer，Linux 和 Windows）。Linux 雲端容器量到：第一次 77 秒，再跑一次 0 步。
 
 ## 盤點
 

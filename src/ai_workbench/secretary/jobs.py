@@ -180,3 +180,19 @@ def sync(system: System, cfg: SecretaryConfig, recreate: bool = False) -> tuple[
             new = [str(j["id"]) for j in now if _norm(str(j["name"])) == _norm(name)]
             remove([jid for jid in new if jid not in ids], f"剛建立的 {name}（復原）")
     return code, log
+
+
+def clear(system: System, cfg: SecretaryConfig) -> tuple[int, list[str]]:
+    """Take the three jobs away again, when the owner turned the reports off."""
+    found = list_jobs(system, cfg)
+    if found is None:
+        return 1, ["讀不到現有排程（openclaw automations list 失敗），什麼都沒移除"]
+    names = {_norm(name) for name, _, _ in wanted(cfg)}
+    code, log = 0, []
+    for job in found:
+        if _norm(str(job["name"])) not in names:
+            continue
+        ok = system.run([cfg.openclaw, "automations", "remove", str(job["id"])], 120).rc == 0
+        code = code if ok else 1
+        log.append(f"{'已移除' if ok else '移除失敗'}：{job['name']}")
+    return code, log
