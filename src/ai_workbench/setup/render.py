@@ -41,6 +41,11 @@ def prep(a: dict) -> bool:
     return bool(a["prep"] and a["chatgpt"])
 
 
+def panel_url(a: dict) -> str:
+    """On this computer."""
+    return f"http://127.0.0.1:{a['panel_port']}"
+
+
 def phone_url(a: dict) -> str:
     """Where the phone finds the panel; "" until Tailscale is set up."""
     if not (a["phone"] and a["tailscale_login"] and a["tailscale_name"] and a["tailscale_port"]):
@@ -101,6 +106,7 @@ def secretary(a: dict, at: Layout) -> dict:
         "persona": {"theme": a["theme"], "owner_title": a["owner_title"]},
         "persona.names": {"chief_of_staff": a["assistant_name"]} if a["assistant_name"] else {},
         "panel": {
+            "panel_port": a["panel_port"],
             "panel_owner_login": a["tailscale_login"] if phone_url(a) else "",
             "panel_chat": True,
             "panel_cards": a["cards"],

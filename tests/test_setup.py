@@ -22,7 +22,7 @@ from ai_workbench.doctor.config import DoctorConfig
 from ai_workbench.doctor.config import load_config as load_doctor
 from ai_workbench.doctor.model import CheckResult, Status
 from ai_workbench.doctor.state import DoctorState
-from ai_workbench.doctor.system import CmdResult
+from ai_workbench.doctor.system import CmdResult, HttpResult
 from ai_workbench.router.dispatch import load_config as load_router
 from ai_workbench.scopes.audit import audit
 from ai_workbench.secretary import persona, prep_agent
@@ -634,6 +634,9 @@ class Tailscale:
         return CmdResult(0, json.dumps({"BackendState": self.state, "Self": me, "User": users}))
 
 
+PANEL = "http://127.0.0.1:8765"
+
+
 def to(where):
     return {"/": {"Proxy": where}}
 
@@ -641,15 +644,15 @@ def to(where):
 def test_the_phone_gets_a_port_of_its_own(monkeypatch):
     ts = Tailscale(web={443: to("http://127.0.0.1:18789"), 8443: to("http://127.0.0.1:3000")})
 
-    def serve(exe, port, wait_s):
+    def serve(exe, port, panel, wait_s):
         assert port not in ts.web  # what somebody set up stays
-        ts.web[port] = to(phone.PANEL)
+        ts.web[port] = to(panel)
         return ""
 
     monkeypatch.setattr(phone, "_serve", serve)
-    found = phone.look(ts, "tailscale")
+    found = phone.look(ts, "tailscale", PANEL)
     assert found == phone.Phone("ready", "", "me@example.com", "pc.tail1.ts.net", 8444)
-    assert phone.look(ts, "tailscale") == found and len(ts.web) == 3  # asked again: the same
+    assert phone.look(ts, "tailscale", PANEL) == found and len(ts.web) == 3  # asked again: the same
 
 
 @pytest.mark.parametrize(
@@ -664,10 +667,10 @@ def test_the_phone_gets_a_port_of_its_own(monkeypatch):
 )
 def test_the_phone_card_says_what_is_missing(monkeypatch, ts, said, state):
     monkeypatch.setattr(phone, "_serve", lambda *a: said)
-    found = phone.look(ts, "tailscale")
+    found = phone.look(ts, "tailscale", PANEL)
     assert found.state == state
     assert bool(found.link) is (state == "consent") and found.link in ASK
-    assert phone.look(ts, None).state == "missing"
+    assert phone.look(ts, None, PANEL).state == "missing"
 
 
 def test_a_ready_phone_is_written_into_the_settings(page, monkeypatch):
@@ -697,13 +700,13 @@ def test_only_our_own_address_is_taken_away(tmp_path, monkeypatch):
             ran.append(cmd)
             return super().run(cmd, timeout_s, cwd)
 
-    ts = Asked(web={8443: to(phone.PANEL), 8444: to("http://127.0.0.1:3000")})
+    ts = Asked(web={8443: to(PANEL), 8444: to("http://127.0.0.1:3000")})
     monkeypatch.setattr(phone, "program", lambda: "tailscale")
     monkeypatch.setattr(steps, "RealSystem", lambda: ts)
     monkeypatch.setattr(service, "clear_autostart", lambda: ran.append("autostart"))
     at = Layout(tmp_path)
     ours = BOTH | {"phone": True, "tailscale_login": "me@example.com"}
-    ours |= {"tailscale_name": "pc.tail1.ts.net", "tailscale_port": 8443}
+    ours |= {"tailscale_name": "pc.tail1.ts.net", "port": 18789, "panel_port": 8765}
     for port, off in ((8443, True), (8444, False), (8445, False)):
         ran.clear()
         server.prepare(at, ours | {"tailscale_port": port})
@@ -940,6 +943,73 @@ def test_without_a_screen_the_page_says_how_to_reach_it(tmp_path, monkeypatch, c
         and "ssh -L 8766:127.0.0.1:8766 -L 8765:" in said
         and "#ticket" in said
     )
+
+
+def test_two_on_one_computer_get_ports_of_their_own(tmp_path, monkeypatch):
+    """The other one may have been set up by hand; neither port may be taken over."""
+    taken = {steps.FIRST_PORT, steps.PANEL_PORT}
+
+    class Socket:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return None
+
+        def bind(self, where):
+            if where[1] in taken:
+                raise OSError("in use")
+
+    monkeypatch.setattr(steps.socket, "socket", Socket)
+    at = Layout(tmp_path)
+    a = server.prepare(at, BOTH)
+    assert a["panel_port"] == steps.PAGE_PORT + 1  # nor the setup page's
+    assert a["port"] >= steps.FIRST_PORT + 200  # clear of the ports OpenClaw takes next to its own
+    assert render.secretary(a, at)["panel"]["panel_port"] == a["panel_port"]
+    assert render.panel_url(a) == f"http://127.0.0.1:{a['panel_port']}"
+    taken |= {a["port"], a["panel_port"]}  # running now: the same ones, not the next
+    assert server.prepare(at, {}) == a
+
+
+def test_a_stopped_neighbour_keeps_its_ports(tmp_path, monkeypatch):
+    """Nothing listens, but the phone is led there: that address is not ours to take or remove."""
+    ways = {8443: to("http://127.0.0.1:8765"), 443: to("http://localhost:18789/")}
+    monkeypatch.setattr(phone, "program", lambda: "tailscale")
+    monkeypatch.setattr(steps, "RealSystem", lambda: Tailscale(web=ways))
+    a = server.prepare(Layout(tmp_path), BOTH)
+    assert a["panel_port"] not in (8765, 8766) and a["port"] != 18789
+
+
+def test_an_update_gives_the_panel_a_port(tmp_path, monkeypatch):
+    """Answers of a version that did not know the port yet."""
+    at, seen = Layout(tmp_path), []
+    server.prepare(at, BOTH)
+    file = server.answers_file(at)
+    old = json.loads(file.read_text("utf-8"))
+    del old["panel_port"]
+    file.write_text(json.dumps(old), "utf-8")
+
+    def begin(self, todo):
+        seen.append(server.load(at)["panel_port"])
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(server.Work, "begin", begin)
+    with pytest.raises(KeyboardInterrupt):
+        server.wizard(at, lambda url: None)
+    assert seen[0] >= steps.PANEL_PORT
+
+
+def test_the_menu_opens_the_panel_or_the_setup_page(tmp_path, monkeypatch):
+    seen, running = [], [False]
+    monkeypatch.setattr(cli.webbrowser, "open", seen.append)
+    monkeypatch.setattr(server, "wizard", lambda at, see: seen.append("setup"))
+    monkeypatch.setattr(service, "running", lambda at: running[0])
+    menu = ["--root", str(tmp_path), "open"]
+    assert cli.main(menu) == 0 and seen == ["setup"]
+    server.prepare(Layout(tmp_path), BOTH | {"panel_port": 8770})
+    running[0] = True
+    monkeypatch.setattr(steps.RealSystem, "http_get", lambda *a: HttpResult(200, 0.0))
+    assert cli.main(menu) == 0 and seen[1:] == ["http://localhost:8770/"]
 
 
 def test_a_taken_port_is_not_the_end(tmp_path, monkeypatch):

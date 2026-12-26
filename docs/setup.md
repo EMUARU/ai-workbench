@@ -87,6 +87,7 @@ python -m ai_workbench.setup remove                     停掉、不再自動啟
 | --- | --- |
 | 裝到一半斷網、關機、按掉 | 再打開就從沒做完的那一步接著做 |
 | 已經有自己的 OpenClaw | 用另一個 profile 和另一個連接埠，原本的不讀也不改 |
+| 同一台電腦已經有另一套（例如手動裝的） | 小窗和 Gateway 都換到沒人用的連接埠，兩套各跑各的 |
 | 已經裝了 Node、Python、Claude Code | 前兩個用自己的那份，不動系統的；Claude Code 已經有就用原本的 |
 | 使用者名稱是中文或有空格 | 照常。自動測試用這種資料夾名稱 |
 | 沒有系統管理員權限 | 除了 Tailscale 都不需要。Tailscale 的安裝會跳 Windows 自己的確認 |
