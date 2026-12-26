@@ -227,6 +227,7 @@ export function makeReader({ changed, failed, fetched }) {
   function quiet() {
     const was = todo.length;
     todo = [];
+    last = "";
     holds = false;
     hush();
     if (was) changed();
@@ -276,6 +277,7 @@ export function makeReader({ changed, failed, fetched }) {
     from.connect(context.destination);
     from.onended = () => mine === now && over();
     from.start();
+    mine.sounds = true;
     timer = setTimeout(() => fail("stuck"), 1000 * sound.duration + 5000);
   }
 
@@ -307,8 +309,10 @@ export function makeReader({ changed, failed, fetched }) {
       next();
     },
     /** The sentences that the microphone may have heard. */
-    lately: () => [last, ...todo.slice(0, 2).map((p) => p.text)].join(""),
+    lately: () => last + (todo[0]?.text ?? ""),
     reading: () => todo.length > 0,
+    /** Something can be heard right now: not while its sound is still being made. */
+    sounds: () => Boolean(now?.sounds || now?.text),
     /** Something is to be read, but the phone wants a tap first. */
     waits: () => todo.length > 0 && !allowed,
     able: () => laptop || Boolean(mouth && voiceOf(mouth.getVoices())),

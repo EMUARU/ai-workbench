@@ -498,4 +498,8 @@ test("#63 cutting in by voice: only words that mean something end the answer", (
   for (const x of ["等一下", "欸等等", "停", "先停一下", "好了停", "等一下好嗎", "Stop!"]) assert.equal(m.meant(x, read), "wait", x);
   for (const x of ["不要", "不對", "什麼報告？", "等一下我想問別的", "好，那幫我取消明天的會", "報告先不用，說第二件", "是誰寫的", "對了，明天幾點"]) assert.equal(m.meant(x, read), "words", x);
   assert.equal(m.dreamt("你知道嗎"), false);
+  // Answers that repeat words of the question.
+  for (const [x, asked] of [["不要", "要不要匯出？"], ["第二個", "要第一個還是第二個？"], ["我要第二個", "你要第一個還是第二個？"], ["現在看", "要現在看嗎？"], ["不要", "這個不要碰。"]]) assert.equal(m.meant(x, asked), "words", x);
+  assert.equal(m.meant("你要第一個還是第二個", "你要第一個還是第二個？"), "");
+  assert.equal(m.meant("要的那一件", "我先說比較急要的那一件。"), "");
 });

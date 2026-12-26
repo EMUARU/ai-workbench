@@ -161,7 +161,9 @@ class Laptop {
     if (url.pathname === "/api/chat/hear") {
       this.heard.push(Buffer.from(body.sound, "base64"));
       await wait(100);
-      return this.words ? r.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ why: "", text: this.words })) : why("unheard");
+      if (this.deaf) return why(this.deaf);
+      const words = (await this.hear?.()) ?? this.words;
+      return words ? r.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ why: "", text: words })) : why("unheard");
     }
     this.sends.push(body);
     const { mode } = this;
@@ -369,6 +371,25 @@ const cases = {
     assert.equal(l.sends.length, 2);
     assert.match(await p.innerText("#ear-line"), /^\d/);
     assert.ok(r);
+  },
+  "#63 hearing itself it goes on; words the laptop did not get are kept, not thrown away": async (p, l) => {
+    await reader(p);
+    await mic(p, [100, 1000], [1900, 2900], [1900, 2900], [9000, 9000]);
+    await p.click("#talk-on");
+    await until(() => l.sends.length === 1, "sent", 8000);
+    l.hear = () => p.evaluate(() => window.read.slice(-2).join(""));
+    l.add("them", LONG);
+    await until(() => l.heard.length === 2, "itself", 9000);
+    await until(async () => /直接開口/.test(await p.innerText("#ear-line")), "goes on");
+    assert.equal(l.sends.length, 1);
+    l.hear = null;
+    l.deaf = "busy";
+    await until(() => l.heard.length === 3, "somebody", 12_000);
+    await until(async () => /錄音還在/.test(await p.innerText("#ear-line")), "kept");
+    assert.equal(l.sends.length, 1);
+    const n = await p.evaluate(() => window.read.length);
+    await wait(800);
+    assert.equal(await p.evaluate(() => window.read.length), n);
   },
   "#63 without a microphone for it, or switched off, the answer is just read": async (p, l) => {
     const r = await reader(p);

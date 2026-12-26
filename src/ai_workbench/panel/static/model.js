@@ -622,7 +622,7 @@ export function makeWatcher(strict = 0) {
     const before = heard.slice(-35, -5).sort((a, b) => a - b); // without what may be the owner already
     const own = before[Math.floor(before.length * 0.9)] ?? 1; // nothing counts before it is known
     heard.push(level);
-    loud.push(before.length >= 5 && level > Math.max(0.02, own * (3 + 1.5 * strict)));
+    loud.push(before.length >= 10 && level > Math.max(0.02, own * (3 + 1.5 * strict)));
     return loud.slice(-8).filter(Boolean).length >= 5;
   };
 }
@@ -644,9 +644,11 @@ export function meant(text, read) {
   if (dreamt(text) || HMM.test(said)) return "";
   if (WAIT.test(said)) return "wait";
   const pairs = [...said].slice(1).map((c, i) => [...said][i] + c);
+  // Of itself it hears a second or more, so never two or three signs; and after a question, a
+  // few of its own words are an answer: "the second one".
+  if (pairs.length < (/[？?]/.test(read) ? 5 : 3)) return "words";
   const own = bare(read);
-  if (pairs.length ? pairs.filter((p) => own.includes(p)).length >= pairs.length * 0.6 : own.includes(said)) return ""; // it heard itself
-  return "words";
+  return pairs.filter((p) => own.includes(p)).length >= pairs.length * 0.6 ? "" : "words"; // "": it heard itself
 }
 
 /** A sentence in pieces of one breath, cut after a comma or a space where there is one. */
