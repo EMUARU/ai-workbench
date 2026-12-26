@@ -27,3 +27,7 @@ What it shows (details, sources and terms in [usage.md](../usage.md)):
 - Replaying the ledger of 13 to 22 December (current router settings, one background chat task every 20 minutes, 678 in all): 68% could be dispatched before, 0% after, because Claude and Muse were both unreadable for the whole period or still counted as such. All of them could still go ahead on the owner's word.
 - An idle Muse is never dispatched to automatically. Guessing its weekly number from the last one seen would fix that, but rests on undocumented behaviour, so we do not.
 - Unverified: how much weekly quota one task or chat turn costs; whether vendors mind a read every half hour (none publishes a limit); that the thresholds of 3 days and 90% are the best ones.
+
+## Update (2026-12-26)
+
+First three days under this rule, to 2026-12-25: ChatGPT 97%, Claude 97%, Muse 0% of 106 rounds. One unreliable vendor, so the platform may dispatch. Muse cannot be counted on, so if ChatGPT or Claude also drops below 90%, the platform only advises.

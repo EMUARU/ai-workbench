@@ -1,6 +1,7 @@
 # 0024. The phone panel comes early, and its first version only looks
 
 - Status: Accepted (2026-12-25; the owner asked on 2026-12-23 to bring the look forward once the January work was done, and on 2026-12-25 to continue)
+- Amended by: [0025](0025-chat-inside-the-phone-panel.md) (point 1: chat and one-tap answers), [0026](0026-the-list-is-changed-from-the-phone.md) (point 1: the list can be changed)
 - Amends: [0017](0017-zero-based-2027-strategy.md) (the panel was planned for April to June)
 
 ## Context
@@ -20,3 +21,7 @@ The owner wants a small, cute, elegant phone window with everything configurable
 - One extra step to answer (paste into the chat) until a write path is designed: it needs its own review of who may answer and how the head of staff learns of it (#63).
 - Settings do not follow the owner to another phone.
 - Unverified: real phones, Windows, and Serve's headers on the owner's tailnet.
+
+## Update (2026-12-26)
+
+The greeting and the drawing of a window are gone: the owner had no use for them.

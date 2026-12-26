@@ -1,6 +1,6 @@
 # 0012. Build our own UI over the OpenClaw gateway; one north-star metric
 
-- Status: **Superseded** (2026-12-19). The metric was replaced by [0013](0013-reliability-first-and-delivery-metric.md); the UI scope was replaced by [0017](0017-zero-based-2027-strategy.md): a themed OpenClaw chat UI plus our own small phone panel (April to June), and the full custom chat UI is reconsidered at the Q2 review.
+- Status: **Superseded** (2026-12-19). The metric was replaced by [0013](0013-reliability-first-and-delivery-metric.md); the UI scope was replaced by [0017](0017-zero-based-2027-strategy.md): a themed OpenClaw chat UI plus our own small phone panel (April to June), and the full custom chat UI is reconsidered at the Q2 review. Parts have since returned by their own decisions: chat in the panel ([0025](0025-chat-inside-the-phone-panel.md)), spaces and cards ([0027](0027-one-stream-per-space-short-sessions-behind.md)).
 - Kept for history. The plan below is not current.
 
 ## Context
