@@ -52,6 +52,11 @@ def agents(a: dict) -> list[str]:
     return ["main", *(["private"] if a["private"] else [])]
 
 
+def private_goes(a: dict) -> bool:
+    """Private conversations are deleted: only when the owner said so."""
+    return bool(a["private"] and a["private_expire"])
+
+
 def secretary(a: dict, at: Layout) -> dict:
     data = at.data
     return {
@@ -91,7 +96,8 @@ def secretary(a: dict, at: Layout) -> dict:
             "ntfy_message": "點開看",
         },
         "prep": {"prep_enabled": prep(a), "prep_agent": "prep" if prep(a) else ""},
-        "private": {"private_keep_days": 30 if a["private"] else 0},
+        # Not written otherwise: a limit that the owner set by hand stays.
+        "private": {"private_keep_days": 30} if private_goes(a) else {},
         "persona": {"theme": a["theme"], "owner_title": a["owner_title"]},
         "persona.names": {"chief_of_staff": a["assistant_name"]} if a["assistant_name"] else {},
         "panel": {
@@ -157,6 +163,8 @@ def openclaw(a: dict, at: Layout, python: str) -> dict:
         del entries["private"]
     elif not a["private_fallback"]:
         entries["private"]["model"] = {"fallbacks": []}
+    if not private_goes(a):  # empty, so that taking it back removes only these two
+        out["session"] = {"maintenance": {"coldStorage": {}}}
     if prep(a):
         entries["prep"] = {
             "workspace": str(at.workspace("prep")),

@@ -57,10 +57,13 @@ python -m ai_workbench.scopes audit --openclaw D:\AI_Workbench\runtime\node\open
 
 ADR 0008：最後一次用過 30 天後刪掉，也可以馬上刪（#154）。OpenClaw 沒有只給一個代理的設定，`pruneAfter` 只是收起來、不是刪，所以由祕書的背景程序每天問一次 Gateway、刪掉過期的。
 
-1. `openclaw.json`：`session.maintenance.resetArchiveRetention = "10m"`。OpenClaw 刪對話時會留一份壓縮備份，這個設定讓它 10 分鐘後消失。它管所有代理，所以一般對話刪了之後也只能在 10 分鐘內救回來。
+1. `openclaw.json` 的 `session.maintenance`，兩個都管所有代理：
+   - `resetArchiveRetention = "10m"`。OpenClaw 刪對話時會留一份壓縮備份，這個設定讓它 10 分鐘後消失。一般對話刪了之後也只能在 10 分鐘內救回來。
+   - `coldStorage.enabled = false`。OpenClaw 預設把 30 天沒用的對話收進壓縮檔（`agents/<代理>/sessions/cold/`），而且連對話刪了也不清那些檔案。關掉只是不再收新的，資料庫會大一點。以前收的，祕書每天會刪掉「私密、OpenClaw 的資料庫已經不用」的那些；一小時內的新檔留到下一次。
 2. `secretary.toml`：`[private] private_keep_days = 30`（預設 0，不刪）。**第一次打開會把已經過期的一次刪完，不能復原**，先用 `secretary private list` 看。
 3. 馬上刪：`secretary private forget <哪一段>`，或 `--all`。
-4. `python -m ai_workbench.scopes audit --secretary <secretary.toml>` 會說哪一個還沒設。連續 3 天清不掉，小窗的「外面的事」會說。
+4. 用安裝程式的人：設定頁的「私密對話 30 天沒用就刪掉」，預設關著，打開就是上面 1 和 2。自己寫進 `secretary.toml` 的天數不會被改掉。
+5. `python -m ai_workbench.scopes audit --secretary <secretary.toml>` 會說哪一個還沒設。連續 3 天清不掉，小窗的「外面的事」會說。
 
 這些只處理鍵和時間，不讀、不印對話內容。
 
@@ -80,7 +83,7 @@ ADR 0008：最後一次用過 30 天後刪掉，也可以馬上刪（#154）。O
 | `audit --openclaw` 讀得到真實設定 | 已實跑 | 對同一個安裝跑，只回報 `commands` 警告 |
 | 每條洩漏路徑都會被抓到（含上層資料夾、相對路徑、`agents.defaults`） | 已測 | `tests/test_scopes.py` |
 | 不變量「私密不會流到一般」：一般讀不到私密（extraPaths、sessions、檔案工具）＋私密寫不到一般（`private-writes`）＋程式只有 `move` 會寫記憶且只從一般搬到私密 | 已測（性質測試） | `tests/test_scopes_invariant.py`：隨機產生 Windows／POSIX 工作區，`render` 的設定一律零錯誤；一般或全域記憶路徑指到私密（本身、子資料夾、上層、`..` 相對路徑）一律報錯 |
-| 過期和馬上刪的私密對話真的不見，一般的不受影響 | 已實跑（雲端，OpenClaw 2026.12.10、假的模型） | `scripts/e2e_private_chats.py` 在每個資料表和檔案裡找那個字；筆電上還沒打開 |
+| 過期和馬上刪的私密對話真的不見，一般的不受影響 | 已實跑（雲端，OpenClaw 2026.12.10、假的模型） | `scripts/e2e_private_chats.py` 在每個資料表、檔案和解開的壓縮檔裡找那個字，也試了已經收進壓縮檔的對話；筆電上還沒打開 |
 | 獨立審查 | 已做 | 不帶脈絡的 code-review 代理找到 10 項，全部修正並加測試（見 PR） |
 | 向量搜尋（embeddings）也隔離 | 未實跑 | 雲端沒有向量服務，只驗證了關鍵字搜尋；索引是每個代理各一份，私密選擇關鍵字搜尋所以不受影響 |
 | 一般對話真的無法用 session 工具讀私密對話 | 未實跑 | 依官方文件設定 `visibility: "agent"`；要在筆電開兩個對話實測 |

@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shutil
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import threading
@@ -33,6 +35,8 @@ from ai_workbench.secretary.config import SecretaryConfig
 # Pieces of the word index that SQLite has not tidied up yet: single words without order,
 # marked as deleted. OpenClaw does not find them; see docs/private-general.md.
 INDEX_LEFTOVERS = "session_transcript_fts_data"
+UNPACK = "process.stdout.write(require('zlib').zstdDecompressSync(require('fs').readFileSync(0)))"
+COLD = "agent:private:panel-cold"
 
 
 def tables(root: Path, word: str) -> list[str]:
@@ -55,6 +59,54 @@ def tables(root: Path, word: str) -> list[str]:
         if f.is_file() and ".sqlite" not in f.name and word.encode() in f.read_bytes():
             found.append(f.name)
     return found
+
+
+def packed(root: Path, node: str, word: str) -> list[str]:
+    """Compressed files with a word in them."""
+    found = []
+    for f in (root / "state").rglob("*.zst"):
+        argv = [node, "-e", UNPACK]
+        res = subprocess.run(argv, input=f.read_bytes(), capture_output=True, check=True)  # noqa: S603
+        if word.encode() in res.stdout:
+            found.append(f.name)
+    return found
+
+
+def make_old(root: Path, days: int) -> None:
+    """Moves every private conversation back in time, while OpenClaw is stopped."""
+    at = int((time.time() - days * 86400) * 1000)
+    [db] = (root / "state" / "agents" / "private").rglob("openclaw-agent.sqlite")
+    con = sqlite3.connect(db)
+    for table in ("session_nodes", "session_windows", "transcript_events"):
+        for _, column, kind, *_ in con.execute(f"pragma table_info({table})").fetchall():
+            if kind == "INTEGER" and column.endswith("_at"):
+                con.execute(f"update {table} set {column} = ? where {column} > 1", (at,))  # noqa: S608
+    for key, entry in con.execute("select session_key, entry_json from session_nodes").fetchall():
+        entry = re.sub(r"\b1[78]\d{11}\b", str(at), entry)
+        con.execute("update session_nodes set entry_json = ? where session_key = ?", (entry, key))
+    con.commit()
+    con.close()
+
+
+def cold_checks(cfg: SecretaryConfig, root: Path, node: str):
+    """What OpenClaw packed into files before the limit was switched on."""
+    end = time.monotonic() + 150
+    while not packed(root, node, "zebracold") and time.monotonic() < end:
+        time.sleep(5)
+    yield "OpenClaw packed the old one", bool(packed(root, node, "zebracold")), ""
+    with chat._gateway(cfg, STOP, 90.0) as gw:
+        later = datetime.now(UTC) + timedelta(hours=2)
+        left = private_chats.sweep(gw.call, cfg, later)
+        yield "its file stays with it", not left and bool(packed(root, node, "zebracold")), ""
+        got = private_chats.expire(gw.call, cfg, datetime.now(UTC))
+        left = private_chats.sweep(gw.call, cfg, later)
+        cold = list((root / "state/agents/private/sessions/cold").iterdir())
+        yield "and goes with it", got[0] >= 1 and not left and not cold, f"{got} {cold}"
+    end = time.monotonic() + 180
+    while packed(root, node, "zebracold") and time.monotonic() < end:
+        time.sleep(5)
+    left = packed(root, node, "zebracold") + tables(root, "zebracold")
+    yield "nothing is left anywhere", not left, str(left)
 
 
 def copies(root: Path) -> int:
@@ -103,9 +155,10 @@ def checks(cfg: SecretaryConfig, root: Path):
         left = {w: tables(root, w) for w in ("zebramain", "zebratwo")}
         yield "31 days later the rest is gone", got == (2, 0) and not any(left.values()), str(left)
         yield "the general one is untouched", bool(tables(root, "zebrageneral")), ""
-        got = private_chats.expire(gw.call, cfg, now + timedelta(days=30, hours=23))
-        yield "an emptied main one is left alone", got[0] == 0, str(got)
+        got = private_chats.expire(gw.call, cfg, now + timedelta(days=62))
+        yield "an emptied main one is left alone", got == (0, 0), str(got)
         say("agent:private:main", "zebraagain")
+        say(COLD, "zebracold")  # for cold_checks; the connection does not outlive the wait below
         yield "and can be used again", bool(tables(root, "zebraagain")), ""
         end = time.monotonic() + 180
         while copies(root) and time.monotonic() < end:
@@ -134,6 +187,13 @@ def main() -> int:
             lab.config.write_text(json.dumps(data), encoding="utf-8")
             lab.start(args.start_wait)
             for name, ok, detail in checks(cfg, Path(tmp)):
+                failed += not ok
+                print(f"{'ok  ' if ok else 'FAIL'} {name}: {detail}", flush=True)
+            lab.gateway.terminate()
+            lab.gateway.wait()
+            make_old(Path(tmp), 40)
+            lab.start(args.start_wait)
+            for name, ok, detail in cold_checks(cfg, Path(tmp), args.node):
                 failed += not ok
                 print(f"{'ok  ' if ok else 'FAIL'} {name}: {detail}", flush=True)
         finally:

@@ -2,7 +2,9 @@
 words are really gone from OpenClaw is checked by scripts/e2e_private_chats.py."""
 
 import json
-from contextlib import contextmanager
+import os
+import sqlite3
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -21,7 +23,8 @@ NOW = datetime(2026, 12, 26, 4, 0, tzinfo=UTC)
 
 def row(key, days, **more):
     at = (NOW - timedelta(days=days)).timestamp() * 1000
-    return {"key": key, "sessionId": f"id-{key}", "lastActivityAt": at, "createdAt": at} | more
+    times = {"lastActivityAt": at, "createdAt": at, "updatedAt": int(at)}
+    return {"key": key, "sessionId": f"id-{key}"} | times | more
 
 
 class OpenClaw:
@@ -29,16 +32,19 @@ class OpenClaw:
 
     def __init__(self, *live, archived=(), stuck=()):
         self.lists = {False: list(live), True: list(archived)}
-        self.stuck, self.done = stuck, []
+        self.stuck, self.done, self.asked = stuck, [], []
+        self.path = ""
 
     def call(self, method, params):
         if method == "sessions.list":
             rows = self.lists[params["archived"]]
-            return {"sessions": rows[params["offset"] : params["offset"] + params["limit"]]}
+            page = rows[params["offset"] : params["offset"] + params["limit"]]
+            return {"sessions": page, "path": self.path}
         key = params.get("key") or params["sessionKey"]
         if key in self.stuck:
             raise Refused({"code": "INVALID_REQUEST"})
         self.done.append((method, key))
+        self.asked.append(params)
         return {"ok": True}
 
 
@@ -64,8 +70,9 @@ def test_only_private_ones_past_the_limit_go(cfg):
 
 def test_an_old_conversation_that_is_still_used_stays_and_so_does_one_without_a_time(cfg):
     used = row("agent:private:a", 90, lastInteractionAt=NOW.timestamp() * 1000)
-    unknown = {"key": "agent:private:b", "sessionId": "b"}
-    claw = OpenClaw(used, unknown)
+    unknown = {"key": "agent:private:b", "sessionId": "b", "createdAt": 1.6e12}
+    changed = unknown | {"key": "agent:private:c", "updatedAt": NOW.timestamp() * 1000}
+    claw = OpenClaw(used, unknown, changed)
     assert private_chats.expire(claw.call, cfg, NOW) == (0, 0) and claw.done == []
 
 
@@ -75,6 +82,76 @@ def test_the_main_one_is_emptied_because_openclaw_does_not_delete_it(cfg):
     assert [m for m, _ in claw.done] == ["chat.inject", "sessions.compact"]
     claw = OpenClaw(row("agent:private:main", 31, hasMessages=False))
     assert private_chats.expire(claw.call, cfg, NOW) == (0, 0)
+
+
+def test_one_that_is_used_again_meanwhile_stays(cfg):
+    claw = OpenClaw(row("agent:private:a", 31), row("agent:private:main", 31))
+
+    def call(method, params):
+        got = claw.call(method, params)
+        if method == "sessions.list" and params["archived"]:  # right after the list was read
+            claw.lists[False][1] = row("agent:private:main", 0)
+        return got
+
+    assert private_chats.expire(call, cfg, NOW) == (1, 0)
+    assert claw.done == [("sessions.delete", "agent:private:a")]
+    # OpenClaw itself compares this one
+    assert claw.asked[0]["expectedSessionUpdatedAt"] == row("agent:private:a", 31)["updatedAt"]
+
+
+@pytest.fixture
+def packed(tmp_path):
+    """OpenClaw's folder of the private agent, with one packed conversation it still has."""
+    home = tmp_path / "agents" / "private"
+    (home / "agent").mkdir(parents=True)
+    (home / "sessions" / "cold").mkdir(parents=True)
+    db = home / "agent" / "openclaw-agent.sqlite"
+    with closing(sqlite3.connect(db)) as con, con:
+        con.execute("create table session_transcript_cold_archives (archive_name text)")
+        con.execute("create table session_transcript_cold_archive_chunks (archive_name text)")
+        con.execute("insert into session_transcript_cold_archives values (?)", (name("a"),))
+        con.execute("insert into session_transcript_cold_archive_chunks values (?)", (name("b"),))
+    return db
+
+
+def name(letter):
+    return letter * 64 + ".jsonl.zst"
+
+
+def pack(db, file, hours):
+    path = db.parents[1] / "sessions" / "cold" / file
+    path.write_bytes(b"x")
+    at = (NOW - timedelta(hours=hours)).timestamp()
+    os.utime(path, (at, at))
+    return path
+
+
+def test_packed_files_of_deleted_conversations_go(cfg, packed):
+    claw = OpenClaw()
+    claw.path = str(packed)
+    kept = [pack(packed, name("a"), 99), pack(packed, name("b"), 99), pack(packed, "notes", 99)]
+    gone, new = pack(packed, name("c"), 99), pack(packed, name("d"), 0.5)
+    assert private_chats.sweep(claw.call, cfg, NOW) == 1  # the new one waits
+    assert all(f.exists() for f in [*kept, new]) and not gone.exists()
+
+
+@pytest.mark.parametrize("path", ["", "/x/agents/main/agent/openclaw-agent.sqlite", "(multiple)"])
+def test_no_packed_file_goes_when_the_folder_is_not_the_private_one(cfg, path):
+    claw = OpenClaw()
+    claw.path = path
+    with pytest.raises(private_chats.PrivateChatsError):
+        private_chats.sweep(claw.call, cfg, NOW)
+
+
+def test_no_packed_file_goes_when_the_database_cannot_tell(cfg, packed):
+    claw = OpenClaw()
+    claw.path = str(packed)
+    file = pack(packed, name("c"), 99)
+    with closing(sqlite3.connect(packed)) as con, con:
+        con.execute("drop table session_transcript_cold_archives")
+    with pytest.raises(private_chats.PrivateChatsError):
+        private_chats.sweep(claw.call, cfg, NOW)
+    assert file.exists()
 
 
 def test_one_that_cannot_go_does_not_stop_the_others(cfg):
@@ -121,8 +198,9 @@ class Clock:
 
 
 @pytest.fixture
-def claw(monkeypatch):
+def claw(monkeypatch, packed):
     it = OpenClaw(row("agent:private:a", 40))
+    it.path = str(packed)
 
     @contextmanager
     def connect(cfg, scopes, wait_s):
@@ -171,9 +249,10 @@ def test_the_audit_says_when_no_limit_is_set(tmp_path, capsys):
     assert "retention" not in rules
     assert "retention" in [f.rule for f in audit(ours, keep_days=0)]
     del ours["session"]
-    assert "retention" in [f.rule for f in audit(ours, keep_days=30)]
+    assert [f.rule for f in audit(ours, keep_days=30)].count("retention") == 2
+    assert "retention" not in [f.rule for f in audit(ours)]  # no limit is known
     live, toml = tmp_path / "live.json", tmp_path / "s.toml"
     live.write_text(json.dumps(ours), encoding="utf-8")
-    toml.write_text("[private]\nprivate_keep_days = 0\n", encoding="utf-8")
+    toml.write_text("[private]\nprivate_keep_days = 30\n", encoding="utf-8")
     scopes_main(["audit", "--from-json", str(live), "--secretary", str(toml)])
     assert capsys.readouterr().out.count("retention") == 2

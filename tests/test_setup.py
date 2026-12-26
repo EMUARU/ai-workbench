@@ -247,6 +247,30 @@ def test_private_talk_changes_vendor_only_when_asked(tmp_path):
     assert "model" not in private(private_fallback=True)
 
 
+def test_private_talk_is_deleted_only_when_asked_and_a_limit_set_by_hand_stays(tmp_path):
+    """#154: running the installer again must not start to delete anything."""
+    c = ctx(tmp_path)
+    steps._settings(c)
+    assert load_secretary(c.at.secretary_toml).private_keep_days == 0
+    text = c.at.secretary_toml.read_text("utf-8")
+    text = text.replace("[private]\n", "") + "\n[private]\nprivate_keep_days = 90\n"
+    c.at.secretary_toml.write_text(text, "utf-8")
+    steps._settings(c)
+    assert load_secretary(c.at.secretary_toml).private_keep_days == 90
+
+    off = render.openclaw(c.a, c.at, "p")
+    mine = {"session": {"maintenance": {"resetArchiveRetention": "9d", "mode": "warn"}}}
+    assert _merge(mine, render.patch({}, off))["session"]["maintenance"] == {
+        "resetArchiveRetention": "9d", "mode": "warn", "coldStorage": {}
+    }  # fmt: skip
+    on = render.openclaw(ctx(tmp_path, private_expire=True).a, c.at, "p")
+    assert not [f for f in audit(on, keep_days=30) if f.rule == "retention"]
+    back = _merge(_merge(mine, render.patch(off, on)), render.patch(on, off))
+    assert back["session"]["maintenance"] == {"mode": "warn", "coldStorage": {}}
+    alone = render.secretary(ctx(tmp_path, private=False, private_expire=True).a, c.at)
+    assert alone["private"] == {}
+
+
 _json = st.recursive(
     st.one_of(st.booleans(), st.integers(0, 3), st.lists(st.integers(0, 3), max_size=2)),
     lambda inner: st.dictionaries(st.sampled_from("abc"), inner, max_size=3),

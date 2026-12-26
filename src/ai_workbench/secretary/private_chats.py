@@ -8,6 +8,9 @@ conversations were last used before the limit, and deletes those. Seen on 2026.1
 - ``sessions.delete`` removes the words and their search rows, and leaves a compressed copy
   that goes after ``session.maintenance.resetArchiveRetention``; ``scopes audit`` checks it.
 - An agent's main conversation cannot be deleted. It is emptied instead.
+- ``session.maintenance.coldStorage`` (on unless switched off) packs what nobody used for 30
+  days into files, and OpenClaw never removes those, not even with the conversation.
+  ``sweep`` removes the ones that OpenClaw's database no longer points to.
 - What was there before a ``/new`` or ``/reset`` is out of reach of both.
 
 No text of a conversation is read, logged or written here: only keys and times.
@@ -18,7 +21,9 @@ from __future__ import annotations
 import json
 import os
 import re
+import sqlite3
 from collections.abc import Callable
+from contextlib import closing
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -31,6 +36,8 @@ FILE = "private-chats.json"
 CLEARED = "（以前的對話已刪除）"
 STALE_DAYS = 3
 PAGE = 200
+PACKED = re.compile(r"[a-f0-9]{64}\.jsonl\.zst")
+NEW_FILE_S = 3600  # OpenClaw writes a packed file before its database points to it
 Call = Callable[[str, dict[str, Any]], dict]
 
 
@@ -57,9 +64,11 @@ def keep_days(cfg: SecretaryConfig) -> float:
 
 def _used(row: dict) -> float | None:
     """When it was last used, in ms. None: it cannot be told, so it is not called old."""
-    times = [row.get(k) for k in ("lastInteractionAt", "lastActivityAt", "createdAt")]
-    times = [t for t in times if type(t) in (int, float) and t > 0]
-    return max(times) if times else None
+    for keys in (("lastInteractionAt", "lastActivityAt"), ("updatedAt",)):
+        times = [t for t in map(row.get, keys) if type(t) in (int, float) and t > 0]
+        if times:
+            return max(times)
+    return None
 
 
 def rows(call: Call, agent: str) -> list[dict]:
@@ -83,8 +92,9 @@ def rows(call: Call, agent: str) -> list[dict]:
     return sorted(found.values(), key=lambda r: _used(r) or float("inf"))
 
 
-def forget(call: Call, agent: str, row: dict) -> None:
-    """Deletes one conversation; the main one is emptied."""
+def forget(call: Call, agent: str, row: dict, unchanged: bool = False) -> None:
+    """Deletes one conversation; the main one is emptied. ``unchanged``: OpenClaw refuses
+    when it was used since ``row`` was read."""
     key = row["key"]
     if key == f"agent:{agent}:main":
         call("chat.inject", {"sessionKey": key, "message": CLEARED})
@@ -93,6 +103,8 @@ def forget(call: Call, agent: str, row: dict) -> None:
     ask = {"key": key, "agentId": agent, "deleteTranscript": True}
     if isinstance(row.get("sessionId"), str):  # not one that was started anew meanwhile
         ask["expectedSessionId"] = row["sessionId"]
+        if unchanged and type(row.get("updatedAt")) is int:
+            ask["expectedSessionUpdatedAt"] = row["updatedAt"]
     call("sessions.delete", ask)
 
 
@@ -115,7 +127,11 @@ def expire(call: Call, cfg: SecretaryConfig, now: datetime) -> tuple[int, int]:
         if _empty(row):
             continue
         try:
-            forget(call, agent, row)
+            if row["key"] == f"agent:{agent}:main":  # emptying has no such condition
+                again = {r["key"]: r for r in rows(call, agent)}.get(row["key"])
+                if again is None or _used(again) != _used(row):
+                    continue
+            forget(call, agent, row, unchanged=True)
             gone += 1
         except GatewayError:  # in use, or changed meanwhile: the next day tries again
             failed += 1
@@ -135,6 +151,45 @@ def forget_now(call: Call, cfg: SecretaryConfig, key: str = "") -> int:
             left = len(found) - n
             raise PrivateChatsError(f"刪了 {n} 段，還有 {left} 段沒刪掉（{exc}）") from None
     return len(found)
+
+
+def sweep(call: Call, cfg: SecretaryConfig, now: datetime) -> int:
+    """Removes the packed files of private conversations that are gone (see the top).
+    How many are still there: too new to be sure about, or in use."""
+    agent = _agent(cfg)
+    got = call("sessions.list", {"agentId": agent, "archived": False, "limit": 1, "offset": 0})
+    db = Path(str(got.get("path") or ""))
+    if db.name != "openclaw-agent.sqlite" or db.parts[-4:-1] != ("agents", agent, "agent"):
+        raise PrivateChatsError("找不到 OpenClaw 放私密對話的資料夾，不確定壓縮檔有沒有清掉")
+    folder = db.parents[1] / "sessions" / "cold"
+    try:
+        files = [f for f in folder.iterdir() if PACKED.fullmatch(f.name) and not f.is_symlink()]
+        if not files:
+            return 0
+        with closing(sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True, timeout=10)) as con:
+            wanted = {
+                name
+                for (name,) in con.execute(
+                    "select archive_name from session_transcript_cold_archives union "
+                    "select archive_name from session_transcript_cold_archive_chunks"
+                )
+            }
+    except FileNotFoundError:  # nothing was ever packed
+        return 0
+    except (OSError, sqlite3.Error) as exc:
+        raise PrivateChatsError(f"讀不到 OpenClaw 的壓縮檔（{type(exc).__name__}）") from None
+    left = 0
+    for f in files:
+        if f.name in wanted:
+            continue
+        try:
+            if now.timestamp() - f.stat().st_mtime < NEW_FILE_S:
+                left += 1
+            else:
+                f.unlink()
+        except OSError:
+            left += 1
+    return left
 
 
 # --- once a day --------------------------------------------------------------------------

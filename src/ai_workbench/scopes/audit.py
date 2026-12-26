@@ -214,10 +214,17 @@ def audit(
     if keep_days is not None and not keep_days:
         detail = "private conversations are kept for good: set private_keep_days (secretary.toml)"
         out.append(Finding("warn", "retention", detail))
-    if not _get(cfg, "session", "maintenance", "resetArchiveRetention"):
+    kept = _get(cfg, "session", "maintenance", default={}) or {}
+    if keep_days and not kept.get("resetArchiveRetention"):
         detail = (
             "OpenClaw keeps a copy of every deleted conversation: "
             'set session.maintenance.resetArchiveRetention, e.g. "10m"'
+        )
+        out.append(Finding("warn", "retention", detail))
+    if keep_days and _get(kept, "coldStorage", "enabled") is not False:
+        detail = (
+            "OpenClaw packs old conversations into files it never deletes: "
+            "set session.maintenance.coldStorage.enabled = false"
         )
         out.append(Finding("warn", "retention", detail))
 

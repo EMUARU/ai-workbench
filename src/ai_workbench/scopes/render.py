@@ -59,6 +59,11 @@ def render(
             },
         },
         # What OpenClaw keeps of a deleted conversation (#154); it has no setting per agent.
-        "session": {"maintenance": {"resetArchiveRetention": ARCHIVE_KEPT}},
+        "session": {
+            "maintenance": {
+                "resetArchiveRetention": ARCHIVE_KEPT,
+                "coldStorage": {"enabled": False},
+            }
+        },
         "tools": {"sessions": {"visibility": "agent"}, "agentToAgent": {"enabled": False}},
     }
