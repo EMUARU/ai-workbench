@@ -23,6 +23,8 @@ def cfg(tmp_path):
 def test_a_sentence_is_pinned_once_shown_and_taken_down(cfg):
     for _ in range(2):  # the phone may send it again
         assert pins.change(cfg, SAID, NOW) == {"id": SAID["id"]}
+    again = SAID | {"id": "b1" * 16}  # the answer was lost and the owner tapped again
+    assert pins.change(cfg, again, NOW) == {"id": SAID["id"]}
     pins.change(cfg, SAID | {"id": "a0" * 16, "text": "b", "card": "", "session": ""}, NOW)
     seen = view.snapshot(cfg, NOW)["pins"]
     assert seen["ok"] and [p["text"] for p in seen["items"]] == ["b", "山腳那間 8 分鐘"]
@@ -49,7 +51,7 @@ def test_what_makes_no_sense_is_not_kept(cfg, odd):
 def test_no_more_than_the_page_shows(cfg):
     assert pins.MOST == view.MAX_ITEMS
     for n in range(pins.MOST):
-        pins.change(cfg, SAID | {"id": f"{n:032x}"}, NOW)
+        pins.change(cfg, SAID | {"id": f"{n:032x}", "text": f"{n}"}, NOW)
     with pytest.raises(chat.ChatError, match="full"):
         pins.change(cfg, SAID, NOW)
 

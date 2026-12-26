@@ -57,8 +57,12 @@ def change(cfg: SecretaryConfig, body: object, now: datetime) -> dict:
         rows = _read(path)
         kept = [r for r in rows if r["id"] != pid]
         if new:
+            # Sent again, also as a new one: the answer to the first may have been lost.
+            same = ("card", "message", "text")
+            if old := next((r for r in rows if all(r[k] == new[k] for k in same)), None):
+                return {"id": old["id"]}
             if len(kept) < len(rows):
-                return {"id": pid}  # sent again
+                raise chat.ChatError("bad")
             if len(rows) >= MOST:
                 raise chat.ChatError("full")
             kept.append(new)

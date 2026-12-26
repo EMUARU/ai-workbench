@@ -552,7 +552,9 @@ export function makeChat({ h, stored, store, changed, look, open, choose, pins, 
         say.textContent = "複製不了，長按那句就能選起來";
       }
     } }, "複製");
-    row.append(h("div", { class: "acts touch" }, m.id && m.at && pin, copy, say));
+    const acts = h("div", { class: "acts touch" }, m.id && m.at && pin, copy, say);
+    row.append(acts);
+    acts.scrollIntoView({ block: "nearest" });
   }
 
   /** A file the chief made: a picture to look at, anything else to save and open. */
