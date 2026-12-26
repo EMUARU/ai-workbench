@@ -146,10 +146,12 @@ def learn_phone(a: dict) -> tuple[phone.Phone, dict]:
     if not a["phone"]:
         if not a["tailscale_port"]:
             return phone.Phone(""), {}
-        if exe and not phone.stop(system, exe, a["tailscale_name"], a["tailscale_port"]):
+        if exe and not phone.stop(
+            system, exe, a["tailscale_name"], a["tailscale_port"], render.panel_url(a)
+        ):
             return phone.Phone(""), {}  # still remembered: tried again the next time
         return phone.Phone(""), {"tailscale_login": "", "tailscale_name": "", "tailscale_port": 0}
-    found = phone.look(system, exe)
+    found = phone.look(system, exe, render.panel_url(a))
     if found.state != "ready":
         return found, {}
     return found, {
@@ -170,7 +172,8 @@ def load(at: Layout) -> dict:
 def prepare(at: Layout, given: dict) -> dict:
     """The saved answers with ``given`` over them, complete, checked and saved again."""
     a = answers.complete(load(at) | given)
-    a["port"] = a["port"] or steps.free_port()
+    a["port"] = a["port"] or steps.free_port(steps.FIRST_PORT, steps.PORT_STEP)
+    a["panel_port"] = a["panel_port"] or steps.free_port(steps.PANEL_PORT)
     answers.save(answers_file(at), a)
     return a
 
@@ -366,7 +369,7 @@ def state(at: Layout, work: Work) -> dict:
             "code": qr.matrix(render.phone_url(a)) if render.phone_url(a) else [],
         },
         "topic_code": qr.matrix(topic) if topic else [],
-        "panel": "http://localhost:8765/",
+        "panel": f"http://localhost:{a['panel_port']}/",
         "topic": topic,
         "folder": str(at.root),
     }

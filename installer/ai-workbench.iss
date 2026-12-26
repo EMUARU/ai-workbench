@@ -78,7 +78,7 @@ Type: filesandordirs; Name: "{app}\app\python\Lib\site-packages"
 
 [Icons]
 Name: "{autoprograms}\{#Page}"; Filename: "{app}\app\python\pythonw.exe"; Parameters: "-m ai_workbench.setup --root ""{app}"" wizard"; WorkingDir: "{app}"; IconFilename: "{app}\app\app.ico"
-Name: "{autoprograms}\{#Name}"; Filename: "http://localhost:8765/"; IconFilename: "{app}\app\app.ico"
+Name: "{autoprograms}\{#Name}"; Filename: "{app}\app\python\pythonw.exe"; Parameters: "-m ai_workbench.setup --root ""{app}"" open"; WorkingDir: "{app}"; IconFilename: "{app}\app\app.ico"
 
 [Run]
 Filename: "{app}\app\python\pythonw.exe"; Parameters: "-m ai_workbench.setup --root ""{app}"" wizard"; WorkingDir: "{app}"; Description: "打開設定頁"; Flags: postinstall nowait skipifsilent

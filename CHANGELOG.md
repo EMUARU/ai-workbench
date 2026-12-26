@@ -101,6 +101,7 @@
 - Windows 安裝檔（Inno Setup，只裝在自己的帳號，不用系統管理員，還沒簽章）。設定頁多了手機連線（帶著接 Tailscale，掃 QR code 打開小窗；別人設好的網址不動）、主動準備和 GitHub。準備代理在自己的 OpenClaw profile 裡也能檢查（ADR 0033）。
 - 聽寫放進安裝：設定頁打開「用說的（聽寫）」，就裝好在這台電腦上跑的 Breeze-ASR-25，聲音不出電腦（`ai_workbench/voice/`）。下載斷線會從斷的地方接著下載。
 - Linux 的 `install.sh`，沒有螢幕的雲端主機也能用（設定頁用 `ssh -L` 打開，沒人登入也會跑）。發版時會把 Windows 安裝檔、`install.sh` 和雜湊一起放上下載頁。
+- 安裝檔裝的這一套可以和同一台電腦上的另一套並存：小窗的連接埠被用掉時自己換一個，開始功能表的「AI Workbench」會開對的那個，沒在跑時改開設定頁。
 
 ### Fixed
 

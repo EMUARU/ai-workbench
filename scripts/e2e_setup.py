@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import socket
 import subprocess
 import sys
 import time
@@ -94,6 +95,8 @@ def main() -> None:
     theirs.mkdir(exist_ok=True)
     (theirs / "openclaw.json").write_text('{"gateway": {"port": 18789}}', "utf-8")
     before = tree(theirs)
+    # and somebody else's panel, which keeps its address
+    other = socket.create_server(("127.0.0.1", 8765))
     asked = at.root / "asked.json"
 
     def apply(**given: object) -> int:
@@ -126,7 +129,11 @@ def main() -> None:
         check(f"plugin {name} is on", plugins[name]["enabled"])
     jobs = json.dumps(openclaw("automations", "list", "--all"), ensure_ascii=False)
     check("three reports are planned", jobs.count('"name": "祕書：') == 3)
-    with urllib.request.urlopen("http://127.0.0.1:8765/", timeout=10) as page:
+    saved = json.loads((at.config / "answers.json").read_text("utf-8"))
+    panel = f"http://127.0.0.1:{saved['panel_port']}/"
+    check("the panel left the taken port alone", saved["panel_port"] != 8765)
+    other.close()
+    with urllib.request.urlopen(panel, timeout=10) as page:
         check("the panel opens", page.status == 200)
     doctor = [sys.executable, "-m", "ai_workbench.doctor", "check", "--config"]
     check("doctor finds nothing", subprocess.call([*doctor, str(at.doctor_toml)]) == 0)  # noqa: S603

@@ -37,6 +37,8 @@ from ai_workbench.voice import ear
 NEED_GB = 3.0
 VOICE_GB = 4.0
 FIRST_PORT = 18789
+PORT_STEP = 200  # OpenClaw also uses ports up to ~110 above its own; another one may run here
+PANEL_PORT = 8765
 START_S = 600.0  # a slow disk, the first time
 PLUGINS = ("card-page", "facts", "per-turn-router")
 RULES = (
@@ -586,8 +588,8 @@ def _write_rules(c: Ctx) -> None:
 # --- running ------------------------------------------------------------------------------
 
 
-def free_port(first: int = FIRST_PORT) -> int:
-    for port in range(first, first + 200):
+def free_port(first: int, step: int = 1) -> int:
+    for port in range(first, first + 100 * step, step):
         with socket.socket() as s:
             try:
                 s.bind(("127.0.0.1", port))

@@ -4,6 +4,7 @@ wizard [--no-browser] [--port N]   the setup page in the browser
 apply [--answers FILE]   do everything that is not done yet; FILE: {"claude": true, ...}
 questions                every question with its default, as JSON
 connect chatgpt|claude|phone|github   the vendor's own sign-in, in this window
+open                     the chief in the browser
 start                    the background programs, until they are asked to stop
 stop                     stop them and close our windows; 3: something is still running
 remove                   stop and unregister everything; settings and memory stay
@@ -20,6 +21,7 @@ import os
 import subprocess
 import sys
 import webbrowser
+from functools import partial
 from pathlib import Path
 
 from ai_workbench import vendors
@@ -34,9 +36,6 @@ RUNNING = 3  # the Windows installer waits for the owner then; any other failure
 PAGE_PORT = 8766  # for a computer without a screen, so that the ssh line can be typed ahead
 
 
-PANEL = 8765
-
-
 def _after_logout() -> None:
     if service.stops_at_logout():
         print(
@@ -45,12 +44,13 @@ def _after_logout() -> None:
         )
 
 
-def _elsewhere(url: str) -> None:
+def _elsewhere(at: Layout, url: str) -> None:
+    panel = server.load(at)["panel_port"] or steps.PANEL_PORT
     port = url.rsplit(":", 1)[1].split("/")[0]
     print(
         f"設定頁：{url}\n\n這台電腦沒有螢幕的話，在你自己的電腦上執行下面這行，"
         f"留著它，再用瀏覽器打開上面的網址：\n"
-        f"  ssh -L {port}:127.0.0.1:{port} -L {PANEL}:127.0.0.1:{PANEL} <這台電腦>\n\n"
+        f"  ssh -L {port}:127.0.0.1:{port} -L {panel}:127.0.0.1:{panel} <這台電腦>\n\n"
         "之後要在自己的電腦上打開總管，也是用這一行。設定完按 Ctrl+C 結束，背景程式會繼續跑。",
         flush=True,
     )
@@ -140,6 +140,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("connect").add_argument(
         "vendor", choices=["chatgpt", "claude", "phone", "github"]
     )
+    sub.add_parser("open")
     sub.add_parser("start")
     sub.add_parser("stop")
     sub.add_parser("remove")
@@ -160,13 +161,20 @@ def main(argv: list[str] | None = None) -> int:
                 server.wizard(at, webbrowser.open, port=args.port)
                 return 0
             # it takes a while to get there from another computer
-            server.wizard(at, _elsewhere, idle_s=3600, port=args.port or PAGE_PORT)
+            server.wizard(at, partial(_elsewhere, at), idle_s=3600, port=args.port or PAGE_PORT)
             print("設定頁關了。要再打開，就再執行一次", flush=True)
             _after_logout()
             return 0
         if args.command == "connect":
             with service.window(at):
                 return _connect(at, args.vendor)
+        if args.command == "open":
+            port = server.load(at)["panel_port"]
+            if port and service.running(at):
+                webbrowser.open(f"http://localhost:{port}/")
+            else:  # not set up yet, or stopped: the setup page does both
+                server.wizard(at, webbrowser.open)
+            return 0
         if args.command == "start":
             os.environ.update(steps.environment(at))
             keep = service.end_together()  # noqa: F841

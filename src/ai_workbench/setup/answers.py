@@ -103,6 +103,7 @@ LEARNT = {
     "tailscale_port": 0,
     "ntfy_topic": "",
     "port": 0,
+    "panel_port": 0,
 }
 
 
