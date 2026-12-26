@@ -47,5 +47,6 @@ The owner chose between two ways of going beyond Orca: rebuild an Orca-like work
 
 - **Orca is not installed.** Claude Code and Codex have done the coding directly. The architecture pictures show Orca as planned, not running.
 - **Deferred to February**, or earlier when two coding tasks have to run side by side on the laptop. The bot week waits until the reports have become list entries (0026); a comparison with something that is being replaced says nothing.
-- Going beyond Orca (point 2) is still the measure. Dispatch by quota, blocked outward actions and separate memory exist; follow-ups and interruptions are not counted yet.
+- Going beyond Orca (point 2) is still the measure. Partly there: the chat model is chosen by quota per turn; outward actions are blocked in code for coding agents and the prep agent, but only by instruction for the chief; memory is separate. Follow-ups and interruptions are not counted yet.
 - Rewriting `skills/team-mode` (#80) waits with it. The skill is not in use.
+- The cross-vendor review noted as pending was never done. It is done before the Orca trial starts (#80).

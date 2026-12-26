@@ -28,4 +28,4 @@ Closes #
 - [ ] 測試先寫、確認失敗過；沒有為了通過而改期望值（docs/testing.md）
 - [ ] `CHANGELOG.md` 的 `Unreleased` 已加一行
 - [ ] 沒有密鑰、個人資料、OpenClaw 備份
-- [ ] 審查模型（另一家；額度不夠時寫「另一個 Claude」）：，9 項審查已逐項回覆（docs/testing.md §3）
+- [ ] 審查模型（另一家；GPT 額度不夠時寫「另一個 Claude」）：，9 項審查已逐項回覆（docs/testing.md §3）

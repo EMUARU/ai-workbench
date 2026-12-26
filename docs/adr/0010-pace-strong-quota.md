@@ -20,4 +20,4 @@ Sending work to cheaper models first and escalating on failure saves money, but 
 
 ## Update (2026-12-26)
 
-The check on real use is still open, for a plain reason: automatic dispatch to Claude has never been switched on, so pacing has had nothing to pace. It is checked in the first two weeks after that switch.
+The check on real use is still open, for a plain reason: automatic dispatch to Claude has never been switched on, so pacing has had nothing to pace. It is checked in the first two weeks after that switch (#15 in the private repo).

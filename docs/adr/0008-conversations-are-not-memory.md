@@ -26,4 +26,4 @@ Personal facts are confirmed with the owner before they go to general memory. Pr
 
 ## Update (2026-12-26)
 
-- **Not done: deleting private transcripts after 30 days.** Nothing in this repository does it, and it has not been checked whether OpenClaw is set to on the laptop. Until then, assume they are kept. It is due before the private chat opens in the panel.
+- **Not done: deleting private transcripts after 30 days.** Nothing in this repository does it, and it has not been checked whether OpenClaw is set to on the laptop. Until then, assume they are kept. It is #154, due before the private chat opens in the panel.

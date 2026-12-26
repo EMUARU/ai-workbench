@@ -71,14 +71,15 @@ The product, the evidence rule, the runtime and the stop rules stand. The calend
 
 | Planned | What happened |
 | --- | --- |
-| January: which quotas can be read | Done 12-23 ([0022](0022-measure-readability-and-advise.md)). ChatGPT and Claude 97% of the time, Muse never, so automatic dispatch stays allowed |
-| January: one task verified end to end | Done once, 12-22. A second one and the failure drills are open |
+| January: which quotas can be read | Done 12-23 ([0022](0022-measure-readability-and-advise.md)). In the three days to 12-25, ChatGPT and Claude were read 97% of the time and Muse never, so automatic dispatch stays allowed |
+| January: one task verified end to end | One real task was checked by our gate and accepted on 12-22, in the project chat. The whole way from the phone, a second task and the failure drills are open |
 | February: router on every chat turn | On since 12-24 for general chats without a hand-picked model. The owner's main chat has one, so it is not routed |
+| February and March: four weeks of real use | Not started as a measured period; it falls inside the eight weeks below |
 | February: privacy tests | The memory search test passed on 12-13. Reading private transcripts through session tools is untested (#48) |
 | April to June: phone panel | Running since 12-25, with chat since 12-26 |
 | Q2 review: a full chat UI of our own? | Mostly answered by use: chat, spaces and cards are being built into the panel step by step. What is left for Q2 is whether the panel replaces OpenClaw's page on the computer too |
 
-- **The eight weeks start on 2026-12-24**, when the router began to choose, and end on 2027-02-18. By then at least ten comparable tasks must beat a single vendor, or we stop expanding. One counts so far.
-- **Known gap in point 3:** retries, subagents and scheduled jobs do not pass through the router yet.
+- **The eight weeks of point 8 had no start date.** The team takes 2026-12-24, when the router began to choose, so they end on 2027-02-18; the owner can move it. None of the ten comparable tasks counts yet: the delivery of 12-22 came before the window and was not compared with a single vendor.
+- **Known gap in point 3:** retries, subagents and scheduled jobs do not pass through the router yet (#153).
 - Point 4 as carried out in 0028: what the owner says is saved at once with the owner's words; only what the runtime concludes by itself is a proposal.
 - **Risk: building has outrun use.** The panel, cards, memory and skills came within a few days, and little of it has been used on a real phone. The ten comparable tasks come from use, not from more parts. The owner sets the pace; this records the trade.

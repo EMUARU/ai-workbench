@@ -27,6 +27,6 @@ The owner approved splitting the Hermes Agent check (#62) into two stages. Stage
 ## Update (2026-12-26)
 
 - Done from the list: the task record's core (`secretary work`), the outbox (#58), and one real delivery on 2026-12-22: tests run by our gate, accepted by the owner.
-- **Not done: the metric itself.** The records it needs exist, but nothing adds them up. One real delivery is not a rate.
+- **Not done: the metric itself.** The records it needs exist, but nothing adds them up (#152). One real delivery is not a rate.
 - **Not done: the failure drills** (#16 in the private repo, stage 2 of the [phone hand-off](../acceptance/phone-handoff-e2e.md)).
 - "Codex implements, Claude reviews" is no longer how we work. Either may write; 0005 says who reviews.

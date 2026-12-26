@@ -9,7 +9,7 @@ On 2026-12-23 the main chat failed because ChatGPT's 5-hour window was full. Cla
 
 ## Decision
 
-1. **A vendor that is down, signed out or used up is not a failed chat.** While another vendor in the settings can answer, the owner gets an answer. If none can, the owner is told so in plain words, with the time the first one is expected back.
+1. **A vendor that is down, signed out or used up is not a failed chat.** While another subscription in the settings can answer, the owner gets an answer. The paid lane is never used for this (0009). If none can, the owner is told so in plain words, with the time the first one is expected back.
 2. **Order for the owner's general chat:** the model the owner picked in that conversation; otherwise the one the per-turn router picks from fresh readings; otherwise the configured default. Behind each stands a fallback at another vendor.
 3. **This holds for the owner's own turns only.** Background work never moves to another vendor on its own: it asks the router, and unknown quota still means wait (0003).
 4. **What the vendors must share is ours:** the conversation, the cards (0027) and the facts (0028), so a change of vendor does not lose the thread.
@@ -21,5 +21,5 @@ On 2026-12-23 the main chat failed because ChatGPT's 5-hour window was full. Cla
   - **A model picked by hand** in the app may switch the fallback off for that conversation. The panel should say so or put it back.
   - **The private chat has no fallback.** Both vendors are allowed there (0007), but the owner has not been asked whether a private conversation may continue at the other one.
   - **The cloud trial host** has ChatGPT only (0023), so it can fail this way for its month.
-  - **The three report jobs** also fall back to Claude without asking the router, against point 3. It is small, and it ends when the reports do (0026).
+  - **The three report jobs** also fall back to Claude without asking the router, against point 3 (#153). It is small, and it ends when the reports do (0026).
 - Verified: the fallback answered in a separate test conversation, and later in the main chat when ChatGPT reached its limit. Not verified: Claude running out while ChatGPT has allowance, and both running out (the message point 1 asks for in that case is not built).

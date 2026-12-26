@@ -19,7 +19,7 @@ Issue → branch → pull request → CI → review by a **different** model →
 
 The owner on 2026-12-25: 「GPT不夠時你可以用另一個CLUDE審查」 (when GPT is short you may use another Claude to review).
 
-- A review by the other vendor stays the first choice. When its allowance is short, a second Claude counts as the review. We do not wait for the reset.
+- A review by the other vendor stays the first choice. When GPT's allowance is short, a second Claude counts as the review of Claude's work. As the team reads it, we then merge without waiting for the reset; this replaces "listed as pending" above for that case.
 - The second Claude must be independent: a new session that gets the change and the acceptance criteria, not the author's reasoning.
 - The PR says which kind of review it had. "Reviewed by a second Claude" is never written as "cross-vendor".
-- What this loses: two Claudes can share a blind spot, which is why this ADR exists. A later look by GPT at the riskiest changes is welcome, but nothing waits for it.
+- What this loses: two Claudes can share a blind spot, which is why this ADR exists. A later look by GPT at the riskiest changes is welcome, but no merge waits for it.

@@ -14,10 +14,14 @@ The owner wants a small, cute, elegant phone window with everything configurable
 2. **No new dependency and no build step.** Python's standard HTTP server on `127.0.0.1`, plain HTML, CSS and JavaScript. Tailscale Serve brings it to the phone on its own port, so it shares no origin with OpenClaw.
 3. **Only the owner's Tailscale login gets in**, checked on every request. Public Funnel traffic carries no login and is refused.
 4. **An old number is never shown as current.** Each quota number carries the time it stops being valid, and the phone checks it on every redraw, also offline.
-5. **Look settings live on the phone.** They are cosmetic, so they need no write path. Six palettes from the December mock-ups, light, dark or system, text size, quota wording, and the order and visibility of the parts. "Needs you" cannot be hidden. No mascot. (The greeting and the drawing of a window were removed on 2026-12-26: the owner had no use for them.)
+5. **Look settings live on the phone.** They are cosmetic, so they need no write path. Six palettes from the December mock-ups, light, dark or system, text size, quota wording, and the order and visibility of the parts. "Needs you" cannot be hidden. No mascot; the little window is the picture.
 
 ## Consequences
 
 - One extra step to answer (paste into the chat) until a write path is designed: it needs its own review of who may answer and how the head of staff learns of it (#63).
 - Settings do not follow the owner to another phone.
 - Unverified: real phones, Windows, and Serve's headers on the owner's tailnet.
+
+## Update (2026-12-26)
+
+The greeting and the drawing of a window are gone: the owner had no use for them.

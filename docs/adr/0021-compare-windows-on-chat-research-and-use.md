@@ -19,7 +19,7 @@ Every window comparison we planned counts engineering results: the Orca bot tria
    - chat signals (C2) are not worse and research misses (R1, R2) are not higher;
    - **the owner wants to open it**: only voluntary opens count. Opens within 15 minutes of that window's notification are neutral, and opens that start by asking for progress count as cost, because a window that makes the owner chase it gets opened more for the wrong reason.
    Then **the owner decides which window stays**. The counts inform that choice; they do not overrule it.
-4. This applies to the Orca bot week (ADR 0018 §5), a Hermes revisit (ADR 0017 §5), the phone panel (planned for April to June, running since December), and any vendor app treated as a peer (ADR 0016).
+4. This applies to the Orca bot week (ADR 0018 §5), a Hermes revisit (ADR 0017 §5), the phone panel (April to June), and any vendor app treated as a peer (ADR 0016).
 5. **Hermes gets one cheap side-by-side question in January** (the owner chose this on 2026-12-20, amending ADR 0017 §5, which deferred Hermes until OpenClaw hit a limit). After the first real delivery (#106 stage 1): install Hermes on the laptop, check first that it signs in with an existing subscription and costs nothing extra (stop otherwise, #62), then run one non-private question the owner needs anyway in both windows with the same model and data access, recording any difference in conditions. The owner only says which answer is more worth using. Whether to go further is decided after that.
 6. **Small samples are reported as bounds**, not as rates: ten passes out of ten only show a failure rate below about 26% at 95% confidence (`ai_workbench.evals.bounds`).
 
@@ -33,5 +33,5 @@ Every window comparison we planned counts engineering results: the Orca bot tria
 ## Update (2026-12-26)
 
 - **Point 5 is done.** One question, same GPT model, both windows (2026-12-23). The owner left the pick to the team on 12-25: Hermes' answer was slightly better, and took twice as long (215 s against 105 s). One question run through Hermes' Codex mode does not show its memory or tools, and none of the three groups in point 3 was measured. So OpenClaw stays and there are no further Hermes tests until 0017 point 5 applies.
-- Point 3 was not applied to the phone panel: the owner asked for it, so there was no comparison to win. The voluntary-open count still applies to it.
+- Point 3 was not applied to the phone panel, which came in December: the owner asked for it, so there was no comparison to win. The voluntary-open count still applies to it.
 - **Nothing counts weekly chats and corrections yet**, so the four-week trend (C2) has no input. Without it the first comparison cannot be made before February.

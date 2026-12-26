@@ -6,7 +6,7 @@ This repository is public. It holds **code, templates and docs only**. Everythin
 
 | What · 什麼 | Where · 放哪裡 | Why · 為什麼 |
 | --- | --- | --- |
-| OpenClaw memory: `USER.md`, `MEMORY.md`, `SOUL.md`, `IDENTITY.md`, `DREAMS.md`, daily notes in `memory/`, `facts/facts.md` · OpenClaw 記憶與人設檔 | Laptop (OpenClaw workspace); encrypted backup to the private repo (git-crypt, build week 4) · 筆電；加密備份到私有 repo | Preferences, life context and conversation summaries · 偏好、生活脈絡、對話摘要 |
+| OpenClaw memory: `USER.md`, `MEMORY.md`, `SOUL.md`, `IDENTITY.md`, `DREAMS.md`, daily notes in `memory/`, `facts/facts.md` · OpenClaw 記憶與人設檔 | Laptop (OpenClaw workspace); encrypted backup to the private repo not built yet (#151) · 筆電；加密備份到私有 repo 還沒做 | Preferences, life context and conversation summaries · 偏好、生活脈絡、對話摘要 |
 | Quota and spend ledgers, handoffs, chat ratings · 額度與花費帳本、交接、談心評分 | Private repo `ledger/`, `journal/` | Usage habits and money · 使用習慣與花費 |
 | Real settings (`secretary.toml`, `doctor.toml`, `router.toml`, budget) · 真正的設定 | Private repo `config/` | Contain the phone-push topic and machine address, which work like passwords · 內含推播頻道與機器網址，等同密碼 |
 | Incident log, secretary commitments · 故障紀錄、祕書承諾清單 | Private repo `incidents/`, `secretary/` | Personal schedule and errands · 個人行程與待辦 |
@@ -26,7 +26,7 @@ This repository is public. It holds **code, templates and docs only**. Everythin
 
 What the owner wants remembered is kept in one Markdown file per scope, `facts/facts.md` in the OpenClaw workspace on the laptop. The plugin in `plugins/facts/` reads and writes it ([facts.md](facts.md), ADR 0028). A message to a cloud model takes along the few facts that fit it, and the names of the others. This repo holds the plugin and made-up test facts (`evals/facts/`), never a real one.
 
-主人要記住的事放在筆電 OpenClaw 工作區的 `facts/facts.md`，一般和私密各一份，由 `plugins/facts/` 讀寫（[facts.md](facts.md)、ADR 0028）。傳給雲端模型的訊息會帶上相關的幾條，和其他事實的名稱。本 repo 只有外掛和虛構的測試題（`evals/facts/`），不放真的記憶。備份到私有 repo 並用 git-crypt 加密是第 4 週（issue #6）的工作，尚未完成。
+主人要記住的事放在筆電 OpenClaw 工作區的 `facts/facts.md`，一般和私密各一份，由 `plugins/facts/` 讀寫（[facts.md](facts.md)、ADR 0028）。傳給雲端模型的訊息會帶上相關的幾條，和其他事實的名稱。本 repo 只有外掛和虛構的測試題（`evals/facts/`），不放真的記憶。備份到私有 repo 並用 git-crypt 加密還沒做（#151）。
 
 ## Vendor apps are outside the boundary · 廠商 app 不在邊界內
 

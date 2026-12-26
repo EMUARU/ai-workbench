@@ -18,4 +18,4 @@ Two repositories: this public one for code, templates and docs, and a private `a
 ## Update (2026-12-26)
 
 - Since 2026-12-22 the laptop uploads settings, ledgers, incidents and the work record once a day to a branch of the private repo.
-- **Not done: the encrypted backup of memory.** Neither OpenClaw's memory files nor the new `facts/facts.md` (0028) leave the laptop, so a dead disk loses them. The issue it belonged to was closed as part of an old week plan. It moves to the front of the deferred list, because facts are now the source of truth.
+- **Not done: the encrypted backup of memory.** Neither OpenClaw's memory files nor the new `facts/facts.md` (0028) leave the laptop, so a dead disk loses them. The issue it belonged to was closed as part of an old week plan. It is #151 and first on the deferred list, because facts are now the source of truth.

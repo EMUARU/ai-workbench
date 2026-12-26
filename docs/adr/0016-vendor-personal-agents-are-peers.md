@@ -55,4 +55,4 @@ None of them dispatches across vendors, keeps a private/general boundary that th
 ## Update (2026-12-26)
 
 - Mail and calendar entries on the owner's list (0026 point 6) do not break point 1: they show what waits for the owner. Booking, buying and calling stay out.
-- **The monthly value test (point 5) and the weekly drain question (point 2) have no home**: nothing counts them. January 2027 is the first month that counts. They join the repeating entries named in 0014.
+- **The monthly value test (point 5) and the weekly drain question (point 2) have no home**: nothing counts them. January 2027 is the first month that counts. Both are in #152.

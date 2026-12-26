@@ -47,8 +47,8 @@ We build only the boss layer. The runtime and the coding workspace are existing 
 | When | What |
 | --- | --- |
 | Done in Dec 2026 | Study of readable quotas; router per chat turn; phone panel with chat; one real task delivered with evidence |
-| Jan 2027 | Cards, memory and skill checks in real use; the list takes over from the reports; second verified task; failure drills; cloud trial |
-| Feb–Mar | Orca trial; first count of on-time delivery; the eight-week check on 18 Feb |
+| Jan 2027 | Cards, memory and skill checks in real use; the list takes over from the reports; second verified task; first count of on-time delivery; failure drills; cloud trial |
+| Feb–Mar | Orca trial; at least four weeks of real use; the eight-week check on 18 Feb |
 | Apr–Jun | Public release only with evidence of value; Q2 review (runtime, and whether the panel also replaces the page on the computer) |
 
 **Stop rules** ([ADR 0017](docs/adr/0017-zero-based-2027-strategy.md)): if two vendors give no reliable quota data, routing becomes advice only (automatic, measured over three days). After eight weeks, stop expanding unless at least ten comparable tasks beat a single-vendor baseline. If a vendor ships cross-vendor routing or a quota API, adopt it instead of ours.
@@ -57,11 +57,11 @@ We build only the boss layer. The runtime and the coding workspace are existing 
 
 | Verified | Not verified yet |
 | --- | --- |
-| More than 1,900 unit tests; no test calls a real model | The share of tasks delivered on time: one real delivery (2026-12-22, checked by tests, accepted by the owner) is not a rate |
+| More than 1,900 unit tests; no test calls a real model | The share of tasks delivered on time: one real delivery (2026-12-22, checked by tests, accepted by the owner in the project chat) is not a rate. A task handed over from the phone all the way to delivery: no recorded run yet |
 | Private and general agents run on the laptop; the leak audit reports 0 errors | That a general chat cannot read private transcripts (#48); searching private memory was tested on the laptop and finds nothing |
-| ChatGPT and Claude allowance is read in 97% of the rounds | Muse allowance (no number in the last three days checked) |
-| ChatGPT refused 0% of the legal eval prompts | What the [per-turn router](docs/router-per-turn.md) saves: it runs on the laptop since 2026-12-24, with too little use to say |
-| The secretary and the doctor run on the laptop; two built-ins that failed real tests were replaced (web push → ntfy, `openclaw doctor --fix` → our doctor) | Recovery when something breaks in the middle of a task; the panel on a real phone; Orca on native Windows; the cloud trial; each vendor's terms for automatic dispatch |
+| ChatGPT and Claude allowance was read in 97% of the rounds in the three days to 2026-12-25; it depends on the Claude sign-in working | Muse allowance (no number in the last three days checked) |
+| ChatGPT refused 0% of the legal eval prompts | What the [per-turn router](docs/router-per-turn.md) saves: it runs on the laptop since 2026-12-24, with too little use to say, and the owner's main chat keeps its hand-picked model |
+| The secretary and the doctor run on the laptop; built-ins that failed real tests were replaced (web push → ntfy, `openclaw doctor --fix` → our doctor) | Recovery when something breaks in the middle of a task; the panel on a real phone; Orca on native Windows; the cloud trial; each vendor's terms for automatic dispatch |
 
 ## What is in here
 
@@ -83,7 +83,7 @@ Decisions are in [`docs/adr/`](docs/adr/) (start with the five listed at the top
 
 ## Engineering practice
 
-- **Issue → branch → PR → CI → review by another vendor's model (a second, independent Claude when its allowance is short) → squash merge → SemVer release** ([CONTRIBUTING](CONTRIBUTING.md), [ADR 0005](docs/adr/0005-cross-model-review.md)). Each PR states what was verified, with the test or command, and what still is not.
+- **Issue → branch → PR → CI → review by another vendor's model (a second, independent Claude for Claude's work when GPT's allowance is short) → squash merge → SemVer release** ([CONTRIBUTING](CONTRIBUTING.md), [ADR 0005](docs/adr/0005-cross-model-review.md)). Each PR states what was verified, with the test or command, and what still is not.
 - **Roles**: the owner is the Product Owner (what, priority, budget, acceptance); the model team decides how ([process](docs/process.md)).
 - **CI**: ruff lint and format (including Bandit-style security rules), pytest with a coverage floor, gitleaks, a skill security scan, a PowerShell encoding check, a personal-data check, and a supply-chain job (pip-audit, CycloneDX SBOM). Third-party actions are pinned to commit SHAs.
 - **Outside baseline**: the process is checked against Japan Digital Agency's AI-driven development guidebook v1.0, section by section ([mapping](docs/dg-guidebook-mapping.md), [ADR 0015](docs/adr/0015-digital-agency-guide-as-process-baseline.md)).
