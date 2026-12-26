@@ -175,7 +175,16 @@ export const outsideWaits = (state) => (state.outside?.items ?? []).filter((o) =
  *  more urgent has a new id, so it comes back. ``seen`` null: the owner hid them all. */
 export function withoutSeen(state, seen) {
   const part = state.outside ?? { ok: true, items: [], more: 0 }; // a copy from before
-  return { ...state, outside: seen ? { ...part, items: part.items.filter((o) => !seen.includes(o.id)) } : { ok: true, items: [], more: 0 } };
+  if (!seen) return { ...state, outside: { ok: true, items: [], more: 0 } };
+  const left = part.items.filter((o) => !seen.includes(o.id));
+  return { ...state, outside: { ...part, items: left.slice(0, 30), more: part.more + Math.max(0, left.length - 30) } };
+}
+
+/** What was seen, without the things that are gone: one that comes back is new again. Only a
+ *  whole look can tell that something is gone. */
+export function stillSeen(seen, part) {
+  const whole = part?.ok && !part.more && !part.items.some((o) => o.source === "secretary");
+  return whole ? seen.filter((id) => part.items.some((o) => o.id === id)) : seen;
 }
 
 /** What the chief is asked. The words came from outside, and the chief is told so. */

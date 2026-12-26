@@ -56,7 +56,7 @@ def _there(path: str | Path) -> Path:
     return path
 
 
-def _part(read: Callable[[], tuple[bool, list[dict]]]) -> dict:
+def _part(read: Callable[[], tuple[bool, list[dict]]], most: int = MAX_ITEMS) -> dict:
     """One part of the page. ``ok`` is False when something in it may be missing."""
     try:
         ok, items = read()
@@ -64,7 +64,7 @@ def _part(read: Callable[[], tuple[bool, list[dict]]]) -> dict:
         # The kind of error goes to the console; the page only says it cannot be read.
         print(f"panel: a part is unreadable: {type(exc).__name__}", file=sys.stderr, flush=True)
         ok, items = False, []
-    return {"ok": ok, "items": items[:MAX_ITEMS], "more": max(0, len(items) - MAX_ITEMS)}
+    return {"ok": ok, "items": items[:most], "more": max(0, len(items) - most)}
 
 
 # --- quota ------------------------------------------------------------------------------
@@ -314,7 +314,7 @@ def snapshot(cfg: SecretaryConfig, now: datetime) -> dict:
         "quota": _part(lambda: _quota(cfg, now)),
         "work": _part(lambda: _work(cfg)),
         "promises": _part(lambda: _promises(cfg)),
-        "outside": _part(lambda: _outside(cfg, now)),
+        "outside": _part(lambda: _outside(cfg, now), outside.MOST),
         "spaces": _part(lambda: _spaces(cfg)),
         "pins": _part(lambda: (True, pins.shown(cfg) if cfg.panel_chat else [])),
         "platform": _part(lambda: _platform(cfg, now)),

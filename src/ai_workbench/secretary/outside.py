@@ -7,6 +7,7 @@ here, so the panel can list it without asking anybody and without a model.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from datetime import datetime, timedelta
@@ -29,16 +30,29 @@ def _shown(item: Item) -> bool:
     return item.source in SOURCES
 
 
+def _row_id(item: Item) -> str:
+    """Another trouble under the same key, or an appointment moved, is a new row. An
+    appointment's words count down the minutes, so its time stands for them."""
+    says = item.when if item.source == "calendar" else item.title
+    raw = f"{item.fingerprint}|{says}".encode("utf-8", "replace")
+    return hashlib.sha256(raw).hexdigest()[:16]
+
+
+def _plain(text: str) -> str:
+    """Half a character from a broken mail must not stop the check."""
+    return text.encode("utf-8", "replace").decode("utf-8")
+
+
 def write(cfg: SecretaryConfig, items: list[Item], now: datetime) -> None:
     rows = sorted(filter(_shown, items), key=lambda i: (-i.urgency, i.when or "~"))
     rows = [
         {
-            "id": i.fingerprint,
+            "id": _row_id(i),
             "source": i.source,
-            "text": i.title,
+            "text": _plain(i.title),
             "urgency": int(i.urgency),
-            "url": i.url,
-            "when": i.when,
+            "url": _plain(i.url),
+            "when": _plain(i.when),
         }
         for i in rows[:MOST]
     ]

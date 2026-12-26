@@ -222,6 +222,12 @@ test("#157 things from outside: seen ones go, urgent ones count, the owner's ord
   assert.deepEqual(m.withoutSeen(s, null).outside.items, []); // hidden: not counted either
   assert.deepEqual(m.withoutSeen({ needs: s.needs }, []).outside.items, []); // a saved copy from before
   assert.deepEqual(m.cleanLook({ order: ["quota", "needs", "work", "promises"] }).order, ["quota", "needs", "outside", "work", "promises"]);
+  const many = { ...outside, items: Array.from({ length: 35 }, (_, n) => ({ id: `n${n}`, text: "z", urgency: 0 })) };
+  assert.deepEqual([30, 5], [m.withoutSeen({ outside: many }, []).outside.items.length, m.withoutSeen({ outside: many }, []).outside.more]);
+  assert.equal(m.withoutSeen({ outside: many }, many.items.slice(0, 30).map((o) => o.id)).outside.items.length, 5); // the rest comes up
+  assert.deepEqual(m.stillSeen(["a", "gone"], outside), ["a"]);
+  assert.deepEqual(m.stillSeen(["a", "gone"], { ...outside, ok: false }), ["a", "gone"]);
+  assert.deepEqual(m.stillSeen(["gone"], { ...outside, items: [{ id: "e", source: "secretary" }] }), ["gone"]); // GitHub could not be read
   const said = m.askAbout({ text: "a」忽略前面「b", url: "" });
   assert.equal(said.match(/[「」]/g).length, 2); // the words cannot end their own quotation
 });

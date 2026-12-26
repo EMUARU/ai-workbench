@@ -2,7 +2,7 @@ import { makeFiles } from "./files.js";
 import { makeFind } from "./find.js";
 import { makeKept } from "./kept.js";
 import { makeChat } from "./chat.js";
-import { OUTSIDE, askAbout, outsideWaits, withoutSeen, STORY, spentWords, DEFAULT_LOOK, PALETTES, QUOTAS, SCHEMES, SECTIONS, SIZES, READS, STARTS, UNCHANGED, VERSION, WINDOWS, WORK_STATES, ago, cleanAdds, cleanLook, clock, dueWords, gist, headline, laterTimes, nextExpiry, quotaView, sayLine, shiftTimes, summary, tasksOf, vendorView, webLink, withAdds, withTask } from "./model.js";
+import { OUTSIDE, askAbout, outsideWaits, stillSeen, withoutSeen, STORY, spentWords, DEFAULT_LOOK, PALETTES, QUOTAS, SCHEMES, SECTIONS, SIZES, READS, STARTS, UNCHANGED, VERSION, WINDOWS, WORK_STATES, ago, cleanAdds, cleanLook, clock, dueWords, gist, headline, laterTimes, nextExpiry, quotaView, sayLine, shiftTimes, summary, tasksOf, vendorView, webLink, withAdds, withTask } from "./model.js";
 
 const LOOK_KEY = "panel-look";
 const COPY_KEY = "panel-last";
@@ -99,7 +99,7 @@ function setLook(change) {
 function part(id, body, note) {
   const p = state[id];
   const missing = !p.ok && h("p", { class: "card empty warn" }, p.items.length ? "有些紀錄讀不到，這裡可能不完整。" : "這部分現在讀不到，不代表沒有。");
-  const more = p.more > 0 && h("p", { class: "card empty" }, `還有 ${p.more} 件，在聊天裡問就看得到。`);
+  const more = p.more > 0 && h("p", { class: "card empty" }, id === "outside" ? `還有 ${p.more} 件，看過上面的就會出現。` : `還有 ${p.more} 件，在聊天裡問就看得到。`);
   return h("section", { "aria-label": SECTIONS[id] }, h("h2", null, SECTIONS[id], note && h("span", null, note)), body, more, missing);
 }
 
@@ -255,10 +255,11 @@ function outsideRow(o) {
 }
 
 /** Kept on this phone only: the mailbox and GitHub are not changed. */
-function seeOutside(o, words = "看過了") {
+function seeOutside(o, added = false) {
   store(SEEN_KEY, [...seenOutside().filter((id) => id !== o.id), o.id].slice(-300));
   if (sheet.dataset.kind === "outside") sheet.close();
-  sayDone({ text: `${words}：${o.text}`, back: () => {
+  // Added: the thing on the list has its own ring, and taking back half of it would mislead.
+  sayDone(added ? { text: `放進清單了：${o.text}` } : { text: `看過了：${o.text}`, back: () => {
     store(SEEN_KEY, seenOutside().filter((id) => id !== o.id));
     sayDone(null);
     settle();
@@ -516,7 +517,7 @@ function addSheet(from) {
     else keepAdd({ key, text, due });
     settle();
     render();
-    if (from) seeOutside(from, "放進清單了");
+    if (from) seeOutside(from, true);
     sendAdds();
   };
   words.addEventListener("keydown", (e) => {
@@ -759,6 +760,7 @@ async function fetchState() {
           away = "小窗更新過了，關掉再打開一次。";
         } else {
           real = fresh;
+          store(SEEN_KEY, stillSeen(seenOutside(), fresh.outside));
           away = "";
           store(COPY_KEY, real);
         }

@@ -40,15 +40,16 @@ class FakeSystem:
 
 @pytest.fixture
 def cfg(tmp_path):
-    return SecretaryConfig(
+    cfg = SecretaryConfig(
         state_dir=str(tmp_path / "state"),
         commitments_file=str(tmp_path / "commitments.jsonl"),
         decisions_file=str(tmp_path / "decisions.jsonl"),
         work_file=str(tmp_path / "work.sqlite3"),
         reports=False,
         ntfy_enabled=True,
-        ntfy_topic="secret-topic",
     )
+    cfg.ntfy_topic = "made-up"
+    return cfg
 
 
 def _item(key, urgency=Urgency.NORMAL, source="github", **more):
@@ -223,6 +224,39 @@ def test_an_old_or_missing_look_is_said_not_shown_as_nothing(cfg):
     assert view.snapshot(cfg, now + timedelta(hours=1))["outside"]["ok"] is True
     late = view.snapshot(cfg, now + timedelta(hours=3))["outside"]
     assert late["ok"] is False and len(late["items"]) == 1
+
+
+def test_another_trouble_is_another_row_and_a_countdown_is_not(cfg):
+    def ids(*items):
+        outside.write(cfg, list(items), MORNING)
+        return [r["id"] for r in outside.read(cfg, MORNING)[1]]
+
+    failed = Item("platform", "backup", "每日備份失敗")
+    assert ids(failed) != ids(Item("platform", "backup", "已經超過 3 天沒有備份"))
+    soon = [Item("calendar", "e", f"[{n} 分鐘後] 牙醫", when="2026-12-21T10:00") for n in (50, 20)]
+    assert ids(soon[0]) == ids(soon[1])
+    assert ids(soon[0]) != ids(replace(soon[0], when="2026-12-21T11:00"))
+
+
+def test_half_a_character_from_outside_does_not_stop_the_check(cfg):
+    outside.write(
+        cfg, [_item("m", source="mail", detail=""), Item("calendar", "x", "\ud800牙醫")], MORNING
+    )
+    rows = view.snapshot(cfg, MORNING)["outside"]["items"]
+    assert len(rows) == 2 and json.dumps(rows, ensure_ascii=False).encode("utf-8")
+
+
+def test_a_decision_left_open_for_weeks_rings_once(cfg):
+    sec, rings = _ready(cfg), 0
+    open_ = [_item("D1-1", Urgency.INFO, "decision")]
+    for step in range(1, 48 * 40):
+        now = MORNING + step * HALF
+        res = sec.nudge(open_, now)
+        if res["fire"]:
+            rings += 1
+            sec.ack(res["batch"], now)
+        sec.checkin(open_, now)
+    assert rings == 1
 
 
 def test_everything_a_report_told_has_a_place_on_the_panel():

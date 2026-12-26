@@ -500,6 +500,9 @@ class Secretary:
         if self.cfg.reports or not self.state.nudged:
             self.state.nudged = stamp  # the reports, if any, took care of the times so far
             return {"fire": False}
+        for i in items:  # still there: told once is enough, however long it stays
+            if i.fingerprint in self.state.told:
+                self.state.told[i.fingerprint] = stamp
         if in_quiet_hours(self.cfg, now):
             return {"fire": False}  # the time is still open when they end, on the same day
         tz = ZoneInfo(self.cfg.timezone)

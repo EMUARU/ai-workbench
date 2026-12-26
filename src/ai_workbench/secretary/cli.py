@@ -583,6 +583,9 @@ def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[in
         else:
             code, lines = jobs.clear(system, cfg)
             lines = lines or ["回報是關的（[checkin] reports = false），沒有排程要移除"]
+        lines.append(
+            "剛改過 reports 的話，還要重新啟動 secretary watch，再執行 secretary orders --write"
+        )
         return code, "\n".join(lines)
 
     if args.cmd == "usage":
