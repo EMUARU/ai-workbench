@@ -100,6 +100,9 @@ jobs:
           $menu = [Environment]::GetFolderPath('Programs')
           Must 'the setup page is in the Start menu' (Test-Path "$menu\AI Workbench 設定.lnk")
           $python = "$app\app\python\python.exe"
+          tzutil /s 'Taipei Standard Time'
+          $zone = & $python -c 'from ai_workbench.setup.answers import local_timezone; print(local_timezone())'
+          Must "the time zone of Windows is known: $zone" ($zone -eq 'Asia/Taipei')
           & $python scripts\e2e_setup.py $app --stay
           Must 'everything works with the installed Python' ($LASTEXITCODE -eq 0)
           # the same installer again is what an update does, while everything runs and the

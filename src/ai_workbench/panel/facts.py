@@ -18,7 +18,11 @@ from ai_workbench.panel.chat import ChatError
 from ai_workbench.secretary.commitments import CommitmentStore
 from ai_workbench.secretary.config import SecretaryConfig
 
-CLI = Path(__file__).resolve().parents[3] / "plugins" / "facts" / "cli.mjs"
+_HERE = Path(__file__).resolve()
+_PLUGIN = Path("plugins", "facts", "cli.mjs")
+CLI = _HERE.parents[1] / "setup" / "bundle" / _PLUGIN  # in an installed copy
+if not CLI.is_file():
+    CLI = _HERE.parents[3] / _PLUGIN  # in the repo
 WAIT_S = 15.0  # it waits up to 6 s for another writer
 MOST = 2000
 MAX_TEXT = 4000

@@ -1,6 +1,7 @@
 """Setup on somebody else's computer (ADR 0033, docs/setup.md). The whole installation with
 the real programs is scripts/e2e_setup.py (.github/workflows/installer.yml)."""
 
+import ctypes
 import hashlib
 import http.client
 import http.server
@@ -930,6 +931,7 @@ def test_the_released_linux_installer_knows_its_wheel(tmp_path):
 def test_without_a_screen_the_page_says_how_to_reach_it(tmp_path, monkeypatch, capsys):
     asked = {}
     monkeypatch.setattr(server, "has_screen", lambda: False)
+    monkeypatch.setattr(server, "choose_ports", lambda: {"port": 18989, "panel_port": 8767})
 
     def wizard(at, see, port, idle_s):
         asked["port"] = port
@@ -940,9 +942,28 @@ def test_without_a_screen_the_page_says_how_to_reach_it(tmp_path, monkeypatch, c
     said = capsys.readouterr().out
     assert (
         asked == {"port": 8766}
-        and "ssh -L 8766:127.0.0.1:8766 -L 8765:" in said
+        and "ssh -L 8766:127.0.0.1:8766 -L 8767:" in said
         and "#ticket" in said
     )
+
+
+def test_a_new_installation_has_nothing_it_cannot_read(tmp_path, monkeypatch):
+    """Found in the trial on a real laptop: the panel said that some records are unreadable."""
+    monkeypatch.setattr(steps, "environment", lambda at: {})
+    at = Layout(tmp_path)
+    steps.apply(steps.Ctx(at, {}), [])
+    cfg = render.secretary(server.prepare(at, BOTH), at)["paths"]
+    for name in ("commitments_file", "decisions_file", "work_file", "quota_ledger"):
+        assert Path(cfg[name]).parent.is_dir()
+
+
+def test_the_time_zone_comes_from_windows(monkeypatch):
+    monkeypatch.setattr(answers.sys, "platform", "win32")
+    monkeypatch.setattr(answers, "_windows_timezone", lambda: "Asia/Taipei")
+    assert answers.local_timezone() == "Asia/Taipei"
+    for bad in (lambda: "", lambda: ctypes.CDLL("nothing-of-this-name")):
+        monkeypatch.setattr(answers, "_windows_timezone", bad)
+        assert answers.local_timezone() == "UTC"
 
 
 def test_two_on_one_computer_get_ports_of_their_own(tmp_path, monkeypatch):
