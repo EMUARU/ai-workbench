@@ -151,6 +151,11 @@ async function replace(file, text) {
   }
 }
 
+/** Not what was looked at any more. */
+export class Changed extends Error {}
+/** The name stands in the file twice, so it is not clear which one is meant. */
+export class Twice extends Error {}
+
 const logFile = (file) => join(dirname(file), "facts-log.jsonl");
 
 /** The log comes first: a crash in between leaves a line too many there, never a lost value. */
@@ -191,9 +196,11 @@ function put(lines, topic, line) {
 
 /**
  * One change to one name. `change` gets the lines without the fact and the fact as it was
- * (with its whole line as `raw`), puts back what should stand, and says what it did.
+ * (with its whole line as `raw`), puts back what should stand, and says what it did. `seen`:
+ * the topic and text somebody was looking at ({} for no such fact); if it is not that any
+ * more, or stands there twice, nothing is changed.
  */
-function edit(file, name, change) {
+function edit(file, name, change, seen) {
   return locked(file, async (stillMine) => {
     const before = await load(file);
     const lines = before ? before.split(/\r?\n/) : ["# 事實", ""];
@@ -201,6 +208,8 @@ function edit(file, name, change) {
       .filter((f) => nameKey(f.name) === nameKey(name))
       .map((f) => ({ ...f, raw: lines[f.line] }));
     const [old, ...twice] = same; // written twice by hand: the first one stays
+    if (seen && twice.length) throw new Twice();
+    if (seen && (old?.topic !== seen.topic || old?.text !== seen.text)) throw new Changed();
     for (const fact of same.toReversed()) lines.splice(fact.line, 1);
     const did = await change(lines, old);
     if (!did) return undefined;
@@ -248,25 +257,36 @@ export function save(file, { name, text, also = [], topic, date, said }) {
 }
 
 /** Removes one fact by name. Returns it, or undefined when there is none. */
-export const forget = (file, name) => edit(file, name, (_lines, old) => old && { what: "removed" });
+export const forget = (file, name, seen) =>
+  edit(file, name, (_lines, old) => old && { what: "removed" }, seen);
 
 /** Another heading for a fact, e.g. from 家裡 to 專案：搬家. Undefined when there is none. */
-export const move = (file, name, topic) =>
-  edit(file, name, (lines, old) => {
-    if (!old) return undefined;
-    put(lines, topic, old.raw);
-    return { what: "moved", topic: clean(topic), line: old.raw };
-  });
+export const move = (file, name, topic, seen) =>
+  edit(
+    file,
+    name,
+    (lines, old) => {
+      if (!old) return undefined;
+      put(lines, topic, old.raw);
+      return { what: "moved", topic: clean(topic), line: old.raw };
+    },
+    seen,
+  );
 
 /**
  * Takes back the last change to a fact. Doing it twice brings the change back. Nothing happens
  * when the fact was changed by hand since, or would go where `mine(topic)` says no.
  */
-export const undo = (file, name, mine = () => true) =>
-  edit(file, name, async (lines, old) => {
-    const last = (await logged(file, name)).at(-1);
-    if (!last || last.now?.line !== old?.raw) return undefined;
-    if (last.was && !mine(last.was.topic)) return undefined;
-    if (last.was) put(lines, last.was.topic, last.was.line);
-    return { what: "undone", topic: last.was?.topic, line: last.was?.line };
-  });
+export const undo = (file, name, mine = () => true, seen) =>
+  edit(
+    file,
+    name,
+    async (lines, old) => {
+      const last = (await logged(file, name)).at(-1);
+      if (!last || last.now?.line !== old?.raw) return undefined;
+      if (last.was && !mine(last.was.topic)) return undefined;
+      if (last.was) put(lines, last.was.topic, last.was.line);
+      return { what: "undone", topic: last.was?.topic, line: last.was?.line };
+    },
+    seen,
+  );

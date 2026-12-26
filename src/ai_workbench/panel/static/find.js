@@ -6,7 +6,7 @@ const FIND_WAIT_MS = 45_000; // the laptop may look for several words one after 
 const FIND_WHY = { words: "再加一個詞，例如「上個月 民宿」。", broken: "清單現在讀不了，等一下再找。", refused: "OpenClaw 現在找不了，等一下再試。" };
 
 /** ``openSheet``, ``closeSheet``, ``openCard``: see app.js. ``chat`` knows what is on the phone. */
-export function makeFind({ h, openSheet, closeSheet, openCard, chat, goTo, lost, sample }) {
+export function makeFind({ h, openSheet, closeSheet, openCard, chat, goTo, lost, kept, sample }) {
   let words = "";
   let where = null; // a space's id; null: everywhere
   let asked = 0; // an answer to an older question is dropped
@@ -66,7 +66,8 @@ export function makeFind({ h, openSheet, closeSheet, openCard, chat, goTo, lost,
     const here = (x) => where === null || x.space === where;
     const decided = chat.decided().filter(here).slice(0, 8);
     const parts = chat.sections().filter(here).slice(0, 30);
-    put(list("決定過的事", decided.map((d) => row(d.title, d.text, () => openCard(d.id, d.title)))),
+    put(kept.offered() && h("div", { class: "acts" }, h("button", { class: "act", onclick: () => kept.open(where && chat.titleOf(where)) }, "總管記住的事")),
+      list("決定過的事", decided.map((d) => row(d.title, d.text, () => openCard(d.id, d.title)))),
       list("最近聊的", parts.map((s) => row(`${s.name}，${clock(s.at, Date.now())}`, s.title, () => jump(s)))),
       !decided.length && !parts.length && h("p", { class: "small" }, "打幾個字就能找，也可以說時間，例如「昨天」「上個月」「11 月」。"));
   }
