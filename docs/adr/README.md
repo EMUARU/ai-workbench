@@ -50,6 +50,8 @@ All records were checked against what is built and running on 2026-12-26: [what 
 | [0030](0030-skills-that-learn.md) | Skills that learn: drafts from experience, a trial before use, and a small shelf | Accepted |
 | [0032](0032-one-agent-whoever-answers.md) | One agent for the owner, whichever vendor answers: a used-up vendor is not a failed chat | Accepted |
 
+0031 is kept for the sealed memory backup (#155).
+
 ## Plans that were dropped
 
 | Plan | Where it was | Replaced by |
