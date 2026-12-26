@@ -133,7 +133,7 @@ function needCard(n) {
       n.untrusted && h("p", { class: "small" }, "內容整理自網路，選之前先看一下"),
       h("p", null, n.text),
       h("div", { class: "acts" }, n.options.map((o, i) =>
-        h("button", { class: i + 1 === n.recommend ? "act main" : "act", onclick: go(i + 1) }, i + 1 === n.recommend ? `${o}（建議）` : o))));
+        h("button", { class: i + 1 === n.recommend ? "act main" : "act", "data-pick": `${n.id}-${i + 1}`, onclick: go(i + 1) }, i + 1 === n.recommend ? `${o}（建議）` : o))));
   }
   if (n.kind === "accept") {
     const link = webLink(n.where);
@@ -309,41 +309,67 @@ function whenButtons(pick) {
 
 /** What the chief wrote down about it: where it stands first, then what was decided. */
 function cardPage(t) {
-  if (!state.cards) return null;
-  asks = t.id;
-  setTimeout(() => (askCard(), tellCard(t.id)));
-  return h("div", null, h("div", { id: "card-ask" }), pageOf(t), h("div", { id: "card-story" }));
+  if (!state.cards) return pageOf(t);
+  setTimeout(() => showCard(t.id));
+  return cardParts();
 }
 
+const cardParts = () => h("div", null, h("div", { id: "card-ask" }), h("div", { id: "card-page" }), h("div", { id: "card-story" }));
 let asks = ""; // the card on the sheet
-/** What it waits for the owner to choose, one question at a time. */
+let asked = ""; // what its questions looked like when drawn
+let written = ""; // and its page
+
+function showCard(id) {
+  asks = id;
+  asked = written = "";
+  askCard();
+}
+
+/** What it waits for the owner to choose, one question at a time, and its page. Called with
+ * every look; what did not change is left alone, so a finger or the focus stays where it is. */
 function askCard() {
   const box = $("card-ask");
   if (!box) return;
   const all = state.needs.items.filter((n) => n.card === asks);
-  const next = all.find((n) => !chat.answered(n));
+  const open = all.filter((n) => !chat.answered(n));
   const last = all.findLast((n) => chat.answered(n));
-  const focus = box.contains(document.activeElement);
-  box.replaceChildren(...[last && needCard(last), next && needCard(next), all.filter((n) => !chat.answered(n)).length > 1 && h("p", { class: "small" }, `回答後還有 ${all.filter((n) => !chat.answered(n)).length - 1} 題`)].filter(Boolean));
-  if (focus) box.querySelector("button")?.focus({ preventScroll: true });
+  const looks = JSON.stringify([last?.id, last && chat.answered(last), open]);
+  if (looks !== asked) {
+    asked = looks;
+    const at = box.contains(document.activeElement) && document.activeElement;
+    box.replaceChildren(...[last && needCard(last), open[0] && needCard(open[0]), open.length > 1 && h("p", { class: "small" }, `回答後還有 ${open.length - 1} 題`)].filter(Boolean));
+    // The same button, else the one to undo; never another answer.
+    const buttons = [...box.querySelectorAll("button")];
+    if (at) (buttons.find((b) => at.dataset.pick && b.dataset.pick === at.dataset.pick) ?? buttons.find((b) => !b.dataset.pick) ?? sheet.querySelector("button"))?.focus({ preventScroll: true });
+  }
+  const t = state.promises.items.find((x) => x.id === asks);
+  const page = JSON.stringify([t?.now, t?.next, t?.turn, t?.decided]);
+  if (page === written) return;
+  written = page;
+  $("card-page").replaceChildren(...[t && pageOf(t)].filter(Boolean));
+  tellCard(asks);
 }
 
-/** How it went and what it used: asked for when the card is opened, not with every look. */
+/** How it went, then what it used: OpenClaw counts that, and may be slow or away. */
 async function tellCard(id) {
-  let c = null;
-  try {
-    const res = sampleNode ? null : await fetch(`api/card?id=${id}`, { cache: "no-store", signal: AbortSignal.timeout(WAIT_MS) });
-    c = res ? res.ok && (await res.json()) : sampleCard(id);
-  } catch {
-    /* the rest of the card is still there */
-  }
+  const ask = async (path) => {
+    try {
+      const res = await fetch(`${path}?id=${id}`, { cache: "no-store", signal: AbortSignal.timeout(WAIT_MS) });
+      return res.ok ? await res.json() : null;
+    } catch {
+      return null;
+    }
+  };
+  const look = written;
+  const c = sampleNode ? sampleCard(id) : await ask("api/card");
   const box = $("card-story");
-  if (!box || asks !== id) return;
+  if (!box || asks !== id || written !== look) return;
   if (!c) return void box.replaceChildren(h("p", { class: "small" }, "經過現在讀不到。"));
   const now = Date.now();
-  const spent = spentWords(c.spent);
-  box.replaceChildren(h("details", { class: "card page" }, h("summary", null, "經過", h("span", { class: "small" }, spent)),
+  const spent = h("span", { class: "small" });
+  box.replaceChildren(h("details", { class: "card page", open: box.querySelector("details")?.open }, h("summary", null, "經過", spent),
     h("ol", { class: "story" }, c.story.toReversed().map((s) => h("li", null, h("span", { class: "small" }, s.at ? clock(s.at, now) : ""), [STORY[s.kind], s.text].filter(Boolean).join("："))))));
+  spent.textContent = spentWords(sampleNode ? c.spent : await ask("api/card/spent"));
 }
 
 const sampleCard = (id) => {
@@ -355,7 +381,7 @@ const sampleCard = (id) => {
 function pageOf(t) {
   const who = { me: "輪到你", platform: `輪到${state.chief}` }[t.turn];
   const rows = [["目前", t.now], ["下一步", [t.next, who].filter(Boolean).join("，")]].filter(([, x]) => x);
-  if (!rows.length && !t.decided?.length) return "";
+  if (!rows.length && !t.decided?.length) return null;
   return h("div", { class: "card page" }, rows.map(([name, x]) => h("p", null, h("b", null, name), x)),
     t.decided?.length > 0 && [h("b", null, "已決定"), h("ul", null, t.decided.toReversed().map((d) => h("li", null, d)))]);
 }
@@ -366,10 +392,9 @@ function openCard(id, title) {
   if (t) return taskSheet(t);
   const more = state.promises.more > 0 || !state.promises.ok;
   openSheet("task", "這件事", h("p", { class: "say" }, title), h("p", { class: "small" }, more ? "清單很長，它排在後面。" : "已經不在清單上：做完了，或不做了。"),
-    h("div", { id: "card-story" }),
+    state.cards && cardParts(),
     !more && h("div", { class: "acts" }, h("button", { class: "act", onclick: () => changeTask({ op: "reopen", id }, { id, text: title, due: "", platform: false }) }, "放回清單")));
-  asks = id;
-  tellCard(id);
+  if (state.cards) showCard(id);
 }
 
 /** What the next words are about, chosen by hand. */

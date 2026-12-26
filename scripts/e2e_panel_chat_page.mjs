@@ -87,10 +87,11 @@ class Laptop {
     if (this.mode === "gone") return q.socket.destroy();
     if (this.mode === "owner") return r.writeHead(403).end("x");
     if (url.pathname === "/api/state") return r.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(this.state));
+    if (url.pathname === "/api/card/spent") return r.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ answers: 4, seconds: 6, tokens: 52000, again: 37000 }));
     if (url.pathname === "/api/card") {
       const id = url.searchParams.get("id");
       const story = [{ at: new Date(Date.now() - 86400_000).toISOString(), kind: "new", text: "" }, { at: new Date().toISOString(), kind: "now", text: `還是卡紙 ${id}` }];
-      return r.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ id, story, spent: { answers: 4, seconds: 6, tokens: 52000, again: 37000 } }));
+      return r.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ id, story}));
     }
     if (url.pathname === "/api/chat") {
       this.shown.push(Number(url.searchParams.get("shown")));
@@ -1450,6 +1451,11 @@ const carded = {
     await p.waitForSelector("#card-ask:has-text('換哪一台？')");
     assert.ok(!(await p.innerText("#card-ask")).includes("什麼時候送"));
     assert.ok((await p.innerText("#card-ask")).includes("還有 1 題"));
+    await p.focus('#card-ask button:has-text("乙")');
+    l.state.needs.items.push(ask("D7-3", "誰去送？"));
+    await p.evaluate(() => document.querySelector("#refresh").click());
+    await p.waitForSelector("#card-ask:has-text('還有 2 題')");
+    assert.equal(await p.evaluate(() => document.activeElement.textContent), "乙"); // not another answer
     await p.click('#card-ask button:has-text("乙")');
     await p.waitForSelector("#card-ask:has-text('什麼時候送？')");
     assert.ok((await p.innerText("#card-ask")).includes("你選了「乙」"));
@@ -1458,6 +1464,16 @@ const carded = {
     await p.click("#card-story summary");
     const story = await p.innerText("#card-story");
     for (const x of ["還是卡紙 C1226-2", "開始", "回答 4 次", "5.2 萬"]) assert.ok(story.includes(x), x);
+  },
+  "a finished thing still has its question and its story": async (p, l) => {
+    l.addTo("C1226-2", "them", "修好了");
+    l.state.promises.items = l.state.promises.items.filter((t) => t.id !== "C1226-2");
+    l.state.needs.items.push({ kind: "decision", id: "D7-1", text: "舊的那台要丟嗎？", options: ["丟", "留"], recommend: 1, untrusted: false, card: "C1226-2" });
+    await p.click("#refresh");
+    await p.click('.matter button:has-text("修好印表機")');
+    await p.waitForSelector("#card-ask:has-text('舊的那台要丟嗎？')");
+    await p.waitForSelector("#card-story:has-text('回答 4 次')");
+    assert.ok((await p.innerText("#sheet")).includes("已經不在清單上"));
   },
   "a sentence can start a new thing": async (p, l) => {
     await p.fill("#say", "幫我查一下日本的簽證");

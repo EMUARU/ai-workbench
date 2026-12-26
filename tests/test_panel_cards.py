@@ -17,6 +17,7 @@ from ai_workbench.panel import chat, server, tasks, view
 from ai_workbench.secretary import cards, cli
 from ai_workbench.secretary.commitments import CommitmentStore
 from ai_workbench.secretary.config import SecretaryConfig
+from ai_workbench.secretary.prep import DecisionStore
 
 NOW = datetime(2026, 12, 25, 10, 0, tzinfo=ZoneInfo("Asia/Taipei"))
 MAIN = "agent:main:main"
@@ -274,6 +275,33 @@ def test_a_decision_about_a_card_ends_on_its_page(cfg, store, tmp_path):
     assert "很長：河邊河邊" in sessions(cfg)[key]["page"]
 
 
+def test_an_answer_that_missed_the_page_gets_there_the_next_time(
+    cfg, store, tmp_path, monkeypatch, capsys
+):
+    cid = store.add("找房子", NOW).id
+    toml = tmp_path / "secretary.toml"
+    where = {"commitments_file": cfg.commitments_file, "decisions_file": str(tmp_path / "d.jsonl")}
+    toml.write_text("[paths]\n" + "\n".join(f"{k} = {json.dumps(v)}" for k, v in where.items()))
+
+    def run(*args):
+        return cli.main(["--config", str(toml), "decide", *args])
+
+    assert run("add", "選哪間？", "--option", "山腳", "--option", "河邊", "--card", cid) == 0
+    did = DecisionStore(where["decisions_file"]).open()[0].id
+
+    def busy(*args, **kw):
+        raise TimeoutError
+
+    with monkeypatch.context() as m:
+        m.setattr(CommitmentStore, "write_page", busy)
+        assert run("answer", did, "2") == 1
+    assert "再執行一次" in capsys.readouterr().err
+    assert run("answer", did, "1") == 1  # another answer is not taken
+    for _ in range(2):  # and twice the same is one line
+        assert run("answer", did, "2") == 0
+        assert [d.partition(" ")[2] for d in store.all()[cid].decided] == ["選哪間？：河邊"]
+
+
 def test_a_card_tells_how_it_went(cfg, store):
     cid = store.add("找房子", NOW).id
     store.write_page(cid, NOW, stands="看了一間", decided="要能養貓")
@@ -294,22 +322,23 @@ def test_only_the_owner_reads_a_card(gw, cfg, store):
     site = server.make(cfg, 0)
     threading.Thread(target=site.serve_forever, daemon=True).start()
 
-    def get(card, **headers):
+    def get(card, path="/api/card", **headers):
         con = http.client.HTTPConnection("127.0.0.1", site.server_address[1], timeout=20)
-        con.request("GET", f"/api/card?id={card}", headers=headers)
+        con.request("GET", f"{path}?id={card}", headers=headers)
         res = con.getresponse()
         body = res.read()
         return res.status, json.loads(body) if body.startswith(b"{") else None
 
     try:
-        assert get(cid, Host="evil.example")[0] == 403
-        assert get(cid, **{"Tailscale-User-Login": "x@example.com"})[0] == 403
+        for path in ("/api/card", "/api/card/spent"):
+            assert get(cid, path, Host="evil.example")[0] == 403
+            assert get(cid, path, **{"Tailscale-User-Login": "x@example.com"})[0] == 403
         for bad in ("C1111-1", "..%2Fx", ""):
             assert get(bad) == (404, {"why": "gone"})
         status, card = get(cid)
-        assert (status, card["text"], card["spent"]) == (200, "找房子", None)
+        assert (status, card["text"]) == (200, "找房子")
         gw.close()  # OpenClaw is down: the card is still there
-        assert get(cid)[0] == 200
+        assert get(cid)[0] == 200 and get(cid, "/api/card/spent") == (200, None)
         cfg.panel_cards = False
         assert get(cid)[0] == 404
     finally:
@@ -325,7 +354,7 @@ def test_what_a_card_used_comes_from_openclaw(gw, cfg, store):
     }  # fmt: skip
     gw.answers["sessions.usage"] = {"sessions": [{"usage": use}]}
     assert chat.spent(cfg, cid) == {"answers": 4, "tokens": 52000, "again": 37000, "seconds": 6}
-    assert gw.calls[-1][1] == {"key": cards.key(cfg, cid)}
+    assert gw.calls[-1][1]["key"] == cards.key(cfg, cid)
     for odd in ({}, {"sessions": []}, {"sessions": [{"usage": None}]}, {"error": {"code": "NO"}}):
         gw.answers["sessions.usage"] = odd
         assert chat.spent(cfg, cid) is None

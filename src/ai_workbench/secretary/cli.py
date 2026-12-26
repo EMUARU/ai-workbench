@@ -539,6 +539,16 @@ def _watch(system: System, cfg: SecretaryConfig) -> None:
             pusher.join(STOP_WAIT_S)
 
 
+def _decided(cfg: SecretaryConfig, d: prep.Decision, chosen: str, now: datetime) -> None:
+    """Put an answer on its card's page, once: the card's conversation has to know it."""
+    asked = " ".join(d.question.split())[: MAX_LINE // 2]
+    words = f"{asked}：{' '.join(chosen.split())}"[:MAX_LINE]
+    store = CommitmentStore(cfg.commitments_file)
+    if not any(line.endswith(f" {words}") for line in store.all()[d.card].decided):
+        store.write_page(d.card, now, decided=words)
+    cards.refresh(cfg)
+
+
 def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[int, str]:
     args = _parser().parse_args(argv)
     now = system.now()
@@ -780,15 +790,16 @@ def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[in
                     rows.append(f"{d.id}  {d.question}  {opts}")
                 return 0, "\n".join(rows) or "（沒有等你決定的事）"
             if args.action == "answer":
-                d = store.answer(args.id, args.choice, local_now)
+                d = store.all().get(args.id)
+                again = d and d.card and d.status == "answered" and d.answer == args.choice
+                if not again:  # the same answer once more only finishes the card's page
+                    d = store.answer(args.id, args.choice, local_now)
                 chosen = d.options[d.answer - 1]
-                if d.card:  # it is what its conversation has to know from now on
-                    asked = " ".join(d.question.split())[: MAX_LINE // 2]
-                    words = f"{asked}：{' '.join(chosen.split())}"[:MAX_LINE]
-                    CommitmentStore(cfg.commitments_file).write_page(
-                        d.card, local_now, decided=words
-                    )
-                    cards.refresh(cfg)
+                if d.card and not d.untrusted:
+                    try:
+                        _decided(cfg, d, chosen, local_now)
+                    except (OSError, ValueError):
+                        return 1, f"{d.id} 的選擇記下了，但還沒寫進 {d.card} 的紀錄；再執行一次就好"
                 return 0, f"{d.id} → 選 {d.answer}. {chosen}"
             store.drop(args.id)
             return 0, f"{args.id} → 不用決定了"

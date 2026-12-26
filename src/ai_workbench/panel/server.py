@@ -139,9 +139,9 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send(HTTPStatus.INTERNAL_SERVER_ERROR, "現在讀不到。".encode())
                 return
             self._send(HTTPStatus.OK, body, "application/json; charset=utf-8")
-        elif path == "/api/card" and self.server.cfg.panel_cards:
+        elif path in ("/api/card", "/api/card/spent") and self.server.cfg.panel_cards:
             if allowed(self.headers, self.server.owner):
-                self._card()
+                self._card(path.endswith("/spent"))
             else:
                 self._send(HTTPStatus.FORBIDDEN, "這個小窗只給主人看。".encode())
         elif path == "/api/chat" and self.server.cfg.panel_chat:
@@ -203,8 +203,8 @@ class _Handler(BaseHTTPRequestHandler):
             status, json.dumps({"why": why} | more).encode(), "application/json; charset=utf-8"
         )
 
-    def _card(self) -> None:
-        """One card. What OpenClaw counted is extra: without it the rest is still shown."""
+    def _card(self, spent: bool) -> None:
+        """One card, or what OpenClaw counted for it: asked for apart, because it may be slow."""
         cid = parse_qs(urlsplit(self.path).query).get("id", [""])[0]
         try:
             found = view.card(self.server.cfg, cid) if cards.ID.fullmatch(cid) else None
@@ -213,10 +213,11 @@ class _Handler(BaseHTTPRequestHandler):
             return self._say(HTTPStatus.INTERNAL_SERVER_ERROR, "broken")
         if found is None:
             return self._say(HTTPStatus.NOT_FOUND, "gone")
-        try:
-            found["spent"] = chat.spent(self.server.cfg, cid)
-        except (GatewayError, OSError):
-            found["spent"] = None
+        if spent:
+            try:
+                found = chat.spent(self.server.cfg, cid)
+            except (GatewayError, OSError):
+                found = None
         body = json.dumps(found, ensure_ascii=False).encode(errors="replace")
         self._send(HTTPStatus.OK, body, "application/json; charset=utf-8")
 

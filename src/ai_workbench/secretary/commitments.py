@@ -250,7 +250,7 @@ class CommitmentStore:
                 out.append({"at": ev.get("created", ""), "kind": "new", "text": ""})
             elif op == "page":
                 out += [
-                    {"at": at, "kind": "decided", "text": d.split(" ", 1)[1]}
+                    {"at": at, "kind": "decided", "text": d.partition(" ")[2] or d}
                     for d in ev.get("decided", [])
                 ]
                 if ev.get("now"):
