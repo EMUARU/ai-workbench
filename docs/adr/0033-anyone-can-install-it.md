@@ -16,7 +16,7 @@ Today only one computer has everything, and it got there by hand over two weeks:
 2. **One core does the work, everywhere.** `ai_workbench.setup` is a list of steps. Each step says how to see that it is done, and does its work only when it is not. Windows, a Linux computer and the cloud host differ only in how Python gets there and how programs start by themselves.
 3. **The questions are one local page**, with a default for each. Closing it with nothing changed gives a working setup. The page opens again later and is then the settings page.
 4. **Sign-ins are the vendors' own.** The page opens `openclaw models auth login` or `claude auth login`; we never see, ask for or store a password or token.
-5. **An own OpenClaw profile**, `ai-workbench`. An OpenClaw that is already there keeps its settings, agents and port.
+5. **An own OpenClaw profile**, `ai-workbench`. An OpenClaw that is already there keeps its settings, agents and port. Every call, sign-ins included, goes through one wrapper that sets the profile; nothing of ours runs a bare `openclaw`.
 6. **Files the owner edited stay edited.** Running setup again changes a setting only when its answer changed.
 7. **What costs quota, money or privacy is off until chosen**, and the page says what it costs: prepared work, scheduled reports, dictation (a large download), GitHub.
 8. **Fixed versions** of Node, Python and OpenClaw, checked by SHA-256 or by the registry's integrity hash. We raise them after our own end-to-end checks passed.

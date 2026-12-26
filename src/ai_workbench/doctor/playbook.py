@@ -310,7 +310,9 @@ PLAYBOOK: dict[str, Plan] = {
     "gh_logged_out": Plan(
         [],
         lambda cfg: (
-            f"在筆電對 {cfg.gh_login_script} 按右鍵 →「用 PowerShell 執行」，瀏覽器跳出來後按授權。"
+            f"打開「{cfg.setup_app}」，按 GitHub 旁邊的「登入」。"
+            if cfg.setup_app
+            else f"在筆電對 {cfg.gh_login_script} 按右鍵 →「用 PowerShell 執行」，瀏覽器跳出來後按授權。"
             if cfg.gh_login_script
             else f"在筆電開「終端機」，貼上 `{cfg.gh} auth login --web`，瀏覽器跳出來後按授權。"
         ),

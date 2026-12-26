@@ -26,7 +26,13 @@ def test_without_a_phone_doctor_does_not_ask_for_tailscale():
 
 @pytest.mark.parametrize(
     "symptom",
-    ["model_auth_failed", "openclaw_cli_broken", "secretary_down", "secretary_config_bad"],
+    [
+        "model_auth_failed",
+        "openclaw_cli_broken",
+        "secretary_down",
+        "secretary_config_bad",
+        "gh_logged_out",
+    ],
 )
 def test_what_doctor_cannot_repair_goes_to_the_setup_program(symptom):
     ours, others = DoctorConfig(), DoctorConfig(setup_app=APP)
