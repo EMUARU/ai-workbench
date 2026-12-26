@@ -3,14 +3,17 @@
 
 import { HEAR_MAX_S, HEAR_RATE, ulaw, voiceOf } from "./model.js";
 
+const BEFORE_MS = 1100; // of a recording that began before the owner did: their first word
 const QUIET = 0.01; // the loudest moment of a recording in which nobody spoke
 
 /** ``hear(sound)`` gives { why, text }. ``done(text, tapped)`` gets the words, and whether
  *  the owner ended the recording (true) or was heard to stop ("auto"), not a call, the limit or a hidden page; ``failed(why)`` the
  *  reason when there are none, ``changed`` is called when something to show is different.
+ *  ``barged`` is called when someone speaks while an answer is read (``watch``), with false when the
+ *  microphone cannot do that.
  *  ``warm`` lets the laptop get ready while the owner speaks. While ``stays()``, the sound
  *  system of the phone stays open: an iPhone opens it only in a tap. */
-export function makeVoice({ hear, warm, done, failed, changed, stays }) {
+export function makeVoice({ hear, warm, done, failed, changed, stays, barged }) {
   let state = ""; // "" | "opening" | "on" | "hearing" | "kept": not heard yet, can be tried again
   let turn = 0; // goes up with every start and end: an older step must not go on
   let recorder = null;
@@ -21,6 +24,8 @@ export function makeVoice({ hear, warm, done, failed, changed, stays }) {
   let ticker = 0;
   let sound = null;
   let tapped = false;
+  let watcher = null; // set while it only waits for somebody to speak: state stays ""
+  let from = 0; // when what is to be heard begins, if not with the recording
 
   function to(next) {
     state = next;
@@ -36,6 +41,7 @@ export function makeVoice({ hear, warm, done, failed, changed, stays }) {
   }
 
   function release() {
+    watcher = null;
     mute();
     if (stays()) return;
     context?.close().catch(() => {});
@@ -45,19 +51,34 @@ export function makeVoice({ hear, warm, done, failed, changed, stays }) {
   /** ``listener``: ends the recording by itself (makeListener). */
   async function start(listener = null) {
     if (state) return;
+    if (watcher) cancel();
+    to("opening");
+    open(listener);
+  }
+
+  /** While an answer is read: the microphone is open, and with ``heard`` telling that someone
+   *  speaks it becomes a recording that has their first word too. Without a microphone nothing
+   *  is said about it: the button still works. */
+  function watch(heard, listener) {
+    if (state || watcher) return;
+    watcher = heard;
+    open(listener);
+  }
+
+  async function open(listener) {
     const mine = ++turn;
     tapped = false;
-    to("opening");
+    from = 0;
     try {
       context ??= new AudioContext(); // in the tap itself, or iPhones keep it silent
       const got = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
       if (mine !== turn) return got.getTracks().forEach((t) => t.stop());
       stream = got;
-      warm();
+      if (!watcher) warm();
       const parts = [];
       const rec = (recorder = new MediaRecorder(stream));
       rec.addEventListener("dataavailable", (e) => e.data.size && parts.push(e.data));
-      rec.addEventListener("stop", () => mine === turn && ended(new Blob(parts, { type: rec.mimeType })));
+      rec.addEventListener("stop", () => mine === turn && (watcher ? cancel() : ended(new Blob(parts, { type: rec.mimeType }))));
       stream.getAudioTracks()[0].addEventListener("ended", () => finish()); // a call came in
       const meter = context.createAnalyser();
       context.createMediaStreamSource(stream).connect(meter);
@@ -67,6 +88,15 @@ export function makeVoice({ hear, warm, done, failed, changed, stays }) {
       ticker = setInterval(() => {
         meter.getFloatTimeDomainData(wave);
         level = Math.sqrt(wave.reduce((sum, x) => sum + x * x, 0) / wave.length);
+        if (watcher) {
+          if (!watcher(level)) return;
+          watcher = null;
+          begun = Date.now();
+          from = begun - BEFORE_MS;
+          warm();
+          to("on");
+          return barged(true);
+        }
         const heard = listener?.(level, Date.now()); // only in a conversation
         if (heard === "nobody") {
           cancel();
@@ -76,10 +106,12 @@ export function makeVoice({ hear, warm, done, failed, changed, stays }) {
         else if (Date.now() - begun >= HEAR_MAX_S * 1000) finish();
         else changed();
       }, 100);
-      to("on");
+      if (!watcher) to("on");
     } catch (e) {
       if (mine !== turn) return;
+      const only = watcher;
       cancel();
+      if (only) return barged(false);
       failed(e?.name === "NotAllowedError" ? "nomic" : "mic");
     }
   }
@@ -92,21 +124,23 @@ export function makeVoice({ hear, warm, done, failed, changed, stays }) {
 
   /** The page is put away: it records nothing from here on. */
   function leave() {
-    if (state === "opening") cancel();
+    if (state === "opening" || watcher) cancel();
     else finish();
   }
 
   async function ended(blob) {
     const mine = turn;
+    const lasts = from ? (Date.now() - from) / 1000 : Infinity;
     mute(); // before anything that may take time or be put to sleep
     to("hearing");
     try {
       const whole = await context.decodeAudioData(await blob.arrayBuffer());
-      const small = new OfflineAudioContext(1, Math.min(HEAR_MAX_S, whole.duration) * HEAR_RATE + 1, HEAR_RATE);
-      const from = small.createBufferSource();
-      from.buffer = whole;
-      from.connect(small.destination);
-      from.start();
+      const skip = Math.max(0, whole.duration - lasts);
+      const small = new OfflineAudioContext(1, Math.min(HEAR_MAX_S, whole.duration - skip) * HEAR_RATE + 1, HEAR_RATE);
+      const source = small.createBufferSource();
+      source.buffer = whole;
+      source.connect(small.destination);
+      source.start(0, skip);
       const samples = (await small.startRendering()).getChannelData(0).subarray(0, HEAR_MAX_S * HEAR_RATE);
       if (mine !== turn) return;
       release();
@@ -148,7 +182,7 @@ export function makeVoice({ hear, warm, done, failed, changed, stays }) {
   }
 
   return {
-    start, release: () => !state && release(), leave, cancel, again: ask,
+    start, watch, release: () => (watcher ? cancel() : !state && release()), leave, cancel, again: ask,
     finish: () => finish(true),
     state: () => state,
     level: () => level,
@@ -169,6 +203,8 @@ export function makeReader({ changed, failed, fetched }) {
   const mouth = window.speechSynthesis;
   mouth?.getVoices(); // asks for the list: some phones hand it over only a moment later
   let todo = []; // { text, sound }: the first one is being read
+  let last = ""; // what was read before it
+  let holds = false; // stopped for a moment
   let now = null; // what is being read: an utterance (some phones forget one that nobody holds) or a sound
   let allowed = false; // phones let a page speak only once it was tapped
   let timer = 0;
@@ -191,6 +227,8 @@ export function makeReader({ changed, failed, fetched }) {
   function quiet() {
     const was = todo.length;
     todo = [];
+    last = "";
+    holds = false;
     hush();
     if (was) changed();
   }
@@ -204,7 +242,7 @@ export function makeReader({ changed, failed, fetched }) {
   function over() {
     clearTimeout(timer);
     now = null;
-    todo.shift();
+    last = todo.shift().text;
     if (todo.length) next();
     else changed();
   }
@@ -239,12 +277,13 @@ export function makeReader({ changed, failed, fetched }) {
     from.connect(context.destination);
     from.onended = () => mine === now && over();
     from.start();
+    mine.sounds = true;
     timer = setTimeout(() => fail("stuck"), 1000 * sound.duration + 5000);
   }
 
   function next() {
     clearTimeout(timer);
-    if (!todo.length || !allowed) return;
+    if (!todo.length || !allowed || holds) return;
     if (own()) return void play(todo[0]);
     if (!mouth) return fail("none");
     const voices = mouth.getVoices();
@@ -259,7 +298,21 @@ export function makeReader({ changed, failed, fetched }) {
 
   return {
     quiet,
+    /** Stops in the middle of a sentence; ``go`` begins that sentence again. */
+    hold() {
+      holds = true;
+      hush();
+    },
+    go() {
+      if (!holds) return;
+      holds = false;
+      next();
+    },
+    /** The sentences that the microphone may have heard. */
+    lately: () => last + (todo[0]?.text ?? ""),
     reading: () => todo.length > 0,
+    /** Something can be heard right now: not while its sound is still being made. */
+    sounds: () => Boolean(now?.sounds || now?.text),
     /** Something is to be read, but the phone wants a tap first. */
     waits: () => todo.length > 0 && !allowed,
     able: () => laptop || Boolean(mouth && voiceOf(mouth.getVoices())),

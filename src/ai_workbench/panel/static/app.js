@@ -201,7 +201,7 @@ function render() {
   const why = away || (loading && state && now - new Date(state.at).getTime() > OLD_MS ? "正在連筆電。" : "");
   $("notice").hidden = !why;
   $("notice").textContent = why && state ? `${why}下面是 ${clock(state.at, now)} 的樣子。` : why;
-  chat.state({ chat: state?.chat === true, voice: state?.voice === true, undo: look.undo, handsfree: look.handsfree, pause: look.pause, speaker: state?.speaker === true, voiceName: look.voice, read: look.read, chief: state?.chief ?? "總管", cards: state?.cards === true, things: listed(state?.promises), more: state?.promises.more > 0, spaces: listed(state?.spaces) });
+  chat.state({ chat: state?.chat === true, voice: state?.voice === true, undo: look.undo, handsfree: look.handsfree, barge: look.barge, pause: look.pause, speaker: state?.speaker === true, voiceName: look.voice, read: look.read, chief: state?.chief ?? "總管", cards: state?.cards === true, things: listed(state?.promises), more: state?.promises.more > 0, spaces: listed(state?.spaces) });
   if (view === "chat" && !state?.chat) show("home");
   $("open-find").hidden = !state?.chat;
   if (!state?.chat && sheet.dataset.kind === "find") sheet.close(); // it shows what was said
@@ -689,7 +689,8 @@ function lookSheet(focus) {
     state?.chat && state.speaker && choices("voice", "唸的聲音", VOICES),
     state?.voice && choices("pause", "對話時停多久算說完", PAUSES),
     state?.chat && h("div", { class: "card spaced" }, h("div", { class: "line" }, h("span", null, "按下答案後留 4 秒可以取消"), toggle("按下答案後留 4 秒可以取消", look.undo, (on) => setLook({ undo: on }))),
-      state.voice && h("div", { class: "line" }, h("span", null, "說完直接送出，不先看文字"), toggle("說完直接送出，不先看文字", look.handsfree, (on) => setLook({ handsfree: on })))),
+      state.voice && h("div", { class: "line" }, h("span", null, "說完直接送出，不先看文字"), toggle("說完直接送出，不先看文字", look.handsfree, (on) => setLook({ handsfree: on }))),
+      state.voice && h("div", { class: "line" }, h("span", null, "對話時直接開口就能插話"), toggle("對話時直接開口就能插話", look.barge, (on) => setLook({ barge: on })))),
     h("fieldset", null, h("legend", null, "首頁放什麼"),
       h("div", { class: "card" },
         look.order.map((id, i) => h("div", { class: "line" }, h("span", null, SECTIONS[id]), arrow(id, -1, i), arrow(id, 1, i),

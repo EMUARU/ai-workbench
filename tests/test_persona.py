@@ -750,3 +750,13 @@ def test_template_example_parses_when_uncommented(tmp_path):
     )
     p = persona.from_config(_cfg(tmp_path, body))
     assert p.problems == () and p.themed and p.chief == "阿福"
+
+
+def test_the_orders_tell_about_voice_only_where_there_is_one():  # 63
+    off = orders.render(SecretaryConfig())
+    on = orders.render(SecretaryConfig(panel_chat=True, panel_voice=True))
+    assert "對話模式" not in off
+    assert "他隨時可以插話" in on
+    start, end = on.index("\n### 老闆用說的"), on.index("\n### 平台狀態")
+    assert on[:start] + on[end:] == off  # nothing else is different
+    assert end - start < 200  # it is read with every message

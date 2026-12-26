@@ -100,6 +100,17 @@ def _cards(cfg: SecretaryConfig) -> str:
 """
 
 
+def _voice(cfg: SecretaryConfig) -> str:
+    if not (cfg.panel_chat and cfg.panel_voice):
+        return ""
+    return """
+### 老闆用說的
+
+老闆手機的小窗有對話模式：他說的話先變成文字才到你這裡（可能聽錯字，照意思理解），你的回覆會唸給他聽。
+他隨時可以插話：直接開口，或按麥克風。小窗自己會停，你不用做什麼。
+"""
+
+
 def render(cfg: SecretaryConfig) -> str:
     cmd = cfg.self_command
     program, trigger, overdue = (
@@ -152,7 +163,7 @@ def render(cfg: SecretaryConfig) -> str:
 - 完成就 `{cmd} commit done <ID>`；延後就 `{cmd} commit snooze <ID> --due <時間>`；
   不做了就 `{cmd} commit drop <ID>`。
 - {overdue}
-{_cards(cfg)}
+{_cards(cfg)}{_voice(cfg)}
 ### 平台狀態
 
 - 只報素材裡每項檢查的**最新**狀態（「目前正常」或「目前仍需要你處理」）。

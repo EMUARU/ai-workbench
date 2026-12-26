@@ -3,7 +3,7 @@
 import { base64, makePhotos, ready } from "./photos.js";
 import { makeRich } from "./draw.js";
 import { makeReader, makeVoice } from "./voice.js";
-import { CARD, aloud, aloudSoFar, makeListener, lastDay, sections, aimOf, merged, saidSince, UNHEARD, HEAR_MAX_S, MAX_ALL, MAX_PHOTOS, MAX_SEND, UNDO_MS, UNSEEN_MS, WHY, afterTry, again, ago, askOld, cleanOutbox, clock, delivered, gist, missing, nextToSend, openAnswers, paused, sayLine } from "./model.js";
+import { CARD, aloud, aloudSoFar, dreamt, makeListener, makeWatcher, meant, lastDay, sections, aimOf, merged, saidSince, UNHEARD, HEAR_MAX_S, MAX_ALL, MAX_PHOTOS, MAX_SEND, UNDO_MS, UNSEEN_MS, WHY, afterTry, again, ago, askOld, cleanOutbox, clock, delivered, gist, missing, nextToSend, openAnswers, paused, sayLine } from "./model.js";
 
 const KEYS = { outbox: "panel-outbox", draft: "panel-draft", shots: "panel-shots", talk: "panel-talk", answers: "panel-answers", aim: "panel-aim", seen: "panel-seen", space: "panel-space" };
 const KEEP = 40; // messages in the copy for offline
@@ -33,7 +33,9 @@ export function makeChat({ h, stored, store, changed, look, open, choose, pins, 
   let handsfree = false;
   let pause = "normal";
   let voiceName = ""; // the laptop's voice that the owner chose
-  let talking = null; // a conversation by voice: { card, id, said, since, missed }, id: the message that waits for its answer
+  let barge = true; // speaking stops what is being read
+  let talking = null; // a conversation by voice: { card, id, said, since, missed, cut, wrong }, cut: somebody spoke while it read, wrong: how often that was nothing, id: the message that waits for its answer
+  let doubt = null; // what was read when a conversation ended while somebody may have cut in
   let warmed = 0;
   let reads = null; // which answers are read aloud; null: just opened
   let dictated = false; // the box holds words that were spoken
@@ -415,6 +417,12 @@ export function makeChat({ h, stored, store, changed, look, open, choose, pins, 
   });
   const voice = makeVoice({
     stays: () => Boolean(talking),
+    barged(yes) {
+      if (!talking) return voice.cancel();
+      if (!yes) return void (talking.wrong = 2); // it does not try again and again
+      talking.cut = true;
+      reader.hold(); // for now: what was said decides
+    },
     warm() {
       if (Date.now() - warmed < 90_000) return; // it stays ready for two minutes
       warmed = Date.now();
@@ -437,6 +445,14 @@ export function makeChat({ h, stored, store, changed, look, open, choose, pins, 
       }
     },
     done(text, tapped) {
+      if (talking?.cut) {
+        const wish = meant(text, reader.lately());
+        if (!wish) return tapped ? goOn() : endTalk(); // not tapped: a call came in
+        talking.cut = false;
+        reader.quiet();
+        if (wish === "wait") return listenOn();
+      } else if (talking && dreamt(text)) return unheard("unheard");
+      else if (doubt !== null && !meant(text, doubt)) return; // the page was put away over a noise
       const alone = !box.value.trim() && !shots.length; // else something else would go too
       box.value = [box.value, text].filter(Boolean).join("\n");
       dictated = true;
@@ -445,27 +461,34 @@ export function makeChat({ h, stored, store, changed, look, open, choose, pins, 
         if (!alone || !tapped) return endTalk(); // a call or the time limit ended it: not meant yet
         talking.missed = 0;
         const id = submit();
-        if (id) Object.assign(talking, { id, card: sentTo, said: 0, since: Date.now() });
+        if (id) Object.assign(talking, { id, card: sentTo, said: 0, since: Date.now(), wrong: 0 });
         else endTalk();
         if (id) went();
       } else if (handsfree && tapped === true && alone) submit(); // "auto" was for a conversation
     },
-    failed(why) {
-      if (talking && ["quiet", "unheard"].includes(why) && ++talking.missed < 3) {
-        voice.cancel();
-        tell("沒聽清楚，再說一次。");
-        return void listenOn();
-      }
-      endTalk();
-      tell(UNHEARD[why] ?? UNHEARD.away);
-    },
+    failed: unheard,
     changed: () => {
+      if (voice.state() === "opening") doubt = null;
       dock();
       if (!held || ["opening", "on"].includes(voice.state())) return;
       held = false;
       for (const t of every()) readNew(t);
     },
   });
+
+  function unheard(why) {
+    if (talking?.cut && ["quiet", "unheard"].includes(why)) {
+      voice.cancel();
+      return goOn();
+    } // else the laptop did not get it: maybe somebody meant it, so the recording is kept
+    if (talking && ["quiet", "unheard"].includes(why) && ++talking.missed < 3) {
+      voice.cancel();
+      tell("沒聽清楚，再說一次。");
+      return void listenOn();
+    }
+    endTalk();
+    tell(UNHEARD[why] ?? UNHEARD.away);
+  }
 
   // --- a conversation by voice: it listens, sends, reads the answer and listens again -------
 
@@ -477,7 +500,7 @@ export function makeChat({ h, stored, store, changed, look, open, choose, pins, 
     reader.quiet();
     reader.wake(); // this is the tap that lets the page speak and hear from here on
     if (!reader.able()) return tell("這支手機沒有自己的中文聲音，不能用說的對話。");
-    talking = { card: "", id: "", said: 0, since: 0, missed: 0 };
+    talking = { card: "", id: "", said: 0, since: 0, missed: 0, cut: false, wrong: 0 };
     talkTimer = setInterval(converse, 200);
     navigator.wakeLock?.request("screen").then((lock) => (talking ? (awake = lock) : lock.release())).catch(() => {});
     listenOn();
@@ -486,13 +509,24 @@ export function makeChat({ h, stored, store, changed, look, open, choose, pins, 
   function listenOn() {
     if (!talking) return;
     talking.id = "";
+    talking.cut = false;
+    reader.quiet(); // it has read all; what it hears now is not itself
     voice.start(makeListener(pause));
+  }
+
+  /** Nobody meant to cut in: it goes on with the sentence it was at. */
+  function goOn() {
+    talking.cut = false;
+    talking.wrong++;
+    reader.go();
+    dock();
   }
 
   /** What was said until now stays; an answer that is on its way still comes, unread. */
   function endTalk() {
     if (!talking) return;
     const { id, card } = talking;
+    doubt = talking.cut ? reader.lately() : null;
     const t = id && of(card);
     if (id && (!t || t.busy || t.messages.at(-1)?.who !== "them")) hushed.add(card); // else it is read again from the start
     talking = null;
@@ -507,6 +541,12 @@ export function makeChat({ h, stored, store, changed, look, open, choose, pins, 
   /** Reads what there is of the answer, sentence by sentence; after the last one it listens. */
   function converse() {
     if (!talking?.id || voice.state()) return;
+    // Twice in vain is enough: a noisy place must not cut an answer into pieces.
+    if (barge && talking.wrong < 2 && reader.sounds()) {
+      const loud = makeWatcher(talking.wrong);
+      // Between two sounds it learns nothing: silence is not how loud its own voice is.
+      voice.watch((level) => barge && reader.sounds() && loud(level), makeListener(pause, true));
+    }
     const { id, card } = talking;
     const waits = outbox.find((m) => m.id === id);
     if (waits?.state === "ask") {
@@ -940,7 +980,7 @@ export function makeChat({ h, stored, store, changed, look, open, choose, pins, 
     $("talk-on").disabled = !live || Date.now() < talkAt;
     $("ear-off").setAttribute("aria-label", talking ? "結束對話" : "不要這段錄音");
     $("dock").querySelector(".write").classList.toggle("hears", Boolean(ear || talking));
-    const said_ = { opening: "正在開麥克風…", on: `${duration(voice.seconds())}${voice.seconds() > HEAR_MAX_S - 20 ? `，最多 ${HEAR_MAX_S / 60} 分鐘` : ""}`, hearing: "正在聽寫…", kept: "錄音還在" }[ear] ?? (talking ? (reader.reading() ? "正在說，按麥克風可以插話" : `${chief}正在想…`) : "");
+    const said_ = { opening: "正在開麥克風…", on: `${duration(voice.seconds())}${voice.seconds() > HEAR_MAX_S - 20 ? `，最多 ${HEAR_MAX_S / 60} 分鐘` : ""}`, hearing: "正在聽寫…", kept: "錄音還在" }[ear] ?? (talking ? (reader.reading() ? barge && talking.wrong < 2 ? "正在說，直接開口就能插話" : "正在說，按麥克風可以插話" : `${chief}正在想…`) : "");
     if ($("ear-line").textContent !== said_) $("ear-line").textContent = said_;
     $("ear-level").hidden = ear !== "on";
     $("ear-level").style.setProperty("--level", Math.min(1, voice.level() * 6).toFixed(2));
@@ -1251,7 +1291,7 @@ export function makeChat({ h, stored, store, changed, look, open, choose, pins, 
     },
     speaking: () => Boolean(talking || voice.state()) || reader.reading(),
     /** From the laptop's records: is there chat, and how the chief is called. */
-    state({ chat: offered, voice: hears, undo: undo_, handsfree: free, pause: still, speaker, voiceName: who, read, chief: name, cards: cards_, things: list, more, spaces: projects }) {
+    state({ chat: offered, voice: hears, undo: undo_, handsfree: free, barge: cuts, pause: still, speaker, voiceName: who, read, chief: name, cards: cards_, things: list, more, spaces: projects }) {
       const was = JSON.stringify([carded, things, spaces]);
       // null: could not be read now. What the owner is writing must not move for that, nor
       // because its card was finished: the laptop still takes words about it.
@@ -1270,6 +1310,7 @@ export function makeChat({ h, stored, store, changed, look, open, choose, pins, 
       chief = name;
       handsfree = free;
       pause = still;
+      barge = cuts;
       voiceName = who;
       reader.voiced(speaker);
       if (read === "off" && !talking) reader.quiet();
