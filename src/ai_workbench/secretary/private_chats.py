@@ -36,7 +36,8 @@ FILE = "private-chats.json"
 CLEARED = "（以前的對話已刪除）"
 STALE_DAYS = 3
 PAGE = 200
-PACKED = re.compile(r"[a-f0-9]{64}\.jsonl\.zst")
+# The second one is what a crash of OpenClaw leaves while it writes such a file.
+PACKED = re.compile(r"[a-f0-9]{64}\.jsonl\.zst(\.[0-9a-f-]+\.tmp)?")
 NEW_FILE_S = 3600  # OpenClaw writes a packed file before its database points to it
 Call = Callable[[str, dict[str, Any]], dict]
 
@@ -153,43 +154,43 @@ def forget_now(call: Call, cfg: SecretaryConfig, key: str = "") -> int:
     return len(found)
 
 
-def sweep(call: Call, cfg: SecretaryConfig, now: datetime) -> int:
+def _wanted(db: Path) -> set[str]:
+    """The packed files that OpenClaw still reads."""
+    with closing(sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True, timeout=10)) as con:
+        found = con.execute(
+            "select archive_name from session_transcript_cold_archives union "
+            "select archive_name from session_transcript_cold_archive_chunks"
+        )
+        return {name for (name,) in found}
+
+
+def sweep(call: Call, cfg: SecretaryConfig, now: datetime) -> tuple[int, int]:
     """Removes the packed files of private conversations that are gone (see the top).
-    How many are still there: too new to be sure about, or in use."""
+    (how many are too new to be sure about, how many could not be removed)."""
     agent = _agent(cfg)
     got = call("sessions.list", {"agentId": agent, "archived": False, "limit": 1, "offset": 0})
     db = Path(str(got.get("path") or ""))
     if db.name != "openclaw-agent.sqlite" or db.parts[-4:-1] != ("agents", agent, "agent"):
         raise PrivateChatsError("找不到 OpenClaw 放私密對話的資料夾，不確定壓縮檔有沒有清掉")
     folder = db.parents[1] / "sessions" / "cold"
+    new = stuck = 0
     try:
-        files = [f for f in folder.iterdir() if PACKED.fullmatch(f.name) and not f.is_symlink()]
-        if not files:
-            return 0
-        with closing(sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True, timeout=10)) as con:
-            wanted = {
-                name
-                for (name,) in con.execute(
-                    "select archive_name from session_transcript_cold_archives union "
-                    "select archive_name from session_transcript_cold_archive_chunks"
-                )
-            }
+        for f in sorted(folder.iterdir()):
+            # Asked again for each file: OpenClaw may take an old one into use again.
+            if not PACKED.fullmatch(f.name) or f.is_symlink() or f.name in _wanted(db):
+                continue
+            try:
+                if now.timestamp() - f.stat().st_mtime < NEW_FILE_S:
+                    new += 1
+                else:
+                    f.unlink()
+            except OSError:  # held open by another program
+                stuck += 1
     except FileNotFoundError:  # nothing was ever packed
-        return 0
+        return 0, 0
     except (OSError, sqlite3.Error) as exc:
         raise PrivateChatsError(f"讀不到 OpenClaw 的壓縮檔（{type(exc).__name__}）") from None
-    left = 0
-    for f in files:
-        if f.name in wanted:
-            continue
-        try:
-            if now.timestamp() - f.stat().st_mtime < NEW_FILE_S:
-                left += 1
-            else:
-                f.unlink()
-        except OSError:
-            left += 1
-    return left
+    return new, stuck
 
 
 # --- once a day --------------------------------------------------------------------------

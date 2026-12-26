@@ -131,8 +131,9 @@ def test_packed_files_of_deleted_conversations_go(cfg, packed):
     claw.path = str(packed)
     kept = [pack(packed, name("a"), 99), pack(packed, name("b"), 99), pack(packed, "notes", 99)]
     gone, new = pack(packed, name("c"), 99), pack(packed, name("d"), 0.5)
-    assert private_chats.sweep(claw.call, cfg, NOW) == 1  # the new one waits
-    assert all(f.exists() for f in [*kept, new]) and not gone.exists()
+    half = pack(packed, name("e") + ".0a1b-2c.tmp", 99)
+    assert private_chats.sweep(claw.call, cfg, NOW) == (1, 0)  # the new one waits
+    assert all(f.exists() for f in [*kept, new]) and not gone.exists() and not half.exists()
 
 
 @pytest.mark.parametrize("path", ["", "/x/agents/main/agent/openclaw-agent.sqlite", "(multiple)"])
@@ -234,6 +235,29 @@ def test_the_owner_is_told_when_it_has_not_worked_for_days(cfg, claw):
     assert sources.private_kept(None, cfg, NOW + timedelta(days=2)) == []
     later = sources.private_kept(None, cfg, NOW + timedelta(days=4))
     assert "私密對話" in later[0].title and "agent:" not in later[0].title
+
+
+def test_what_went_is_said_even_when_the_packed_files_cannot_be_looked_at(cfg, claw):
+    claw.path = "/elsewhere"
+    code, text = run(["private", "expire"], Clock(), cfg)
+    assert code == 1 and "刪掉 1 段" in text and "壓縮檔" in text
+    assert not private_chats.last(cfg)["ok"]
+
+
+def test_a_packed_file_that_stays_is_not_called_done(cfg, claw, packed, monkeypatch):
+    pack(packed, name("d"), 0.5)
+    code, text = run(["private", "expire"], Clock(), cfg)
+    assert code == 0 and "還有 1 個新的壓縮檔" in text
+    pack(packed, name("d"), 99)
+
+    def held(self):
+        raise PermissionError
+
+    monkeypatch.setattr(private_chats.Path, "unlink", held)
+    code, text = run(["private", "forget", "--all"], Clock(), cfg)
+    assert code == 1 and "還有 1 個壓縮檔刪不掉" in text
+    assert run(["private", "expire"], Clock(), cfg)[0] == 1
+    assert not private_chats.last(cfg)["ok"]
 
 
 def test_forget_needs_to_say_which(cfg, claw):

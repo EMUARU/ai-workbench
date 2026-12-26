@@ -488,35 +488,42 @@ def _prepare(system: System, cfg: SecretaryConfig) -> None:
 
 def _private(args: argparse.Namespace, cfg: SecretaryConfig, now: datetime) -> tuple[int, str]:
     """Only keys and times are printed, never words."""
-    expiring = args.action == "expire"
+    if args.action == "forget" and bool(args.key) == args.all:
+        return 1, "要寫哪一段（secretary private list 看得到），或 --all 全部刪"
+    lines, ok = [], True
     try:
-        if args.action == "forget" and bool(args.key) == args.all:
-            return 1, "要寫哪一段（secretary private list 看得到），或 --all 全部刪"
         limit = private_chats.keep_days(cfg)
         with panel_chat._gateway(cfg, STOP, 60.0) as gw:
             if args.action == "list":
                 found = private_chats.rows(gw.call, private_chats._agent(cfg))
                 return 0, "\n".join(r["key"] for r in found) or "沒有私密對話"
-            if args.action == "forget":
-                n = private_chats.forget_now(gw.call, cfg, args.key)
-                left = private_chats.sweep(gw.call, cfg, now)
-                return 0, f"刪掉了 {n} 段私密對話；OpenClaw 的壓縮備份稍後自己清掉" + (
-                    f"。還有 {left} 個壓縮檔要一小時後再跑一次 secretary private expire"
-                    if left
-                    else ""
-                )
-            gone, failed = private_chats.expire(gw.call, cfg, now)
-            private_chats.sweep(gw.call, cfg, now)  # what is too new goes the next day
-            if not limit:
-                return 0, "私密對話沒有設期限（[private] private_keep_days = 0），沒有刪任何一段"
+            try:
+                if args.action == "forget":
+                    n = private_chats.forget_now(gw.call, cfg, args.key)
+                    lines.append(f"刪掉了 {n} 段私密對話；OpenClaw 的壓縮備份稍後自己清掉")
+                elif limit:
+                    gone, failed = private_chats.expire(gw.call, cfg, now)
+                    ok = not failed
+                    lines.append(f"刪掉 {gone} 段過期的私密對話")
+                    if failed:
+                        lines.append(f"{failed} 段這次刪不掉")
+                else:
+                    lines.append("沒有設期限（[private] private_keep_days = 0），沒有刪任何一段")
+            except private_chats.PrivateChatsError as exc:  # what did go may have left files
+                ok = False
+                lines.append(f"私密對話：{exc}")
+            new, stuck = private_chats.sweep(gw.call, cfg, now)
+            if new:
+                lines.append(f"還有 {new} 個新的壓縮檔，一小時後 secretary private expire 才會清掉")
+            if stuck:
+                ok = False
+                lines.append(f"還有 {stuck} 個壓縮檔刪不掉，可能有別的程式正在用")
     except (private_chats.PrivateChatsError, GatewayError) as exc:
-        if expiring:
-            private_chats.note(cfg, False, now)
-        return 1, f"私密對話：{exc}"
-    private_chats.note(cfg, not failed, now)
-    return (1 if failed else 0), f"刪掉 {gone} 段過期的私密對話" + (
-        f"，{failed} 段這次刪不掉" if failed else ""
-    )
+        ok = False
+        lines.append(f"私密對話：{exc}")
+    if args.action == "expire" and cfg.private_keep_days:
+        private_chats.note(cfg, ok, now)
+    return (0 if ok else 1), "\n".join(lines)
 
 
 def _watch(system: System, cfg: SecretaryConfig) -> None:

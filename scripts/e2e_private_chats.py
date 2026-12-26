@@ -97,11 +97,11 @@ def cold_checks(cfg: SecretaryConfig, root: Path, node: str):
     with chat._gateway(cfg, STOP, 90.0) as gw:
         later = datetime.now(UTC) + timedelta(hours=2)
         left = private_chats.sweep(gw.call, cfg, later)
-        yield "its file stays with it", not left and bool(packed(root, node, "zebracold")), ""
+        yield "its file stays with it", left == (0, 0) and bool(packed(root, node, "zebracold")), ""
         got = private_chats.expire(gw.call, cfg, datetime.now(UTC))
         left = private_chats.sweep(gw.call, cfg, later)
         cold = list((root / "state/agents/private/sessions/cold").iterdir())
-        yield "and goes with it", got[0] >= 1 and not left and not cold, f"{got} {cold}"
+        yield "and goes with it", got[0] >= 1 and left == (0, 0) and not cold, f"{got} {cold}"
     end = time.monotonic() + 180
     while packed(root, node, "zebracold") and time.monotonic() < end:
         time.sleep(5)
