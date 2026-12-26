@@ -20,6 +20,7 @@ import contextlib
 import json
 import os
 import re
+import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -59,6 +60,10 @@ BEAT_S = 15.0  # an empty line this often: finds out that a phone is gone
 REREAD_S = 0.4  # changes in a row are read once
 AGAIN_S = 3.0  # busy with nothing being said: look again after this
 LOOK_S = 1.0  # how soon a card that is talked about for the first time joins the chat
+# OpenClaw needs its list of models in every turn, but its Codex plugin drops that list after
+# five minutes, and then the owner's next message waits for a new one. Asked this often, the
+# list is at most this long out of date, and no model is called.
+WARM_S = 60.0
 # As the Gateway writes keys itself; it folds other spellings, and events would not match.
 _KEY = re.compile(r"agent:([a-z0-9](?:[a-z0-9_-]*[a-z0-9])?):[a-z0-9][a-z0-9:._+@!#/-]*")
 _SWITCHED = re.compile(
@@ -363,6 +368,12 @@ def _spared(one: _One) -> Iterator[None]:
         one.stale = False
 
 
+def _warm(cfg: SecretaryConfig) -> None:
+    found = _KEY.fullmatch(cfg.panel_chat_session)
+    with contextlib.suppress(GatewayError), _gateway(cfg) as gw:
+        gw.call("models.list", {"agentId": found[1] if found else "main"})
+
+
 def follow(
     cfg: SecretaryConfig, shown: int = SHOWN, with_cards: bool = True
 ) -> Iterator[tuple[str, dict] | None]:
@@ -381,9 +392,12 @@ def follow(
     with_cards = with_cards and cfg.panel_cards
     known: dict[str, dict] = {}
     with _gateway(cfg) as gw:
-        beat, look = time.monotonic(), 0.0
+        beat, look, warm = time.monotonic(), 0.0, 0.0
         while True:
             now = time.monotonic()
+            if now >= warm:
+                warm = now + WARM_S  # beside this one, which the owner is looking at
+                threading.Thread(target=_warm, args=(cfg,), daemon=True).start()
             if now >= look:
                 look = now + LOOK_S if with_cards else float("inf")
                 known |= cards.talked(cfg) if with_cards else {}
@@ -405,7 +419,9 @@ def follow(
             if now - beat >= BEAT_S:
                 beat = now
                 yield None
-            until = min([beat + BEAT_S, look, *(one.due for one in ones.values() if one.stale)])
+            until = min(
+                [beat + BEAT_S, look, warm, *(one.due for one in ones.values() if one.stale)]
+            )
             event = gw.event(max(0.0, until - now))
             payload = event.get("payload") if event else None
             if isinstance(payload, dict) and payload.get("sessionKey") in ones:  # else: not ours

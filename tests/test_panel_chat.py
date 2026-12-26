@@ -218,8 +218,40 @@ def test_words_come_once_and_other_conversations_never(gw, cfg):
     first, *rest = follow(cfg, 3)
     assert first[0] == "talk" and first[1]["saying"] == "先說"
     assert [d["add"] for _, d in rest] == ["一句，", "再說"]
-    asked = {p.get("sessionKey", p.get("key")) for m, p in gw.calls if m != "connect"}
+    about_none = ("connect", "models.list")
+    asked = {p.get("sessionKey", p.get("key")) for m, p in gw.calls if m not in about_none}
     assert asked == {KEY}
+
+
+def lists(gw, n):
+    """What was asked for the list of models, once that was ``n`` times."""
+    end = time.monotonic() + 3
+    while True:
+        got = [p for m, p in gw.calls if m == "models.list"]
+        if len(got) >= n or time.monotonic() > end:
+            return got
+        time.sleep(0.01)
+
+
+def test_the_model_list_is_renewed_while_the_chat_is_open(gw, cfg, monkeypatch):  # 63
+    """Else the first message after five quiet minutes waits for it (12 s to the first word)."""
+    monkeypatch.setattr(chat, "WARM_S", 0.05)
+    monkeypatch.setattr(chat, "BEAT_S", 0.05)
+    gw.answers["models.list"] = {"models": []}
+    follow(cfg, 6)
+    got = lists(gw, 2)
+    assert len(got) >= 2 and got[0] == {"agentId": "main"}
+    n = len(got)
+    time.sleep(0.3)
+    assert len(lists(gw, 0)) <= n + 1  # nobody looks any more
+
+
+@pytest.mark.parametrize("answer_", [{"error": {"code": "UNAVAILABLE"}}, "slow"])
+def test_a_list_that_fails_or_takes_long_never_stands_in_the_way(gw, cfg, answer_):  # 63
+    gw.answers["models.list"] = answer_ if answer_ != "slow" else lambda _: time.sleep(2) or {}
+    begun = time.monotonic()
+    assert follow(cfg, 1)[0][0] == "talk"
+    assert time.monotonic() - begun < 1.5
 
 
 @given(
