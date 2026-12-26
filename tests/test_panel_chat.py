@@ -218,8 +218,36 @@ def test_words_come_once_and_other_conversations_never(gw, cfg):
     first, *rest = follow(cfg, 3)
     assert first[0] == "talk" and first[1]["saying"] == "先說"
     assert [d["add"] for _, d in rest] == ["一句，", "再說"]
-    asked = {p.get("sessionKey", p.get("key")) for m, p in gw.calls if m != "connect"}
+    about_none = ("connect", "models.list")
+    asked = {p.get("sessionKey", p.get("key")) for m, p in gw.calls if m not in about_none}
     assert asked == {KEY}
+
+
+def test_the_model_list_is_renewed_while_the_chat_is_open(gw, cfg, monkeypatch):  # 63
+    """Else the first message after five quiet minutes waits for it (12 s to the first word)."""
+    asked = threading.Semaphore(0)
+    monkeypatch.setattr(chat, "WARM_S", 0.05)
+    monkeypatch.setattr(chat, "BEAT_S", 0.05)
+    monkeypatch.setattr(chat, "_warm", lambda c: c is cfg and asked.release())
+    follow(cfg, 6)
+    assert all(asked.acquire(timeout=3) for _ in range(3))
+
+
+def test_renewing_asks_only_for_the_list_and_bears_a_refusal(gw, cfg):  # 63
+    gw.answers["models.list"] = {"models": []}
+    chat._warm(cfg)
+    assert gw.calls[1:] == [("models.list", {"agentId": "main"})]
+    gw.answers["models.list"] = {"error": {"code": "UNAVAILABLE"}}
+    chat._warm(cfg)
+    gw.close()
+    chat._warm(cfg)
+
+
+def test_a_list_that_takes_long_does_not_hold_the_chat_up(gw, cfg):  # 63
+    gw.answers["models.list"] = lambda _: time.sleep(2) or {}
+    begun = time.monotonic()
+    assert follow(cfg, 1)[0][0] == "talk"
+    assert time.monotonic() - begun < 1.5
 
 
 @given(

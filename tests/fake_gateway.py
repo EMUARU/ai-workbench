@@ -48,8 +48,9 @@ class FakeGateway:
         self.conns.clear()
 
     def raw(self, data: bytes) -> None:
-        for c in self.conns:
-            c.sendall(data)
+        for c in self.conns[:]:
+            with suppress(OSError):  # one that has gone hears nothing, the others do
+                c.sendall(data)
 
     def event(self, name: str, **payload: object) -> None:
         self.sent += 1
