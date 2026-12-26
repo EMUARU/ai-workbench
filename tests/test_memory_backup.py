@@ -41,12 +41,18 @@ def sealed(cfg, scope):  # noqa: F811
     return Path(cfg.work_file).with_name("memory") / f"{scope}.sealed"
 
 
+def writable(delete, path, _):
+    """Git's files are read-only, and Windows does not delete such files."""
+    os.chmod(path, 0o700)
+    delete(path)
+
+
 def test_the_laptop_is_gone_and_the_memory_comes_back(mine, repo, tmp_path):  # noqa: F811
     ok, note = backup.run(Machine(), mine)
     assert ok and "general、private" in note, note
     in_password_manager = Path(mine.memory_key).read_text(encoding="utf-8").strip()[-68:]
     for gone in ("general", "private", "keys", "data", "state", "backups"):
-        shutil.rmtree(tmp_path / gone)
+        shutil.rmtree(tmp_path / gone, onexc=writable)
 
     new = tmp_path / "new"
     subprocess.run(["git", "clone", "-q", "-b", "laptop", str(repo), str(new)], check=True)  # noqa: S607
