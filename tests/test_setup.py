@@ -952,7 +952,7 @@ def test_a_new_installation_has_nothing_it_cannot_read(tmp_path, monkeypatch):
     at = Layout(tmp_path)
     steps.apply(steps.Ctx(at, {}), [])
     cfg = render.secretary(server.prepare(at, BOTH), at)["paths"]
-    for name in ("commitments_file", "decisions_file", "work_file"):
+    for name in ("commitments_file", "decisions_file", "work_file", "quota_ledger"):
         assert Path(cfg[name]).parent.is_dir()
 
 

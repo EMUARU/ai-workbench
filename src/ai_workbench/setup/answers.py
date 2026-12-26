@@ -110,7 +110,7 @@ LEARNT = {
 
 
 def _windows_timezone() -> str:
-    """Windows has names of its own; the ICU that comes with it (since 2017) knows ours."""
+    """Windows has names of its own; the ICU that comes with it (since 1903) knows ours."""
     name, error = ctypes.create_unicode_buffer(64), ctypes.c_int(0)
     icu = ctypes.WinDLL("icu", winmode=0x800)  # from the system folder only
     icu.ucal_getDefaultTimeZone(name, len(name), ctypes.byref(error))
@@ -126,7 +126,7 @@ def local_timezone() -> str:
             name = os.path.realpath("/etc/localtime").split("zoneinfo/", 1)[1]
         ZoneInfo(name)
         return name
-    except (IndexError, ZoneInfoNotFoundError, ValueError, OSError):
+    except (AttributeError, IndexError, ZoneInfoNotFoundError, ValueError, OSError):
         return "UTC"
 
 
