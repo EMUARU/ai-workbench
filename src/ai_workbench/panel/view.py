@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 
 from ai_workbench import vendors
 from ai_workbench.doctor.system import RealSystem
+from ai_workbench.panel import facts
 from ai_workbench.router import attribution, dispatch, usage
 from ai_workbench.secretary import persona, sources
 from ai_workbench.secretary.commitments import MAX_DECIDED, OPS, CommitmentStore
@@ -302,6 +303,7 @@ def snapshot(cfg: SecretaryConfig, now: datetime) -> dict:
         "chat_url": _web(cfg.ntfy_click),
         "chat": cfg.panel_chat,
         "cards": cfg.panel_chat and cfg.panel_cards,
+        "facts": facts.offered(cfg),
         "voice": cfg.panel_chat and cfg.panel_voice,
         "needs": _part(lambda: _needs(cfg)),
         "quota": _part(lambda: _quota(cfg, now)),

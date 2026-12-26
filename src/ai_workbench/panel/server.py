@@ -33,7 +33,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from ai_workbench.panel import chat, find, tasks, view
+from ai_workbench.panel import chat, facts, find, tasks, view
 from ai_workbench.panel.gateway import GatewayError
 from ai_workbench.secretary import cards
 from ai_workbench.secretary.config import SecretaryConfig
@@ -46,6 +46,7 @@ FILES = {
     "/chat.js": ("chat.js", "text/javascript; charset=utf-8"),
     "/photos.js": ("photos.js", "text/javascript; charset=utf-8"),
     "/find.js": ("find.js", "text/javascript; charset=utf-8"),
+    "/kept.js": ("kept.js", "text/javascript; charset=utf-8"),
     "/voice.js": ("voice.js", "text/javascript; charset=utf-8"),
     "/model.js": ("model.js", "text/javascript; charset=utf-8"),
     "/sw.js": ("sw.js", "text/javascript; charset=utf-8"),
@@ -164,6 +165,8 @@ class _Handler(BaseHTTPRequestHandler):
             "/api/chat/stop": (chat.stop, MAX_BODY),
             "/api/chat/find": (find.find, MAX_BODY),
             "/api/chat/around": (find.around, MAX_BODY),
+            "/api/facts": (facts.listing, MAX_BODY),
+            "/api/fact": (facts.change, MAX_BODY),
             "/api/chat/hear": (chat.hear, MAX_SOUND_BODY),
             "/api/task": (self.server.task, MAX_BODY),
         }
@@ -201,7 +204,9 @@ class _Handler(BaseHTTPRequestHandler):
                 self._say(HTTPStatus.SERVICE_UNAVAILABLE, "away")
             else:
                 self._say(
-                    HTTPStatus.OK, "", **{k: got[k] for k in ("text", "id", *FOUND) if k in got}
+                    HTTPStatus.OK,
+                    "",
+                    **{k: got[k] for k in ("text", "id", "facts", "topics", *FOUND) if k in got},
                 )
 
     def _say(self, status: HTTPStatus, why: str, **more: object) -> None:

@@ -1,4 +1,5 @@
 import { makeFind } from "./find.js";
+import { makeKept } from "./kept.js";
 import { makeChat } from "./chat.js";
 import { STORY, spentWords, DEFAULT_LOOK, PALETTES, QUOTAS, SCHEMES, SECTIONS, SIZES, READS, STARTS, UNCHANGED, VERSION, WINDOWS, WORK_STATES, ago, cleanAdds, cleanLook, clock, dueWords, gist, headline, laterTimes, nextExpiry, quotaView, sayLine, shiftTimes, summary, tasksOf, vendorView, webLink, withAdds, withTask } from "./model.js";
 
@@ -715,7 +716,8 @@ function start() {
   applyLook();
   const talk = $("sample-talk");
   chat = makeChat({ h, stored, store, open: openCard, choose: aimSheet, look: (src) => openSheet("photo", "照片", h("img", { class: "photo", src, alt: "你送的照片" })), sample: talk && JSON.parse(talk.textContent), changed: (why) => (why === "owner" ? load() : render()) });
-  const find = makeFind({ h, openSheet, closeSheet: () => sheet.close(), openCard, chat, goTo, lost: load, sample: Boolean(sampleNode) });
+  const kept = makeKept({ h, openSheet, closeSheet: () => sheet.close(), goTo, write: (text) => chat.write(text), lost: load, projects: () => listed(state?.spaces)?.map((s) => s.name) ?? [], sample: Boolean(sampleNode) });
+  const find = makeFind({ h, openSheet, closeSheet: () => sheet.close(), openCard, chat, goTo, lost: load, kept: { open: kept.open, offered: () => state?.facts === true }, sample: Boolean(sampleNode) });
   $("open-find").addEventListener("click", () => find.open());
   show("home");
   if (!sampleNode) {
