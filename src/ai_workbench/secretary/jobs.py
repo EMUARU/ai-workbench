@@ -15,6 +15,7 @@ import unicodedata
 from ai_workbench.doctor.system import System
 from ai_workbench.secretary.config import SecretaryConfig
 
+PRIVATE = "agent:private:"  # nothing general is written into a private conversation
 OLD_NAMES = ["祕書：白天檢查"]  # trigger-script job from 0.3.x, stalls the Gateway
 
 
@@ -124,7 +125,21 @@ def _matches(job: dict, cron: str, tz: str) -> bool | None:
     return expr == " ".join(cron.split()) and (jtz is None or jtz == tz)
 
 
+def _nowhere(added: str) -> str | None:
+    """The id of a job just added whose result would reach no chat, or None. OpenClaw says
+    where it goes; an answer without that is no reason to undo it."""
+    try:
+        job = _json_part(added)
+        label = job["deliveryPreview"]["label"]
+    except (ValueError, KeyError, TypeError):
+        return None
+    return str(job.get("id")) if label == "announce -> last" else None  # it knows no chat
+
+
 def sync(system: System, cfg: SecretaryConfig, recreate: bool = False) -> tuple[int, list[str]]:
+    chat = cfg.panel_chat_session
+    if not isinstance(chat, str) or not chat.startswith("agent:") or chat.startswith(PRIVATE):
+        return 1, ["panel_chat_session 要是一般代理的對話，例如 agent:main:main；什麼都沒建立"]
     jobs = list_jobs(system, cfg)
     if jobs is None:
         return 1, ["讀不到現有排程（openclaw automations list 失敗），什麼都沒建立"]
@@ -160,18 +175,31 @@ def sync(system: System, cfg: SecretaryConfig, recreate: bool = False) -> tuple[
             remove([jid for jid in ids if jid != keep], f"重複的 {name}")
             log.append(f"已存在，略過：{name}" + ("" if exact else "（排程格式看不懂，保留）"))
             continue
+        # In a session of its own, so its work does not fill the owner's chat; the session key
+        # names the chat that gets the result (#157). OpenClaw records that chat only while a
+        # job is added, so a job without it cannot be mended with `automations edit`.
         # Add the replacement first, so a failed add never leaves the schedule missing.
         res = system.run(
             [
                 cfg.openclaw, "automations", "add", "--name", name,
-                "--cron", cron, "--tz", cfg.timezone, "--session", "main",
-                "--message", message,
+                "--cron", cron, "--tz", cfg.timezone, "--session", "isolated",
+                "--session-key", chat, "--announce",
+                "--message", message, "--json",
             ],
             180,
         )  # fmt: skip
         if res.rc != 0:
             code = 1
             log.append(f"建立失敗，舊的保留：{name}")
+            continue
+        new = _nowhere(res.out)
+        if new and not ids:  # nobody chatted yet: a report by push only is better than none
+            log.append(f"已建立：{name}（還沒有聊天可貼，聊過一次後執行 jobs --recreate）")
+            continue
+        if new:
+            code = 1
+            log.append(f"結果貼不進聊天，舊的保留：{name}")
+            remove([new], f"剛建立的 {name}")
             continue
         log.append(f"已建立：{name}")
         if not remove(ids, f"舊的 {name}"):

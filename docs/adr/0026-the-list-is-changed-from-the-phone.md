@@ -23,5 +23,5 @@ Three scheduled jobs write a morning, an evening and a weekly report into the ch
 
 ## Update (2026-12-26)
 
-- The three jobs run beside the main chat since 2026-12-26, so the owner's messages no longer wait for them. `secretary jobs --recreate` would put them back; that is fixed first (#157).
+- The three jobs run beside the main chat since 2026-12-26, so the owner's messages no longer wait for them. `secretary jobs` makes them that way too, and keeps the old job when the result of the new one would reach no chat (#157).
 - **Point 6 is closer than it reads.** In the laptop's settings mail and calendar are switched off, so of the three sources only GitHub has to move. What also has to move is listed in 0020 and 0014: ordinary items and prepared decisions that wait for a brief, and the checks that were planned for the weekly review. Connecting mail and calendar is a separate step for the owner, not a condition for ending the reports.
