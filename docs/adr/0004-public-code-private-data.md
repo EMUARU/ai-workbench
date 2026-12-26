@@ -18,4 +18,4 @@ Two repositories: this public one for code, templates and docs, and a private `a
 ## Update (2026-12-26)
 
 - Since 2026-12-22 the laptop uploads settings, ledgers, incidents and the work record once a day to a branch of the private repo.
-- **Not done: the encrypted backup of memory.** Neither OpenClaw's memory files nor the new `facts/facts.md` (0028) leave the laptop, so a dead disk loses them. The issue it belonged to was closed as part of an old week plan. The owner agreed to it on 2026-12-26 (#151); it is being built in #155 and is not on the laptop yet.
+- **Built, not on the laptop yet: the encrypted backup of memory ([0031](0031-memory-backup-is-sealed.md)).** Until it is on, neither OpenClaw's memory files nor the new `facts/facts.md` (0028) leaves the laptop, so a dead disk loses them. The issue it belonged to was closed as part of an old week plan. The owner agreed to it on 2026-12-26 (#151, #155).

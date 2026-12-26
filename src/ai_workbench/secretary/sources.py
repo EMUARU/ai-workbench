@@ -14,7 +14,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from ai_workbench.doctor.system import System
-from ai_workbench.secretary import backup, prep_agent
+from ai_workbench.secretary import backup, memory_backup, prep_agent
 from ai_workbench.secretary.commitments import CommitmentStore
 from ai_workbench.secretary.config import SecretaryConfig
 from ai_workbench.secretary.model import Item, Urgency
@@ -486,6 +486,8 @@ def backups(system: System, cfg: SecretaryConfig, now: datetime) -> list[Item]:
         title = f"每日備份失敗：{_clip(seen.get('note'))}"
     elif now - datetime.fromisoformat(seen["at"]) > timedelta(days=backup.STALE_DAYS):
         title = f"已經超過 {backup.STALE_DAYS} 天沒有備份"
+    elif memory_backup.second_key_missing(cfg):
+        title = "記憶備份的第二把鑰匙還沒確認，筆電壞了會打不開（secretary memory-key show、check）"
     else:
         return []
     return [Item("platform", "backup", title, Urgency.INFO)]

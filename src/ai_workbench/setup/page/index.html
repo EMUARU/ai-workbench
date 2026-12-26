@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>AI Workbench 設定</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="setup.css">
+</head>
+<body>
+<header>
+  <h1 id="title">設定你的 AI 工作台</h1>
+  <p id="lead"></p>
+</header>
+<p id="notice" role="alert" hidden></p>
+<main>
+  <section id="signs" hidden>
+    <h2>登入你的帳號</h2>
+    <p class="small">會開官方的登入頁。這裡看不到、也不會存你的密碼。</p>
+    <div id="sign-rows" class="card"></div>
+  </section>
+  <section id="progress" hidden>
+    <h2 id="progress-title">安裝進度</h2>
+    <ol id="steps" class="card"></ol>
+  </section>
+  <section id="ready" hidden>
+    <div class="card pad">
+      <h2>可以用了</h2>
+      <p>這一頁可以關掉。之後要改任何一題，再打開「AI Workbench 設定」。</p>
+      <p id="topic" hidden></p>
+      <a id="open-panel" class="act main" target="_blank" rel="noreferrer">打開總管</a>
+    </div>
+  </section>
+  <form id="form" novalidate></form>
+</main>
+<footer>
+  <button id="go" class="act main" type="button">開始安裝</button>
+  <p id="foot" class="small" role="status"></p>
+</footer>
+<noscript>這一頁需要 JavaScript。</noscript>
+<script src="setup.js"></script>
+</body>
+</html>

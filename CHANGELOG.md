@@ -8,11 +8,13 @@
 
 - 小窗可以打開總管做好的檔案（#63，ADR 0027）：聊天裡直接按，圖片直接顯示；放大鏡裡按專案列出所有檔案
 - 小窗看得到總管記住了什麼（#63，ADR 0028）：按專案分開，可以換位置、回到上一次、刪掉再復原；私密的不列
+- 安裝的核心 `python -m ai_workbench.setup`（ADR 0033，`docs/setup.md`）：從空的電腦裝好 Node、OpenClaw、Claude Code、三個外掛、一般／私密、技能關卡、祕書、doctor、小窗和自動啟動，可以中斷、可以重跑；自己改過的設定留著。設定頁（`wizard`）在瀏覽器裡問問題、看進度、開官方登入。doctor 多一個 `gateway_restart_file`，用安裝程式裝的才有。Windows 安裝檔還沒有。
 - 小窗可以找以前聊過的（#63，ADR 0027）：右上角放大鏡，可以說時間（「上個月 民宿」），點了回到原位；還沒打字時列出決定過的事和最近聊的段落。用 OpenClaw 自己的全文索引，不呼叫模型。
 - 讓別人也能裝的設計（ADR 0033，`docs/setup.md`）：盤點 24 個手動步驟、情境、證明。設定預設值不再寫死第一台筆電的磁碟和腳本（`doctor.toml` 沒寫 `disk_paths` 的話，現在只看家目錄所在的磁碟；要看別的磁碟請寫明）；doctor 可以不檢查 Tailscale（`check_tailscale`），修不好時可以指向安裝程式（`setup_app`）。
 - 修正「重新登入 AI」登入 ChatGPT：有兩個以上代理時 OpenClaw 要求指定是哪一個，現在固定是共用的 `main`。
 - 小窗點開一件事（#63，ADR 0027）：等你選的問題一次一題，選了會寫進那件事的紀錄；看得到每一步的時間、回答幾次、平均幾秒、用多少 token。新增 `secretary decide add --card <ID>` 和 `GET /api/card`。
 - 外來技能要先整份讀過、登記，才裝得進去（`python -m ai_workbench.skills`，`docs/skills.md`）：接 OpenClaw 的 `security.installPolicy`，沒讀過或內容變了就擋下；doctor 會把繞過安裝放進來的、裝好後被改過的移到待讀區，不刪。要設定才會用。
+- 記憶每天加密備份（ADR 0031，預設關）：`[backup] memory_files`，一般和私密各一個檔，跟著每日備份上傳到私有 repo；`secretary memory-key` 做和確認鑰匙，`secretary backup --restore-memory` 在新電腦還原。
 - 小窗的聊天分成「日常」和各個專案，每件事在同一段聊天裡有自己的名字（#63，ADR 0027，`panel_cards` 預設關）：送出前看得到「歸到：…」，按一下就能換或開成新的一件事；猜是哪件事在手機上算，不花額度；點名字看目前、下一步和已決定的事。專案也有自己的對話。打開後總管的規則多一段「每件事的紀錄和專案」。
 - Each thing on the owner's list is a card with a short page (decided, where it stands, next, whose turn), and can belong to a project space: `secretary commit page|show|move`, `secretary space` (#63, ADR 0027). Behind the panel's chat a card can have a short OpenClaw conversation of its own that starts from its page (`panel_cards`, off; plugin `card-page`).
 - 小窗的任務清單可以直接改（#63，ADR 0026）：完成、復原、延後、不做、加一件事、交給總管；分成「等你」「正在做」「之後」。改清單不花額度。
