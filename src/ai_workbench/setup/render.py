@@ -95,6 +95,7 @@ def secretary(a: dict, at: Layout) -> dict:
             "panel_owner_login": a["tailscale_login"] if phone_url(a) else "",
             "panel_chat": True,
             "panel_cards": a["cards"],
+            "panel_voice": a["voice"],
         },
         **{f"vendors.{v}": {"enabled": bool(a.get(v))} for v in ("chatgpt", "claude")},
         **{f"vendors.{v}": {"enabled": False} for v in ("codex", "muse")},
@@ -200,6 +201,16 @@ def openclaw(a: dict, at: Layout, python: str) -> dict:
             "memory-core": {"config": {"dreaming": {"enabled": False}}},
         }
     }
+    if a["voice"]:
+        hear = resources.files("ai_workbench.voice").joinpath("hear.py")
+        ear = {
+            "type": "cli",
+            "command": str(at.voice_python),
+            "args": ["-I", str(hear), str(at.voice), "{{AttachmentPath}}"],
+            "capabilities": ["audio"],
+            "timeoutSeconds": 110,  # the panel waits 120
+        }
+        out["tools"]["media"] = {"models": [ear], "audio": {"enabled": True}}
     out["telemetry"] = {"enabled": False}
     out["update"] = {"checkOnStart": False}  # versions.toml says which one was tested
     out["security"] = {

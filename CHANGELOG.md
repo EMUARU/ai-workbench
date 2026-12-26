@@ -92,6 +92,7 @@
 - 祕書規則新增「回應速度與品質」：每則訊息幾秒內回覆，超過約 30 秒的工作交給背景子代理、不在對話裡等，做完驗證再回報。
 - `secretary usage`：整個服務的用量與花費總表（白話）。各家額度取帳本最新讀數（ChatGPT 由 `openclaw status --usage` 自動讀，`--refresh` 立刻讀，背景每小時讀一次；Claude、Muse 用截圖或用量卡手動記），本月花費對照常態預算 US$60 與上限 US$100，查不到的部分列出原因。`usage quota …`、`usage spend …` 記讀數與花費。OpenClaw 視窗被問「用了多少」時會照這張表回答。
 - Windows 安裝檔（Inno Setup，只裝在自己的帳號，不用系統管理員，還沒簽章）。設定頁多了手機連線（帶著接 Tailscale，掃 QR code 打開小窗；別人設好的網址不動）、主動準備和 GitHub。準備代理在自己的 OpenClaw profile 裡也能檢查（ADR 0033）。
+- 聽寫放進安裝：設定頁打開「用說的（聽寫）」，就裝好在這台電腦上跑的 Breeze-ASR-25，聲音不出電腦（`ai_workbench/voice/`）。下載斷線會從斷的地方接著下載。
 
 ### Fixed
 

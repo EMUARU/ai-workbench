@@ -17,3 +17,15 @@ version = "2026.12.10"
 [models]
 chatgpt = "openai/gpt-6.2-astra"
 claude = "anthropic/claude-opus-5-5"
+
+# Speech to words: MediaTek's Breeze-ASR-25 (Chinese in Taiwan, mixed with English),
+# Apache 2.0, converted for faster-whisper.
+[voice]
+url = "https://huggingface.co/shdennlin/breeze-asr-25-ct2/resolve/70660216b01a6f6b7b8c5690767a4763df61755f/int8_float16/"
+
+[voice.sha256]
+"config.json" = "d86b7a7664a12559d644aa210a32ce9a7e03913e794b7ea4fb7182de69e273a7"
+"preprocessor_config.json" = "a6a76d28c93edb273669eb9e0b0636a2bddbb1272c3261e47b7ca6dfdbac1b8d"
+"tokenizer.json" = "ad9d585ff6f7948ae7687f0fbcccf52c9e0ab8105729e542e47a11e2e5f05071"
+"vocabulary.json" = "5ad28279db5e546349708b9a74736e2c018737ac5a600f1048f1f26c99b85b47"
+"model.bin" = "27f279d2653a6484c680d55182fa7ce8450dddfead77c6288ba90493ae1020a6"

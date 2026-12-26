@@ -66,6 +66,15 @@ class Layout:
     def openclaw_package(self) -> Path:
         return self.npm / ("node_modules" if WINDOWS else "lib/node_modules") / "openclaw"
 
+    @property
+    def voice(self) -> Path:
+        """Dictation: a Python of its own and the model."""
+        return self.root / "runtime" / "voice"
+
+    @property
+    def voice_python(self) -> Path:
+        return self.voice / "venv" / ("Scripts/python.exe" if WINDOWS else "bin/python")
+
     def command(self, name: str) -> Path:
         return self.bin / (f"{name}.cmd" if WINDOWS else name)
 
