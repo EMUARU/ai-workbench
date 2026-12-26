@@ -24,7 +24,7 @@ import socket
 import sys
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import suppress
 from datetime import datetime
 from http import HTTPStatus
@@ -33,7 +33,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from ai_workbench.panel import chat, facts, files, find, pins, tasks, view
+from ai_workbench.panel import chat, facts, files, find, pins, private, tasks, view
 from ai_workbench.panel.gateway import GatewayError
 from ai_workbench.secretary import cards
 from ai_workbench.secretary.config import SecretaryConfig
@@ -49,6 +49,9 @@ FILES = {
     "/files.js": ("files.js", "text/javascript; charset=utf-8"),
     "/kept.js": ("kept.js", "text/javascript; charset=utf-8"),
     "/voice.js": ("voice.js", "text/javascript; charset=utf-8"),
+    "/draw.js": ("draw.js", "text/javascript; charset=utf-8"),
+    "/private": ("private.html", "text/html; charset=utf-8"),
+    "/private.js": ("private.js", "text/javascript; charset=utf-8"),
     "/model.js": ("model.js", "text/javascript; charset=utf-8"),
     "/sw.js": ("sw.js", "text/javascript; charset=utf-8"),
     "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
@@ -68,6 +71,8 @@ MAX_BODY = 100_000  # bytes: chat.MAX_SEND characters fit
 MAX_FILES_BODY = MAX_BODY + chat.MAX_ALL * 4 // 3  # as base64
 MAX_SOUND_BODY = MAX_BODY + chat.MAX_SOUND * 4 // 3
 FOUND = ("found", "things", "near", "when", "full", "messages", "older", "newer")  # find.py
+ROOM = ("token", "minutes", "how", "set", "keys", "seconds")  # private.py
+ROOM_ACTS = ("ask", "open", "pin", "key", "lock", "touch", "send", "stop", "past", "go", "forget")
 PIECE = 16_384  # bytes written at a time, so a slow phone only has to keep moving
 MAX_OPEN = 4  # chats held open at once; a new one closes the oldest
 
@@ -86,6 +91,7 @@ def check(cfg: SecretaryConfig) -> None:
     except (ZoneInfoNotFoundError, ValueError, TypeError) as exc:
         raise ValueError("timezone 不認得，例如 Asia/Taipei") from exc
     chat.check(cfg)
+    private.check(cfg)
 
 
 def _file(path: str) -> bytes:
@@ -179,6 +185,10 @@ class _Handler(BaseHTTPRequestHandler):
             "/api/task": (self.server.task, MAX_BODY),
             "/api/pin": (self.server.pin, MAX_BODY),
         }
+        if self.server.cfg.panel_private != "off":
+            room = self.server.room
+            acts |= {f"/api/private/{a}": (getattr(room, a), MAX_BODY) for a in ROOM_ACTS}
+            acts["/api/private/follow"] = (room.follow, MAX_BODY)
         act, most = acts.get(self.path, (None, MAX_BODY))
         # Read before anything is refused: closing with unread bytes resets the connection,
         # and the answer can be lost with it. A body that is too long stays unread.
@@ -203,8 +213,11 @@ class _Handler(BaseHTTPRequestHandler):
             except (ValueError, RecursionError):
                 self._say(HTTPStatus.BAD_REQUEST, "bad")
                 return
+            if self.path == "/api/private/follow":
+                return self._follow_private(body)
             try:
-                got = act(self.server.cfg, body)
+                inside = self.path.startswith("/api/private/")
+                got = act(body) if inside else act(self.server.cfg, body)
             except chat.ChatError as exc:
                 self._say(HTTPStatus.CONFLICT, exc.why)
             except GatewayError as exc:
@@ -217,7 +230,7 @@ class _Handler(BaseHTTPRequestHandler):
                     "",
                     **{
                         k: got[k]
-                        for k in ("text", "id", "facts", "topics", "items", "more", *FOUND)
+                        for k in ("text", "id", "facts", "topics", "items", "more", *FOUND, *ROOM)
                         if k in got
                     },
                 )
@@ -273,12 +286,21 @@ class _Handler(BaseHTTPRequestHandler):
         asked = parse_qs(urlsplit(self.path).query)
         wanted, with_cards = asked.get("shown", [""])[0], asked.get("cards") == ["1"]
         shown = int(wanted) if wanted.isascii() and wanted.isdigit() and len(wanted) < 5 else 0
+        self._stream(chat.follow(self.server.cfg, shown or chat.SHOWN, with_cards))
+
+    def _follow_private(self, body: object) -> None:
+        """A POST, because the pass must not stand in an address."""
+        shown = body.get("shown") if isinstance(body, dict) else None
+        shown = shown if type(shown) is int else chat.SHOWN
+        self._stream(self.server.room.follow(body, shown))
+
+    def _stream(self, items: Iterator[tuple[str, dict] | None]) -> None:
         self.close_connection = True
         self.server.hold(self.connection)
         try:
             self._head(HTTPStatus.OK, "text/event-stream; charset=utf-8", "no-store")
             try:
-                for item in chat.follow(self.server.cfg, shown or chat.SHOWN, with_cards):
+                for item in items:
                     if item is None:
                         self._event("beat", {})  # the page can tell a dead line from a quiet one
                     else:
@@ -286,6 +308,8 @@ class _Handler(BaseHTTPRequestHandler):
             except GatewayError as exc:
                 print(f"panel: chat: {exc}", file=sys.stderr, flush=True)
                 self._event("away", {})
+            except chat.ChatError:
+                self._event("locked", {})  # a private visit that is over
         except OSError:
             pass  # the phone left
         finally:
@@ -334,6 +358,7 @@ class _Server(ThreadingHTTPServer):
     def __init__(self, cfg: SecretaryConfig, port: int, clock: Callable[[], datetime]) -> None:
         super().__init__(("127.0.0.1", port), _Handler)
         self.cfg, self.clock, self.owner = cfg, clock, cfg.panel_owner_login
+        self.room = private.Room(cfg)
         self._lock = threading.Lock()
         self._kept = (float("-inf"), b"")
         self._open: list[socket.socket] = []  # chats being followed, oldest first

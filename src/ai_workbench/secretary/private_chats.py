@@ -72,13 +72,14 @@ def _used(row: dict) -> float | None:
     return None
 
 
-def rows(call: Call, agent: str) -> list[dict]:
+def rows(call: Call, agent: str, more: dict | None = None) -> list[dict]:
     """The agent's conversations, archived ones too, the longest unused first."""
     found: dict[str, dict] = {}
     for archived in (False, True):
         offset = 0
         while True:
-            ask = {"agentId": agent, "archived": archived, "limit": PAGE, "offset": offset}
+            page_of = {"archived": archived, "limit": PAGE, "offset": offset}
+            ask = {"agentId": agent} | page_of | (more or {})
             got = call("sessions.list", ask)
             page = got.get("sessions")
             if not isinstance(page, list):

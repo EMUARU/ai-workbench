@@ -141,6 +141,8 @@ class SecretaryConfig:
     panel_chat_session: str = "agent:main:main"  # the one conversation it shows
     panel_cards: bool = False  # each card has its own conversation (needs plugins/card-page)
     panel_voice: bool = False  # speak instead of typing; OpenClaw writes the words down
+    panel_private: str = "off"  # the private chat: "lock" (PIN, fingerprint), "confirm", "open"
+    panel_private_leave_min: float = 15  # it closes by itself after this long without a touch
 
     folder: str = ""  # the settings file's folder, set by load_config; not a setting
 
@@ -225,6 +227,8 @@ _SECTIONS = {
         "panel_chat_session",
         "panel_cards",
         "panel_voice",
+        "panel_private",
+        "panel_private_leave_min",
     },
 }
 

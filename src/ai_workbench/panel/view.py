@@ -309,6 +309,7 @@ def snapshot(cfg: SecretaryConfig, now: datetime) -> dict:
         "chat": cfg.panel_chat,
         "cards": cfg.panel_chat and cfg.panel_cards,
         "facts": facts.offered(cfg),
+        "private": cfg.panel_chat and cfg.panel_private != "off",
         "voice": cfg.panel_chat and cfg.panel_voice,
         "needs": _part(lambda: _needs(cfg)),
         "quota": _part(lambda: _quota(cfg, now)),

@@ -1,8 +1,9 @@
 // The conversation inside the panel: listening, the outbox, and what is on the screen.
 // Rules without a page are in model.js; what holds and why is in docs/panel.md.
 import { base64, makePhotos, ready } from "./photos.js";
+import { makeRich } from "./draw.js";
 import { makeReader, makeVoice } from "./voice.js";
-import { CARD, lastDay, sections, aimOf, merged, cells, saidSince, UNHEARD, HEAR_MAX_S, MAX_ALL, MAX_PHOTOS, MAX_SEND, UNDO_MS, UNSEEN_MS, WHY, afterTry, again, ago, askOld, blocks, cleanOutbox, clock, delivered, gist, inline, missing, nextToSend, openAnswers, paused, sayLine } from "./model.js";
+import { CARD, lastDay, sections, aimOf, merged, saidSince, UNHEARD, HEAR_MAX_S, MAX_ALL, MAX_PHOTOS, MAX_SEND, UNDO_MS, UNSEEN_MS, WHY, afterTry, again, ago, askOld, cleanOutbox, clock, delivered, gist, missing, nextToSend, openAnswers, paused, sayLine } from "./model.js";
 
 const KEYS = { outbox: "panel-outbox", draft: "panel-draft", shots: "panel-shots", talk: "panel-talk", answers: "panel-answers", aim: "panel-aim", seen: "panel-seen", space: "panel-space" };
 const KEEP = 40; // messages in the copy for offline
@@ -500,19 +501,7 @@ export function makeChat({ h, stored, store, changed, look, open, choose, pins, 
 
   // --- the screen ---------------------------------------------------------------------
 
-  const INK = { code: "code", bold: "b", italic: "em" };
-  const words = (text) => inline(text).map((p) => (p.t === "text" ? p.text : p.t === "link" ? h("a", { href: p.href, target: "_blank", rel: "noopener noreferrer" }, p.text) : h(INK[p.t], null, p.t === "code" ? p.text : words(p.text))));
-  const DRAW = {
-    text: (b) => h("p", null, words(b.lines.join("\n"))),
-    head: (b) => h("p", { class: "head" }, words(b.lines[0])),
-    rule: () => h("hr"),
-    quote: (b) => h("blockquote", null, words(b.lines.join("\n"))),
-    code: (b) => h("pre", { tabindex: "0" }, h("code", null, b.lines.join("\n"))),
-    list: (b) => h("ul", { class: b.deep && `deep${b.deep}` }, b.lines.map((l) => h("li", null, words(l)))),
-    steps: (b) => h("ol", { start: b.from, class: b.deep && `deep${b.deep}` }, b.lines.map((l) => h("li", null, words(l)))),
-    table: (b) => h("div", { class: "wide", tabindex: "0" }, h("table", null, b.lines.map((l, i) => h("tr", null, cells(l).map((c) => h(i ? "td" : "th", null, words(c))))))),
-  };
-  const rich = (text) => blocks(text).map((b) => DRAW[b.t](b));
+  const { rich } = makeRich(h);
 
   const chip = (name) => h("span", { class: "file" }, name);
 

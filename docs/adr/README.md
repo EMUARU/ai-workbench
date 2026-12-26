@@ -51,6 +51,7 @@ All records were checked against what is built and running on 2026-12-26: [what 
 | [0031](0031-memory-backup-is-sealed.md) | The memory backup is sealed on the owner's computer, with the owner's own key | Accepted |
 | [0032](0032-one-agent-whoever-answers.md) | One agent for the owner, whichever vendor answers: a used-up vendor is not a failed chat | Accepted |
 | [0033](0033-anyone-can-install-it.md) | Anyone can install it: one installer, one page of questions, the full feature set | Accepted; amends 0017 and 0019 |
+| [0034](0034-the-private-chat-is-a-page-of-its-own.md) | The private chat is a page of its own, behind a PIN or a fingerprint | Accepted |
 
 ## Plans that were dropped
 

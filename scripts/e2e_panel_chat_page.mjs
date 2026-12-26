@@ -958,7 +958,8 @@ Object.assign(cases, {
   },
   "an upload that takes the whole connection down is not repeated for ever": async (p, l) => {
     await chat(p);
-    let tries = 0;
+    let [tries, asked] = [0, 0];
+    p.on("request", (r) => r.url().endsWith("/send") && asked++);
     const serve = l.serve.bind(l);
     l.serve = (q, r) => {
       if (!q.url.endsWith("/send")) return serve(q, r);
@@ -971,7 +972,10 @@ Object.assign(cases, {
     await p.click("#send");
     await p.waitForSelector("text=附件一直送不過去");
     await wait(1500);
-    assert.ok(tries <= 8, String(tries)); // the browser itself may repeat a broken request
+    assert.equal(asked, 4);
+    // The browser itself repeats a request once for each open connection that broke, and
+    // how many it holds open depends on how many files the page has.
+    assert.ok(tries <= 4 + 6, String(tries));
   },
   "refused sign-in while a message comes back to edit: nothing is written": async (p, l) => {
     await chat(p);

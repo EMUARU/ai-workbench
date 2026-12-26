@@ -105,6 +105,7 @@ def secretary(a: dict, at: Layout) -> dict:
             "panel_chat": True,
             "panel_cards": a["cards"],
             "panel_voice": a["voice"],
+            "panel_private": "lock" if a["private"] else "off",
         },
         **{f"vendors.{v}": {"enabled": bool(a.get(v))} for v in ("chatgpt", "claude")},
         **{f"vendors.{v}": {"enabled": False} for v in ("codex", "muse")},

@@ -2,6 +2,7 @@ import { makeFiles } from "./files.js";
 import { makeFind } from "./find.js";
 import { makeKept } from "./kept.js";
 import { makeChat } from "./chat.js";
+import { applyPalette, h } from "./draw.js";
 import { firstOutside, OUTSIDE, askAbout, outsideWaits, stillSeen, withoutSeen, STORY, spentWords, DEFAULT_LOOK, PALETTES, QUOTAS, SCHEMES, SECTIONS, SIZES, READS, STARTS, UNCHANGED, VERSION, WINDOWS, WORK_STATES, ago, cleanAdds, cleanLook, clock, dueWords, gist, headline, laterTimes, nextExpiry, quotaView, sayLine, shiftTimes, summary, tasksOf, vendorView, webLink, withAdds, withTask } from "./model.js";
 
 const LOOK_KEY = "panel-look";
@@ -16,20 +17,6 @@ const OLD_MS = 2 * EVERY_MS; // older than this, the page says so while it asks
 const $ = (id) => document.getElementById(id);
 const sampleNode = $("sample"); // only in the preview file
 const darkPhone = matchMedia("(prefers-color-scheme: dark)");
-
-/** An element from data. Text is always text; nothing here turns data into markup. */
-function h(tag, props, ...kids) {
-  const el = document.createElement(tag);
-  for (const [k, v] of Object.entries(props ?? {})) {
-    if (v === false || v == null) continue;
-    if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
-    else if (k === "class") el.className = v;
-    else if (k in el && k !== "list") el[k] = v;
-    else el.setAttribute(k, v);
-  }
-  el.append(...kids.flat().filter((x) => x != null && x !== false && x !== ""));
-  return el;
-}
 
 function stored(key) {
   try {
@@ -73,18 +60,9 @@ let looking = null; // the request for data on its way
 // --- look ---------------------------------------------------------------------------
 
 function applyLook() {
-  const root = document.documentElement;
-  const palette = PALETTES[look.palette];
   // The preview runs inside a page that may force its own light or dark.
-  const host = sampleNode && root.dataset.theme;
-  const dark = look.scheme === "system" ? (host ? host === "dark" : darkPhone.matches) : look.scheme === "dark";
-  const c = palette[dark ? "dark" : "light"];
-  for (const [name, value] of Object.entries(c)) root.style.setProperty(name === "meInk" ? "--me-ink" : `--${name}`, value);
-  if (palette.font) root.style.setProperty("--font", palette.font);
-  else root.style.removeProperty("--font");
-  root.style.colorScheme = dark ? "dark" : "light";
-  root.dataset.size = look.size;
-  document.querySelector('meta[name="theme-color"]').content = c.bg;
+  const host = sampleNode && document.documentElement.dataset.theme;
+  applyPalette(look, host ? host === "dark" : darkPhone.matches);
 }
 
 function setLook(change) {
@@ -250,6 +228,7 @@ function render() {
   if (focus && !document.activeElement?.id) $(focus)?.focus({ preventScroll: true });
   const { ok, items } = state.platform;
   $("foot").textContent = sampleNode ? "示範資料，不是你的真實紀錄" : items.length ? `平台：${items.map((i) => i.text).join("；")}${ok ? "" : "；有些紀錄讀不到"}` : ok ? "平台過去一天沒有出狀況" : "平台狀況讀不到";
+  if (state.private && !sampleNode) $("foot").append(h("a", { class: "act plain", href: "private" }, "私密對話"));
 }
 
 // --- what is outside the platform's own records -----------------------------------------
