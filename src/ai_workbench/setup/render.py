@@ -62,6 +62,8 @@ def secretary(a: dict, at: Layout) -> dict:
             "usage_live_providers": [v for v in VENDORS if a[v]],
             "claude_login_renew": a["claude"],
         },
+        # Without the reports the list says it, with at most one reminder in their place.
+        "checkin": {"reports": a["reports"]},
         "push": {
             "ntfy_enabled": a["push"],
             "ntfy_topic": a["ntfy_topic"],

@@ -134,5 +134,11 @@ def brief_title(kind: str, persona: _persona.Persona = _persona.LEGACY) -> str:
     return f"{persona.chief}：{BRIEF_KINDS[kind]}"
 
 
+def nudge_title(
+    count: int, top: int, persona: _persona.Persona = _persona.LEGACY
+) -> tuple[str, int]:
+    return f"{persona.chief}：清單上有 {count} 件新的等你看", {3: 5, 2: 4}.get(top, 3)
+
+
 def work_title(cfg: SecretaryConfig, task_id: str) -> str:
     return f"{_persona.from_config(cfg).chief}：{task_id} 做好了，等你確認"

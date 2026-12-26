@@ -21,9 +21,14 @@ def _decisions(cfg: SecretaryConfig) -> str:
     if not cfg.prep_enabled:
         return ""
     cmd = cfg.self_command
+    where = (
+        "晨報與晚間收尾的「等你決定」是事先準備好的：照素材列出"
+        if cfg.reports
+        else "「等你決定」是事先準備好的，老闆在手機的清單上看得到；聊到時列出"
+    )
     return f"""### 等老闆決定的事
 
-- 晨報與晚間收尾的「等你決定」是事先準備好的：照素材列出問題、選項和推薦，請老闆回選項。
+- {where}問題、選項和推薦，請老闆回選項。
 - 老闆選了就執行 `{cmd} decide answer <ID> <選項>`；說不用了就執行 `{cmd} decide drop <ID>`。
 - 選完的下一步若是對外動作，仍照下面「先問老闆」與「絕對不做」：
   沒有授權就只把東西準備好，讓老闆自己送出。
@@ -97,11 +102,25 @@ def _cards(cfg: SecretaryConfig) -> str:
 
 def render(cfg: SecretaryConfig) -> str:
     cmd = cfg.self_command
+    program, trigger, overdue = (
+        (
+            "主動提醒、晨報、追進度",
+            "自動化排程（晨報、白天檢查、晚間收尾、週回顧）",
+            "晨報裡逾期的事，主動問老闆要延後還是放掉，附推薦。",
+        )
+        if cfg.reports
+        else (
+            "主動提醒、追進度",
+            "背景檢查發現急事",
+            "老闆問有什麼事時，逾期的先說，問他要延後還是放掉，附推薦。\n"
+            "- 事情都在老闆手機的清單上，不要自己定期寫晨報、晚報或週報。",
+        )
+    )
     return f"""{BEGIN}
-## Program: 祕書（主動提醒、晨報、追進度）
+## Program: 祕書（{program}）
 
 {_identity(_persona.from_config(cfg))}
-**觸發：** 自動化排程（晨報、白天檢查、晚間收尾、週回顧），以及老闆在對話中交代事情時。
+**觸發：** {trigger}，以及老闆在對話中交代事情時。
 
 ### 回報格式
 
@@ -132,7 +151,7 @@ def render(cfg: SecretaryConfig) -> str:
   時間可寫 `+2h`、`明天 18:00`、`2026-12-20`。
 - 完成就 `{cmd} commit done <ID>`；延後就 `{cmd} commit snooze <ID> --due <時間>`；
   不做了就 `{cmd} commit drop <ID>`。
-- 晨報裡逾期的事，主動問老闆要延後還是放掉，附推薦。
+- {overdue}
 {_cards(cfg)}
 ### 平台狀態
 

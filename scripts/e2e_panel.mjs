@@ -24,6 +24,7 @@ decisions_file = "d.jsonl"
 work_file = "w.sqlite3"
 quota_ledger = "q.csv"
 incident_dir = "incidents"
+state_dir = "state"
 [panel]
 panel_port = ${PORT}
 `);
@@ -32,12 +33,14 @@ const seeded = spawnSync(python, ["-c", `
 import sys
 from datetime import datetime, timedelta
 from ai_workbench.router import usage
+from ai_workbench.secretary import outside
 from ai_workbench.secretary.config import load_config
 from ai_workbench.secretary.prep import DecisionStore
 c, n = load_config(sys.argv[1]), datetime.now().astimezone()
 DecisionStore(c.decisions_file).add("<b>MARK</b>", ["<img src=x onerror=alert(1)>", "no"], 2, n)
 for w in ("5h", "weekly"):
     usage.record_quota(c.quota_file, n, "claude", w, 38, (n + timedelta(days=1)).isoformat())
+outside.write(c, [], n)
 `, join(dir, "secretary.toml")], { env, encoding: "utf-8" });
 assert.equal(seeded.status, 0, seeded.stderr);
 
@@ -211,6 +214,34 @@ const cases = {
     await p.fill("#task-text", "新的");
     await p.click("#sheet >> text=加進去");
     assert.equal(await p.locator(".task").count(), n + 1);
+  },
+  "what is outside (#157): opened, put on the list, seen, brought back, and seen stays seen": async (p) => {
+    const found = (items) => writeFileSync(join(dir, "state", "outside.json"), JSON.stringify({ at: new Date().toISOString(), items }));
+    const row = { url: "", when: "", urgency: 0 };
+    found([{ ...row, id: "a", source: "github", text: "[等你審查] <i>x</i>", urgency: 1, url: "https://example.com/1" }, { ...row, id: "b", source: "calendar", text: "[行程] 牙醫" }]);
+    await down(); // the panel keeps an answer for some seconds; a new one asks again
+    await up();
+    await p.reload();
+    const rows = p.locator("[aria-label='外面的事'] .task");
+    await rows.first().waitFor();
+    assert.equal(await rows.count(), 2);
+    assert.match(await p.innerText("#headline"), /2 件事等你/); // the decision and the review, not the dentist
+    await rows.first().locator(".what").click();
+    assert.equal(await p.getAttribute("#sheet a.main", "href"), "https://example.com/1");
+    await p.click("#outside-add");
+    assert.match(await p.inputValue("#task-text"), /等你審查/);
+    await p.click("#sheet >> text=加進去");
+    await until(async () => (await rows.count()) === 1);
+    await p.locator(".task", { hasText: "等你審查" }).locator(".ring[id^=done]").waitFor();
+    await rows.first().locator(".ring").click();
+    assert.equal(await rows.count(), 0);
+    await p.click("#undo-task");
+    assert.equal(await rows.count(), 1);
+    await rows.first().locator(".ring").click();
+    await p.reload();
+    await p.waitForSelector("article");
+    assert.equal(await rows.count(), 0);
+    found([]);
   },
   "undo right after done, slow network: the undo wins; a look from before a tap changes nothing": async (p) => {
     await p.click("#add-task");

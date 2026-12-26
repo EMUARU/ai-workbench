@@ -22,7 +22,7 @@ from ai_workbench import vendors
 from ai_workbench.doctor.system import RealSystem
 from ai_workbench.panel import facts, pins
 from ai_workbench.router import attribution, dispatch, usage
-from ai_workbench.secretary import persona, sources
+from ai_workbench.secretary import outside, persona, sources
 from ai_workbench.secretary.commitments import MAX_DECIDED, OPS, CommitmentStore
 from ai_workbench.secretary.config import SecretaryConfig
 from ai_workbench.secretary.prep import DecisionStore
@@ -237,6 +237,11 @@ def _promises(cfg: SecretaryConfig) -> tuple[bool, list[dict]]:
     ]
 
 
+def _outside(cfg: SecretaryConfig, now: datetime) -> tuple[bool, list[dict]]:
+    fresh, rows = outside.read(cfg, now)
+    return fresh, [r | {"text": _clip(r["text"]), "url": _web(r["url"])} for r in rows]
+
+
 def _spaces(cfg: SecretaryConfig) -> tuple[bool, list[dict]]:
     spaces = CommitmentStore(_there(cfg.commitments_file)).spaces().values()
     return True, [{"id": s.id, "name": s.name} for s in spaces if s.status == "open"]
@@ -309,6 +314,7 @@ def snapshot(cfg: SecretaryConfig, now: datetime) -> dict:
         "quota": _part(lambda: _quota(cfg, now)),
         "work": _part(lambda: _work(cfg)),
         "promises": _part(lambda: _promises(cfg)),
+        "outside": _part(lambda: _outside(cfg, now)),
         "spaces": _part(lambda: _spaces(cfg)),
         "pins": _part(lambda: (True, pins.shown(cfg) if cfg.panel_chat else [])),
         "platform": _part(lambda: _platform(cfg, now)),
