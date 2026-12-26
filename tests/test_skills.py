@@ -392,14 +392,22 @@ def test_the_command_line_end_to_end(tmp_path, skill, monkeypatch, capsys):
     assert main([*home, "approve-bundled", str(tmp_path)]) == 2
 
 
-def test_scanning_a_large_skill_is_quick(skill):
+def test_scanning_time_grows_with_the_size_and_no_faster(skill):
+    # OpenClaw waits 10 seconds. A pattern that tries every pair of places takes 16 times as
+    # long for 4 times the text; seconds would measure the computer instead.
     import time
 
-    for n, text in enumerate(("a", "curl ", "-enc ", "ignore the ", "/", "=", "| ", "base64  ")):
-        (skill / f"{n}.md").write_text((text * 1_000_000)[:900_000], encoding="utf-8")
-    start = time.monotonic()
-    scan(skill)
-    assert time.monotonic() - start < 8  # OpenClaw waits 10 seconds
+    def seconds(size):
+        for n, text in enumerate(
+            ("a", "curl ", "-enc ", "ignore the ", "/", "=", "| ", "base64  ")
+        ):
+            (skill / f"{n}.md").write_text((text * size)[:size], encoding="utf-8")
+        start = time.process_time()
+        scan(skill)
+        return time.process_time() - start
+
+    small = max(seconds(50_000), 0.1)
+    assert seconds(200_000) / small < 8
 
 
 def test_our_own_install_takes_only_what_was_read(reviews, skill, tmp_path):
