@@ -6,7 +6,7 @@ import socket
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
-from ai_workbench.doctor.checks import CHECKS_BY_NAME, Check, enabled_checks
+from ai_workbench.doctor.checks import CHECKS_BY_NAME, Check, check_model_auth, enabled_checks
 from ai_workbench.doctor.config import DoctorConfig
 from ai_workbench.doctor.incidents import sync_incidents, write_incident
 from ai_workbench.doctor.model import CheckResult, Incident, Status, StepRecord
@@ -71,14 +71,30 @@ class Doctor:
     def _recheck(self, check_name: str) -> CheckResult:
         return CHECKS_BY_NAME[check_name](self.sys, self.cfg, self.state.last_restart())
 
+    def _model_auth_due(self) -> bool:
+        told = any(s.startswith(_prefixes("model_auth")) for s in self.state.escalations)
+        if told or not self.state.model_auth_at:
+            return True  # the owner hears that it is fine again as soon as it is
+        try:
+            ago = self.sys.now() - datetime.fromisoformat(self.state.model_auth_at)
+        except (ValueError, TypeError):  # a damaged state file must not stop every round
+            return True
+        # A clock that was set back must not switch the check off.
+        return not timedelta(0) <= ago < timedelta(minutes=self.cfg.model_auth_every_min)
+
     # ------------------------------------------------------------------ main
     def run_once(self) -> RoundReport:
         report = RoundReport()
         for check in self.checks:
+            if check is check_model_auth and not self._model_auth_due():
+                continue
             r = check(self.sys, self.cfg, self.state.last_restart())
             if r.check == "gateway":
                 self.notifier.gateway_up = r.status in (Status.OK, Status.DEGRADED)
             inc = self._handle(r)
+            if check is check_model_auth:
+                failed = r.status is Status.FAIL
+                self.state.model_auth_at = "" if failed else self.sys.now().isoformat()
             if r.check == "gateway":
                 recovered = inc is not None and inc.outcome == "recovered"
                 fine = r.status is Status.OK or (r.symptom == "gateway_slow" and inc is None)

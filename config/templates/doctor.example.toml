@@ -60,3 +60,4 @@ incident_git_push = false  # 推送屬於對外動作，依核准規則決定是
 
 [schedule]
 interval_s = 300
+model_auth_every_min = 120  # 登入正常時，隔多久才查一次模型登入；查一次約 30 秒，會拖慢聊天

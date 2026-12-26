@@ -418,6 +418,58 @@ def test_resolved_after_owner_fixes(cfg):
 # ---------------------------------------------------------------- plumbing
 
 
+def asked(sys):
+    return sum(c[1:3] == ["models", "status"] for c in sys.calls)
+
+
+def test_a_fine_sign_in_is_not_asked_about_in_every_round(cfg, tmp_path):  # 63
+    sys = FakeSystem()
+    file = tmp_path / "state.json"
+    state = DoctorState()
+    for _ in range(24):  # two hours, and doctor is started again for every round
+        rep = make(cfg, sys, state)[2].run_once()
+        assert rep.all_healthy and len(rep.results) >= 3  # the others are looked at every time
+        save_state(file, state)
+        state = load_state(file)
+        sys.t += 300
+    assert asked(sys) == 1
+    make(cfg, sys, state)[2].run_once()
+    assert asked(sys) == 2
+
+
+def test_a_broken_sign_in_is_asked_about_until_it_is_fine(cfg):  # 63
+    sys = FakeSystem()
+    sys.models = {"auth": {"oauth": {"profiles": [{"provider": "openai", "status": "expired"}]}}}
+    state = DoctorState()
+    fails = sys.models
+    for answer in (fails, "timeout", fails):  # a slow answer in between says nothing
+        sys.models = answer
+        make(cfg, sys, state)[2].run_once()
+        sys.t += 300
+    assert asked(sys) == 3
+    sys.models = {"auth": {"oauth": {"profiles": [{"provider": "openai", "status": "ok"}]}}}
+    rep = make(cfg, sys, state)[2].run_once()
+    assert [i.outcome for i in rep.incidents] == ["resolved"]  # 5 minutes later, not two hours
+
+
+@pytest.mark.parametrize(
+    "at", [(T0 + timedelta(days=30)).isoformat(), "None", T0.replace(tzinfo=None).isoformat()]
+)
+def test_a_clock_set_back_or_a_damaged_time_does_not_switch_the_check_off(cfg, at):  # 63
+    sys = FakeSystem()
+    state = DoctorState(model_auth_at=at)
+    make(cfg, sys, state)[2].run_once()
+    assert asked(sys) == 1
+
+
+@pytest.mark.parametrize("bad", ['"120"', "-1", "true", "nan"])
+def test_how_often_must_be_a_number_of_minutes(tmp_path, bad):  # 63
+    file = tmp_path / "doctor.toml"
+    file.write_text(f"[schedule]\nmodel_auth_every_min = {bad}\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="model_auth_every_min"):
+        load_config(file)
+
+
 def test_state_roundtrip(tmp_path):
     s = DoctorState()
     s.record_restart(T0)
