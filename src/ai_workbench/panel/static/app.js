@@ -716,7 +716,7 @@ function start() {
   applyLook();
   const talk = $("sample-talk");
   chat = makeChat({ h, stored, store, open: openCard, choose: aimSheet, look: (src) => openSheet("photo", "照片", h("img", { class: "photo", src, alt: "你送的照片" })), sample: talk && JSON.parse(talk.textContent), changed: (why) => (why === "owner" ? load() : render()) });
-  const kept = makeKept({ h, openSheet, closeSheet: () => sheet.close(), goTo, write: (text) => chat.write(text), lost: load, projects: () => listed(state?.spaces)?.map((s) => s.name) ?? [], sample: Boolean(sampleNode) });
+  const kept = makeKept({ h, openSheet, closeSheet: () => sheet.close(), goTo, write: (text) => chat.write(text), everyday: () => state.cards && chat.about(""), lost: load, projects: () => listed(state?.spaces)?.map((s) => s.name) ?? [], sample: Boolean(sampleNode) });
   const find = makeFind({ h, openSheet, closeSheet: () => sheet.close(), openCard, chat, goTo, lost: load, kept: { open: kept.open, offered: () => state?.facts === true }, sample: Boolean(sampleNode) });
   $("open-find").addEventListener("click", () => find.open());
   show("home");

@@ -21,6 +21,8 @@ from ai_workbench.secretary.config import SecretaryConfig
 CLI = Path(__file__).resolve().parents[3] / "plugins" / "facts" / "cli.mjs"
 WAIT_S = 15.0  # it waits up to 6 s for another writer
 MOST = 2000
+MAX_TEXT = 4000
+WHY = {"nothing changed": "nothing", "changed": "changed", "twice": "twice"}
 PROJECT = "專案："  # how the plugin names the topic of a project
 _LINE = re.compile(r"[^\x00-\x1f\x7f\u2028\u2029\ud800-\udfff]{1,200}")
 
@@ -89,24 +91,26 @@ def listing(cfg: SecretaryConfig, body: object = None) -> dict:
 
 
 def change(cfg: SecretaryConfig, body: object) -> dict:
-    """Move, undo or remove one fact. ``was`` is what the owner saw: when the chief wrote
-    something else there meanwhile, nothing happens and the page shows it first."""
+    """Move, undo or remove one fact. ``seen`` is the topic and text the owner looked at, None
+    when it was gone: the plugin compares them while it holds the file, so that something
+    the chief wrote meanwhile is never touched."""
     if not isinstance(body, dict):
         raise ChatError("bad")
-    op, name, was, topic = (body.get(k) for k in ("op", "name", "was", "topic"))
+    op, name, seen, topic = (body.get(k) for k in ("op", "name", "seen", "topic"))
     if op not in ("move", "undo", "remove") or not isinstance(name, str):
         raise ChatError("bad")
-    if not _LINE.fullmatch(name) or not (was is None or isinstance(was, str)):
+    if not _LINE.fullmatch(name) or not (seen is None or isinstance(seen, dict)):
+        raise ChatError("bad")
+    seen = {k: seen.get(k) for k in ("topic", "text")} if seen else {}
+    if not all(isinstance(v, str) and len(v) <= MAX_TEXT for v in seen.values()):
         raise ChatError("bad")
     known = listing(cfg)
-    now = next((f["text"] for f in known["facts"] if f["name"] == name), None)
-    if now != was:
-        raise ChatError("changed")
     if op == "move" and topic not in known["topics"]:
         raise ChatError("bad")
-    done = _run(op, str(file(cfg)), name, *([topic] if op == "move" else []))
-    if done.returncode == 1 and "nothing changed" in done.stdout:
-        raise ChatError("nothing")
+    where = [topic] if op == "move" else []
+    done = _run(op, str(file(cfg)), name, *where, "--seen", json.dumps(seen))
+    if done.returncode == 1 and (why := WHY.get(done.stdout.strip())):
+        raise ChatError(why)
     if done.returncode:
         raise ChatError("broken")
     return listing(cfg)

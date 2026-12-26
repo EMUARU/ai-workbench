@@ -2,10 +2,10 @@
 // The laptop keeps them (docs/facts.md); nothing of it stays on this phone.
 
 const KEPT_WAIT_MS = 25_000;
-const KEPT_WHY = { changed: "它剛剛被改過，先看看現在的樣子。", nothing: "沒有可以復原的改動。", away: "連不到筆電，等一下再試。", nofacts: "筆電上還沒打開記憶。" };
+const KEPT_WHY = { changed: "它剛剛被改過，先看看現在的樣子。", twice: "這個名字在檔案裡寫了兩次，不確定是哪一個。請總管整理一下再改。", nothing: "沒有可以復原的改動。", away: "連不到筆電，等一下再試。", nofacts: "筆電上還沒打開記憶。" };
 const OF_PROJECT = "專案：";
 
-export function makeKept({ h, openSheet, closeSheet, goTo, write, lost, projects, sample }) {
+export function makeKept({ h, openSheet, closeSheet, goTo, write, everyday, lost, projects, sample }) {
   let facts = null;
   let topics = [];
   let space = null; // a project's name; "": what is for everything; null: all
@@ -35,7 +35,8 @@ export function makeKept({ h, openSheet, closeSheet, goTo, write, lost, projects
     draw(got.why ? KEPT_WHY[got.why] ?? "現在讀不到，等一下再試。" : "");
   }
 
-  const showing = () => document.getElementById("kept");
+  const showing = () => document.querySelector("dialog[open] #kept");
+  const seenOf = ({ topic, text }) => ({ topic, text });
   const homeOf = (f) => (f.topic.startsWith(OF_PROJECT) ? f.topic.slice(OF_PROJECT.length) : "");
 
   function draw(line = "") {
@@ -46,7 +47,7 @@ export function makeKept({ h, openSheet, closeSheet, goTo, write, lost, projects
     openSheet("find", "總管記住的事",
       h("div", { id: "kept" },
         line && h("p", { class: "small", role: "status" }, line),
-        taken && h("div", { class: "acts" }, h("span", { class: "small" }, `刪掉了「${taken.name}」`), h("button", { class: "act", onclick: () => change({ op: "undo", name: taken.name, was: null }, "放回去了。") }, "復原")),
+        taken && h("div", { class: "acts" }, h("span", { class: "small" }, `刪掉了「${taken.name}」`), h("button", { class: "act", onclick: () => change({ op: "undo", name: taken.name, seen: null }, "放回去了。") }, "復原")),
         names.length > 0 && h("div", { class: "acts" }, chips),
         [...groups].flatMap(([topic, some]) => [h("h3", null, topic || "其他"), h("ul", { class: "card pick found" }, some.map((f) => h("li", null, h("button", { class: "what", onclick: () => one(f) }, h("span", { class: "small" }, f.name), h("span", null, f.text)))))]),
         facts && !here.length && h("p", { class: "small" }, "這裡還沒有。在聊天說「記住…」就會記下來。")));
@@ -60,10 +61,10 @@ export function makeKept({ h, openSheet, closeSheet, goTo, write, lost, projects
         h("p", { class: "say" }, h("b", null, f.name), h("br"), f.text),
         h("p", { class: "small" }, [f.date && `${f.date} 記下`, f.also.length > 0 && `也叫：${f.also.join("、")}`, homeOf(f) ? `只在「${homeOf(f)}」用` : "每個地方都用"].filter(Boolean).join("，")),
         h("div", { class: "acts" },
-          h("button", { class: "act main", onclick: () => { closeSheet(); goTo("chat"); write(`把你記住的「${f.name}」改成 `); } }, "改內容"),
-          h("button", { class: "act", onclick: () => change({ op: "undo", name: f.name, was: f.text }, "回到改之前了。", f) }, "回到上一次"),
-          h("button", { class: "act", onclick: () => change({ op: "remove", name: f.name, was: f.text }, "", f) }, "刪掉")),
-        topics.some((t) => t !== f.topic) && [h("h3", null, "換到"), h("div", { class: "acts" }, topics.filter((t) => t !== f.topic).map((t) => h("button", { class: "act", onclick: () => change({ op: "move", name: f.name, was: f.text, topic: t }, `換到「${t}」了。`, f) }, t)))]));
+          h("button", { class: "act main", onclick: () => { closeSheet(); goTo("chat"); write(`把你記住的「${f.name}」改成 `); everyday(); } }, "改內容"),
+          h("button", { class: "act", onclick: () => change({ op: "undo", name: f.name, seen: seenOf(f) }, "回到改之前了。", f) }, "回到上一次"),
+          h("button", { class: "act", onclick: () => change({ op: "remove", name: f.name, seen: seenOf(f) }, "", f) }, "刪掉")),
+        topics.some((t) => t !== f.topic) && [h("h3", null, "換到"), h("div", { class: "acts" }, topics.filter((t) => t !== f.topic).map((t) => h("button", { class: "act", onclick: () => change({ op: "move", name: f.name, seen: seenOf(f), topic: t }, `換到「${t}」了。`, f) }, t)))]));
   }
 
   async function change(what, done, f = null) {
@@ -73,8 +74,10 @@ export function makeKept({ h, openSheet, closeSheet, goTo, write, lost, projects
     if (mine !== asked || !showing()) return;
     if (!got.why) {
       [facts, topics] = [got.facts, got.topics];
-      taken = what.op === "remove" ? { name: what.name } : null;
-      return draw(done);
+      // Taking back the first thing it wrote down leaves nothing: that can be brought back too.
+      const gone = !facts.some((x) => x.name === what.name);
+      taken = gone ? { name: what.name } : null;
+      return draw(gone ? "" : done);
     }
     const why = KEPT_WHY[got.why] ?? "現在改不了，等一下再試。";
     if (got.why !== "changed") return f ? one(f, why) : draw(why);
