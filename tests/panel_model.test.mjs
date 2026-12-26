@@ -413,3 +413,25 @@ test("one conversation that has to wait does not hold up the others", () => {
   assert.equal(m.nextToSend(box, NOW, (o) => o.id === "1").id, "3"); // never "2" before "1"
   assert.equal(m.nextToSend([x("1", { hold: NOW + 1 }), x("2")], NOW), null);
 });
+
+test("#63 three layouts: each readable in all six palettes, light and dark", () => {
+  assert.deepEqual(Object.values(m.LAYOUTS), ["泡泡", "圓環", "信紙"]);
+  for (const layout of Object.keys(m.LAYOUTS))
+    for (const [id, p] of Object.entries(m.PALETTES))
+      for (const mode of ["light", "dark"]) {
+        const c = m.colours(p[mode], layout);
+        for (const [fg, bg] of [["ink", "paper"], ["ink", "soft"], ["paperSub", "paper"]])
+          assert.ok(contrast(c[fg], c[bg]) >= 4.5, `${layout} ${id} ${mode} ${fg}/${bg} ${contrast(c[fg], c[bg]).toFixed(2)}`);
+      }
+});
+
+test("#63 a layout brings its own order only while the owner has not made one", () => {
+  assert.equal(m.cleanLook(null).layout, "bubble");
+  assert.equal(m.cleanLook({ layout: "toString" }).layout, "bubble");
+  const ring = m.cleanLook(m.withLayout(m.DEFAULT_LOOK, "ring"));
+  assert.equal(ring.layout, "ring");
+  assert.equal(ring.order[0], "quota");
+  assert.deepEqual(m.cleanLook(m.withLayout(ring, "letter")).order, m.DEFAULT_LOOK.order);
+  const mine = { ...m.DEFAULT_LOOK, order: ["work", "needs", "outside", "promises", "quota"], hidden: ["quota"], palette: "ink" };
+  assert.deepEqual(m.withLayout(mine, "ring"), { ...mine, layout: "ring" });
+});

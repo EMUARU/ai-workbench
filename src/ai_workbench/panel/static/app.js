@@ -3,7 +3,7 @@ import { makeFind } from "./find.js";
 import { makeKept } from "./kept.js";
 import { makeChat } from "./chat.js";
 import { applyPalette, h } from "./draw.js";
-import { firstOutside, OUTSIDE, askAbout, outsideWaits, stillSeen, withoutSeen, STORY, spentWords, DEFAULT_LOOK, PALETTES, QUOTAS, SCHEMES, SECTIONS, SIZES, READS, STARTS, UNCHANGED, VERSION, WINDOWS, WORK_STATES, ago, cleanAdds, cleanLook, clock, dueWords, gist, headline, laterTimes, nextExpiry, quotaView, sayLine, shiftTimes, summary, tasksOf, vendorView, webLink, withAdds, withTask } from "./model.js";
+import { firstOutside, OUTSIDE, askAbout, outsideWaits, stillSeen, withoutSeen, STORY, spentWords, DEFAULT_LOOK, LAYOUTS, PALETTES, QUOTAS, SCHEMES, SECTIONS, SIZES, READS, STARTS, UNCHANGED, VERSION, WINDOWS, WORK_STATES, ago, cleanAdds, cleanLook, clock, dueWords, gist, headline, laterTimes, nextExpiry, quotaView, sayLine, shiftTimes, summary, tasksOf, vendorView, webLink, withAdds, withLayout, withTask } from "./model.js";
 
 const LOOK_KEY = "panel-look";
 const COPY_KEY = "panel-last";
@@ -145,9 +145,18 @@ const meter = (v) => {
   return h("span", { class: v.low ? "meter low" : "meter", "aria-hidden": "true" }, fill);
 };
 
+const QUOTA_BOX = { bubble: "card rows", ring: "rings", letter: "chips" };
+
 function quotaRow(vendor, now) {
   const v = vendorView(vendor, now, look.quota);
-  return h("button", { class: "quota", id: `quota-${vendor.id}`, onclick: () => quotaSheet(vendor), "aria-label": `${vendor.name} ${v.text} ${v.note}，看明細` },
+  const props = { id: `quota-${vendor.id}`, onclick: () => quotaSheet(vendor), "aria-label": `${vendor.name} ${v.text} ${v.note}，看明細` };
+  if (look.layout === "ring") {
+    const hoop = h("span", { class: v.low ? "hoop low" : "hoop" }, v.share ?? "？");
+    hoop.style.setProperty("--share", v.share ?? "0%");
+    return h("button", { ...props, class: "ringed" }, hoop, h("b", null, vendor.name), h("small", { class: v.low && "warn" }, v.text), v.note && h("small", null, v.note));
+  }
+  if (look.layout === "letter") return h("button", { ...props, class: "chip" }, vendor.name, h("b", { class: v.low && "warn" }, v.text), v.note && h("small", null, v.note));
+  return h("button", { ...props, class: "quota" },
     h("b", null, vendor.name), meter(v),
     h("span", { class: v.low ? "value warn" : v.known ? "value" : "value small" }, v.text, v.note && h("small", null, v.note)));
 }
@@ -168,7 +177,7 @@ const BUILD = {
     const some = state.needs.items.length || mine.length;
     return (some || !state.needs.ok) && part("needs", some ? h("div", null, state.needs.items.map(needCard), taskRows(mine, now)) : empty("needs", ""));
   },
-  quota: (now) => part("quota", state.quota.items.length ? h("div", { class: "card rows" }, state.quota.items.map((v) => quotaRow(v, now))) : empty("quota", "沒有開啟的廠商。"), look.quota === "left" ? "每家最緊的那一格" : "每家用最多的那一格"),
+  quota: (now) => part("quota", state.quota.items.length ? h("div", { class: QUOTA_BOX[look.layout] }, state.quota.items.map((v) => quotaRow(v, now))) : empty("quota", "沒有開啟的廠商。"), look.quota === "left" ? "每家最緊的那一格" : "每家用最多的那一格"),
   work: (now) => part("work", state.work.items.length || tasksOf(state, now).team.length ? h("ul", { class: "card rows" }, state.work.items.map((w) => {
     const s = WORK_STATES[w.state];
     return h("li", null, h("div", null, w.text),
@@ -642,10 +651,10 @@ function quotaSheet(vendor) {
     split && live && h("div", { class: "card block" }, h("b", null, "這週是誰用的"), split.map(([k, v]) => h("div", { class: "pair" }, h("span", null, k), h("span", null, v))), !s.exact && h("div", { class: "small" }, "這是估計。")));
 }
 
-function choices(name, legend, table, extra) {
+function choices(name, legend, table, extra, change = (id) => setLook({ [name]: id })) {
   return h("fieldset", null, h("legend", null, legend),
     h("div", { class: Object.keys(table).length === 2 ? "choices two" : "choices" }, Object.entries(table).map(([id, label]) =>
-      h("label", null, h("input", { type: "radio", name, value: id, checked: look[name] === id, onchange: () => setLook({ [name]: id }) }),
+      h("label", null, h("input", { type: "radio", id: `${name}-${id}`, name, value: id, checked: look[name] === id, onchange: () => change(id) }),
         h("span", null, extra?.(id), label)))));
 }
 
@@ -670,6 +679,7 @@ function lookSheet(focus) {
   const arrow = (id, by, i) => h("button", { class: "round", id: `move-${id}-${by}`, disabled: i + by < 0 || i + by >= look.order.length, "aria-label": `${SECTIONS[id]}往${by < 0 ? "上" : "下"}移`, onclick: () => move(id, by) }, by < 0 ? "↑" : "↓");
   const at = sheet.open ? sheet.scrollTop : 0;
   openSheet("look", "外觀",
+    choices("layout", "版面", LAYOUTS, null, (id) => { setLook(withLayout(look, id)); lookSheet(`layout-${id}`); }), // the order below may be another one now
     choices("palette", "配色", Object.fromEntries(Object.entries(PALETTES).map(([id, p]) => [id, p.name])), swatch),
     choices("scheme", "亮或暗", SCHEMES),
     choices("size", "字的大小", SIZES),
