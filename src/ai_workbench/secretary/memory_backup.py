@@ -335,7 +335,7 @@ def restore(cfg: SecretaryConfig, sealed: Path, folder: Path) -> tuple[list[Path
             fh.write(text.encode("utf-8"))
     kept, target = None, _folder(cfg) / f"{scope}.sealed"
     if home and home.parent.resolve() == folder.resolve():
-        if target.exists() and target.read_text(encoding="utf-8") != whole:
+        if target.exists() and target.read_bytes() != whole.encode("utf-8"):
             kept = _aside(cfg, target)
         _put(target, whole)
     return list(targets), kept

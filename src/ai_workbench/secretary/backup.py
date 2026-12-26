@@ -253,13 +253,17 @@ def _keep_memory(
     `replace` is the owner's word that what is here is right. It counts only for a
     memory sealed in this run (`sealed`), or a scope that is no longer in the settings."""
     fresh = {path.resolve() for path in sealed}
+
+    def dropped(scope: str) -> bool:  # settings that are wrong say nothing about a scope
+        return isinstance(cfg.memory_files, dict) and scope not in cfg.memory_files
+
     keep = {}
     for path in sorted(p for name in FOLDERS for p in (new / name).rglob("*.sealed")):
         name, before = path.relative_to(new).as_posix(), path.read_text(encoding="utf-8")
         here = Path(cfg.work_file).with_name("memory").resolve() / path.name
-        inside = here.is_file() and here.is_relative_to(repo)
+        inside = here.is_file() and any(here.is_relative_to(repo / name) for name in FOLDERS)
         after = here.read_text(encoding="utf-8") if inside else ""
-        if replace and (here in fresh or path.stem not in (cfg.memory_files or {})):
+        if replace and (here in fresh or dropped(path.stem)):
             continue
         if not after or not memory_backup.may_replace(cfg, before, after):
             keep[name] = before

@@ -365,3 +365,14 @@ def test_the_sealed_files_may_move_with_the_work_record(mine, repo):  # noqa: F8
     assert ok, note
     files = git(repo, "ls-tree", "-r", "--name-only", "laptop")
     assert "ledger/memory/general.sealed" in files and "secretary/memory" not in files
+
+
+@pytest.mark.parametrize("wrong", [["/x/f.md"], "/x/f.md", [], "", 3])
+def test_wrong_settings_and_the_override_leave_the_uploaded_memory(mine, repo, wrong):  # noqa: F811
+    backup.run(Machine(), mine)
+    name = "laptop:secretary/memory/general.sealed"
+    before = git(repo, "show", name)
+    shutil.rmtree(sealed(mine, "general").parent)
+    ok, note = backup.run(Machine(), replace(mine, memory_files=wrong), replace_memory=True)
+    assert not ok and "memory_files" in note
+    assert git(repo, "show", name) == before
