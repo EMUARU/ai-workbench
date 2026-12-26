@@ -290,10 +290,22 @@ function sayDone(what) {
   }, UNDO_TASK_MS);
 }
 
+/** Pins a sentence or takes one down. Gives what to say when it did not work. */
+async function handPin(change) {
+  if (sampleNode) return "";
+  const { why } = await hand("pin", change);
+  if (why === "" || why === "owner") load();
+  return why && ({ full: "已經釘了 30 句，先拿下幾句", away: "連不到筆電，等一下再按一次" }[why] ?? "現在改不了，等一下再試");
+}
+
 async function handTask(change) {
   if (sampleNode) return { why: "" };
+  return hand("task", change);
+}
+
+async function hand(what, change) {
   try {
-    const res = await fetch("api/task", { method: "POST", headers: { "Content-Type": "application/json", "X-Panel": "1" }, body: JSON.stringify(change), keepalive: true, signal: AbortSignal.timeout(WAIT_MS) });
+    const res = await fetch(`api/${what}`, { method: "POST", headers: { "Content-Type": "application/json", "X-Panel": "1" }, body: JSON.stringify(change), keepalive: true, signal: AbortSignal.timeout(WAIT_MS) });
     return await res.json();
   } catch {
     return { why: "away" };
@@ -716,9 +728,14 @@ async function fetchState() {
 function start() {
   applyLook();
   const talk = $("sample-talk");
-  chat = makeChat({ h, stored, store, open: openCard, choose: aimSheet, look: (src, link, back) => openSheet("photo", "照片", h("img", { class: "photo", src, alt: link ? "總管給的圖" : "你送的照片" }), link && h("div", { class: "acts" }, link, back && h("button", { class: "act", onclick: back }, "回到檔案"))), sample: talk && JSON.parse(talk.textContent), changed: (why) => (why === "owner" ? load() : render()) });
+  const pins = {
+    find: (card, message, text) => state?.pins?.items.find((x) => x.card === card && x.message === message && x.text === [...text.replace(/\s+/g, " ")].slice(0, 500).join("") /* as pins.py cuts it */),
+    add: (what) => handPin({ op: "pin", ...what }),
+    drop: (id) => handPin({ op: "unpin", id }),
+  };
+  chat = makeChat({ h, pins, stored, store, open: openCard, choose: aimSheet, look: (src, link, back) => openSheet("photo", "照片", h("img", { class: "photo", src, alt: link ? "總管給的圖" : "你送的照片" }), link && h("div", { class: "acts" }, link, back && h("button", { class: "act", onclick: back }, "回到檔案"))), sample: talk && JSON.parse(talk.textContent), changed: (why) => (why === "owner" ? load() : render()) });
   const kept = makeKept({ h, openSheet, closeSheet: () => sheet.close(), goTo, write: (text) => chat.write(text), everyday: () => state.cards && chat.about(""), lost: load, projects: () => listed(state?.spaces)?.map((s) => s.name) ?? [], sample: Boolean(sampleNode) });
-  const find = makeFind({ files: () => files, h, openSheet, closeSheet: () => sheet.close(), openCard, chat, goTo, lost: load, kept: { open: kept.open, offered: () => state?.facts === true }, sample: Boolean(sampleNode) });
+  const find = makeFind({ files: () => files, pinned: () => state?.pins?.items ?? [], pinsBroken: () => state?.pins?.ok === false, unpin: pins.drop, h, openSheet, closeSheet: () => sheet.close(), openCard, chat, goTo, lost: load, kept: { open: kept.open, offered: () => state?.facts === true }, sample: Boolean(sampleNode) });
   const files = makeFiles({ h, openSheet, chat, clock, jump: find.jump, lost: load, sample: talk && JSON.parse(talk.textContent) });
   $("open-find").addEventListener("click", () => find.open());
   show("home");
