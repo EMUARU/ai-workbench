@@ -134,6 +134,24 @@ def sample(now: datetime) -> dict:
             "turn": "me",
         },
     ]
+    outside = [
+        {
+            "id": "o1",
+            "source": "calendar",
+            "text": "[行程] 明天 10:00 看牙醫",
+            "urgency": 0,
+            "url": "",
+            "when": at(days=1),
+        },
+        {
+            "id": "o2",
+            "source": "github",
+            "text": "[等你審查] 讀書會網站#12 換首頁照片",
+            "urgency": 1,
+            "url": "https://example.com/12",
+            "when": "",
+        },
+    ]
     return {
         "version": VERSION,
         "at": now.isoformat(),
@@ -149,6 +167,7 @@ def sample(now: datetime) -> dict:
         "quota": {**part, "items": quota},
         "work": {**part, "items": work},
         "promises": {**part, "items": promises},
+        "outside": {**part, "items": outside},
         "platform": {**part, "items": []},
     }
 

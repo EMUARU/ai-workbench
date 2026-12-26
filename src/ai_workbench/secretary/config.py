@@ -77,6 +77,9 @@ class SecretaryConfig:
 
     # [checkin]
     interval_min: float = 30.0
+    # False: no morning, evening and weekly reports. Things are on the phone panel's list,
+    # and after each of ``brief_times`` the phone rings at most once, if something is new.
+    reports: bool = True
     session_key: str = ""  # empty: the agent's main session
     max_items_per_push: int = 5
     ack_timeout_min: float = 90.0
@@ -138,6 +141,12 @@ class SecretaryConfig:
     folder: str = ""  # the settings file's folder, set by load_config; not a setting
 
     @property
+    def brief_lag_min(self) -> float:
+        """How long after one of ``brief_times`` the owner may hear of it. A report starts
+        on time; the reminder comes with the first check after it, and a check takes time."""
+        return 0.0 if self.reports else 2 * self.interval_min
+
+    @property
     def quota_file(self) -> Path:
         """Where readings are kept. An empty ``quota_ledger`` still has a place for
         readings recorded by hand; it only keeps the briefs from watching it."""
@@ -184,6 +193,7 @@ _SECTIONS = {
     "calendar": {"calendar_enabled", "calendar_command", "remind_before_min"},
     "checkin": {
         "interval_min",
+        "reports",
         "session_key",
         "max_items_per_push",
         "ack_timeout_min",

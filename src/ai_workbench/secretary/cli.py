@@ -55,6 +55,7 @@ from ai_workbench.secretary import (
     memory_backup,
     orders,
     outbox,
+    outside,
     persona,
     prep,
     prep_agent,
@@ -577,7 +578,14 @@ def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[in
         return (0, "已推播") if ok else (1, "推播失敗（連不到 ntfy 伺服器？）")
 
     if args.cmd == "jobs":
-        code, lines = jobs.sync(system, cfg, recreate=args.recreate)
+        if cfg.reports:
+            code, lines = jobs.sync(system, cfg, recreate=args.recreate)
+        else:
+            code, lines = jobs.clear(system, cfg)
+            lines = lines or ["回報是關的（[checkin] reports = false），沒有排程要移除"]
+        lines.append(
+            "剛改過 reports 的話，還要重新啟動 secretary watch，再執行 secretary orders --write"
+        )
         return code, "\n".join(lines)
 
     if args.cmd == "usage":
@@ -633,9 +641,21 @@ def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[in
         items = collect(system, cfg, now)
         who = persona.from_config(cfg)
         owes_push = push.enabled(cfg)
+        if args.cmd == "checkin" and args.notify:
+            try:
+                outside.write(cfg, items, now)
+            except OSError as exc:  # the panel says it is old; reminders still go out
+                print(f"outside.json not written: {type(exc).__name__}", file=sys.stderr)
         with prep.locked(state_path):
             sec = Secretary(cfg, State.load(state_path))
             if args.cmd == "checkin":
+                if args.notify and owes_push:  # before the check-in: it says all that is new
+                    told = sec.nudge(items, now)
+                    if told["fire"]:
+                        title, prio = push.nudge_title(told["count"], told["top"], who)
+                        sec.arm(told["batch"], title, prio, told["text"])
+                        sec.state.pending[told["batch"]]["lists"] = told["lists"]
+                        sec.save_result(told["batch"], told["text"], now)
                 result = sec.checkin(items, now)
                 if args.notify and result["fire"] and owes_push:
                     title, prio = push.checkin_title(

@@ -19,6 +19,10 @@ by a missing ack, not by expiry). Only CRITICAL items, or items whose time comes
 the next brief, may spend C; only URGENT ones may spend D; a plain NORMAL item rides
 along or waits for the brief. Quiet hours spend C only. 0 and 0 = the old uncapped mode.
 Held items are not stored here: the sources report an item again until it is resolved.
+
+With ``checkin.reports`` off (#157) there are no briefs. After each of ``brief_times`` the
+first check-in issues at most one short push (``nudge``) in the brief's place, so the same
+bound holds; items due before that check may spend C instead of waiting for it.
 """
 
 from __future__ import annotations
@@ -101,6 +105,7 @@ class State:
     # task id -> when. Kept for good (a task is delivered once), unlike ``sent``.
     carried: dict[str, str] = field(default_factory=dict)
     work_since: str = ""  # work delivered before this is left to the briefs
+    nudged: str = ""  # until when ``brief_times`` had their reminder (reports off)
 
     @classmethod
     def load(cls, path: Path) -> State:
@@ -118,6 +123,7 @@ class State:
             sent=_batches(data.get("sent", {})),
             carried={tid: at for tid, at in carried.items() if _time_ok(at)},
             work_since=since if since == "" or _time_ok(since) else ALL_WORK,
+            nudged=data["nudged"] if _time_ok(data.get("nudged")) else "",
         )
 
     def save(self, path: Path) -> None:
@@ -169,7 +175,7 @@ def _too_late_for_brief(item: Item, cfg: SecretaryConfig, now: datetime) -> bool
         return False
     if when.tzinfo is None:
         when = when.replace(tzinfo=ZoneInfo(cfg.timezone))
-    return now <= when < next_brief(cfg, now)
+    return now <= when < next_brief(cfg, now) + timedelta(minutes=cfg.brief_lag_min)
 
 
 class Secretary:
@@ -475,8 +481,59 @@ class Secretary:
             "more": len(fresh) - len(shown),
             "held": len(fresh) - len(allowed),
             "message": checkin_message(
-                shown, batch, len(fresh) - len(shown), quiet, self.cfg.self_command
+                shown,
+                batch,
+                len(fresh) - len(shown),
+                quiet,
+                self.cfg.self_command,
+                "下次或晨報再說" if self.cfg.reports else "在他手機的清單上",
             ),
+        }
+
+    # -- the reminder that takes the place of a report (#157) -----------------------
+
+    def nudge(self, items: list[Item], now: datetime) -> dict:
+        """With the reports off: once after each of ``brief_times``, on the same day, tell
+        what is new and was never told. Nothing new, or no time passed: nothing. No model
+        runs; what it is about is on the phone's list."""
+        stamp = now.isoformat(timespec="seconds")
+        if self.cfg.reports or not self.state.nudged:
+            self.state.nudged = stamp  # the reports, if any, took care of the times so far
+            return {"fire": False}
+        for i in items:  # still there: told once is enough, however long it stays
+            if i.fingerprint in self.state.told:
+                self.state.told[i.fingerprint] = stamp
+        if in_quiet_hours(self.cfg, now):
+            return {"fire": False}  # the time is still open when they end, on the same day
+        tz = ZoneInfo(self.cfg.timezone)
+        day, last = now.astimezone(tz).date(), datetime.fromisoformat(self.state.nudged)
+        slots = (datetime.combine(day, _hhmm(t), tz) for t in self.cfg.brief_times)
+        open_ = any(last < s.astimezone(UTC) <= now for s in slots)
+        self.state.nudged = stamp
+        if not open_:
+            return {"fire": False}
+        for old, info in list(self.state.pending.items()):
+            if old.startswith("nudge-") and not info.get("push_at"):
+                del self.state.pending[old]  # never rang: this one says all of it
+        skip = set(self.state.told) | self._pending_fps()
+        fresh = {i.fingerprint: i for i in items if _worth_a_nudge(i)}
+        busy = self._listed() | set(self.state.carried)
+        busy |= {info["work"] for info in self.state.pending.values() if info.get("work")}
+        new = [
+            i
+            for fp, i in fresh.items()
+            if fp not in skip and not (i.source == "work" and i.key in busy)
+        ]
+        if not new:
+            return {"fire": False}
+        batch = self._open_batch("nudge", new, now)
+        return {
+            "fire": True,
+            "batch": batch,
+            "count": len(new),
+            "top": int(max(i.urgency for i in new)),
+            "lists": [i.key for i in new if i.source == "work"],
+            "text": "\n".join(_line(i) for i in new),
         }
 
     # -- brief ---------------------------------------------------------------
@@ -494,6 +551,11 @@ class Secretary:
             "total": len(items),
             "markdown": brief_markdown(items, now, self.cfg, kind, batch),
         }
+
+
+def _worth_a_nudge(item: Item) -> bool:
+    """What waits for the owner; the rest is on the list whenever they look."""
+    return item.urgency >= Urgency.NORMAL or item.source in ("decision", "work", "prep")
 
 
 # -- text for the model -------------------------------------------------------
@@ -531,7 +593,12 @@ def reply_line(cmd: str, batch: str) -> str:
 
 
 def checkin_message(
-    items: list[Item], batch: str, more: int, quiet: bool, cmd: str = "secretary"
+    items: list[Item],
+    batch: str,
+    more: int,
+    quiet: bool,
+    cmd: str = "secretary",
+    later: str = "下次或晨報再說",
 ) -> str:
     lines = [
         "【祕書檢查：有新事項】請依 AGENTS.md 的祕書規則，寫成一則簡短提醒給老闆，"
@@ -539,7 +606,7 @@ def checkin_message(
         *[_line(i) for i in items],
     ]
     if more:
-        lines.append(f"（另有 {more} 件較不急，下次或晨報再說）")
+        lines.append(f"（另有 {more} 件較不急，{later}）")
     if quiet:
         lines.append("（現在是安靜時段，只有最緊急的才會叫醒老闆）")
     if any(i.untrusted for i in items):

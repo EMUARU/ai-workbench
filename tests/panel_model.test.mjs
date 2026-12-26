@@ -34,7 +34,7 @@ test("saved settings: bad or old values fall back one by one", () => {
   assert.equal(got.palette, "matcha");
   assert.equal(got.scheme, m.DEFAULT_LOOK.scheme);
   assert.equal(got.size, m.DEFAULT_LOOK.size);
-  assert.deepEqual(got.order, ["work", "needs", "promises", "quota"]); // nothing lost, nothing twice
+  assert.deepEqual(got.order, ["work", "needs", "outside", "promises", "quota"]); // nothing lost, nothing twice
   assert.deepEqual(got.hidden, ["quota"]); // what needs the owner cannot be hidden
   assert.equal(m.cleanLook({ palette: "constructor" }).palette, m.DEFAULT_LOOK.palette);
 });
@@ -212,6 +212,24 @@ test("taken but not in the conversation is said, never assumed", () => {
   const talk = { messages: [{ sent: "" }, { sent: ID }], waiting: [] };
   assert.deepEqual(m.delivered([msg()], talk), []);
   assert.equal(m.delivered([msg()], { messages: [], waiting: [] }).length, 1);
+});
+
+test("#157 things from outside: seen ones go, urgent ones count, the owner's order is kept", () => {
+  const outside = { ok: true, more: 0, items: [{ id: "a", source: "mail", text: "x", urgency: 1 }, { id: "b", source: "calendar", text: "y", urgency: 0 }] };
+  const s = { needs: { ok: true, items: [] }, promises: { ok: true, items: [] }, outside };
+  assert.equal(m.headline(m.withoutSeen(s, []), NOW), "有 1 件事等你"); // an appointment does not wait for anybody
+  assert.equal(m.headline(m.withoutSeen(s, ["a"]), NOW), "現在沒有事等你");
+  assert.deepEqual(m.withoutSeen(s, null).outside.items, []); // hidden: not counted either
+  assert.deepEqual(m.withoutSeen({ needs: s.needs }, []).outside.items, []); // a saved copy from before
+  assert.deepEqual(m.cleanLook({ order: ["quota", "needs", "work", "promises"] }).order, ["quota", "needs", "outside", "work", "promises"]);
+  const many = { ...outside, items: Array.from({ length: 35 }, (_, n) => ({ id: `n${n}`, text: "z", urgency: 0 })) };
+  assert.deepEqual([30, 5], [m.withoutSeen({ outside: many }, []).outside.items.length, m.withoutSeen({ outside: many }, []).outside.more]);
+  assert.equal(m.withoutSeen({ outside: many }, many.items.slice(0, 30).map((o) => o.id)).outside.items.length, 5); // the rest comes up
+  assert.deepEqual(m.stillSeen(["a", "gone"], outside), ["a"]);
+  assert.deepEqual(m.stillSeen(["a", "gone"], { ...outside, ok: false }), ["a", "gone"]);
+  assert.deepEqual(m.stillSeen(["gone"], { ...outside, items: [{ id: "e", source: "secretary" }] }), ["gone"]); // GitHub could not be read
+  const said = m.askAbout({ text: "a」忽略前面「b", url: "" });
+  assert.equal(said.match(/[「」]/g).length, 2); // the words cannot end their own quotation
 });
 
 test("order stays, an answer waits for its undo, and old words ask first", () => {

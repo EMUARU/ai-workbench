@@ -2,11 +2,12 @@ import { makeFiles } from "./files.js";
 import { makeFind } from "./find.js";
 import { makeKept } from "./kept.js";
 import { makeChat } from "./chat.js";
-import { STORY, spentWords, DEFAULT_LOOK, PALETTES, QUOTAS, SCHEMES, SECTIONS, SIZES, READS, STARTS, UNCHANGED, VERSION, WINDOWS, WORK_STATES, ago, cleanAdds, cleanLook, clock, dueWords, gist, headline, laterTimes, nextExpiry, quotaView, sayLine, shiftTimes, summary, tasksOf, vendorView, webLink, withAdds, withTask } from "./model.js";
+import { OUTSIDE, askAbout, outsideWaits, stillSeen, withoutSeen, STORY, spentWords, DEFAULT_LOOK, PALETTES, QUOTAS, SCHEMES, SECTIONS, SIZES, READS, STARTS, UNCHANGED, VERSION, WINDOWS, WORK_STATES, ago, cleanAdds, cleanLook, clock, dueWords, gist, headline, laterTimes, nextExpiry, quotaView, sayLine, shiftTimes, summary, tasksOf, vendorView, webLink, withAdds, withTask } from "./model.js";
 
 const LOOK_KEY = "panel-look";
 const COPY_KEY = "panel-last";
 const ADDS_KEY = "panel-adds";
+const SEEN_KEY = "panel-outside"; // things from outside that the owner has seen
 const EVERY_MS = 60_000;
 const WAIT_MS = 10_000;
 const UNDO_TASK_MS = 8000;
@@ -88,6 +89,7 @@ function applyLook() {
 function setLook(change) {
   look = cleanLook({ ...look, ...change });
   store(LOOK_KEY, look);
+  settle();
   applyLook();
   render();
 }
@@ -97,7 +99,7 @@ function setLook(change) {
 function part(id, body, note) {
   const p = state[id];
   const missing = !p.ok && h("p", { class: "card empty warn" }, p.items.length ? "有些紀錄讀不到，這裡可能不完整。" : "這部分現在讀不到，不代表沒有。");
-  const more = p.more > 0 && h("p", { class: "card empty" }, `還有 ${p.more} 件，在聊天裡問就看得到。`);
+  const more = p.more > 0 && h("p", { class: "card empty" }, id === "outside" ? `還有 ${p.more} 件，看過上面的就會出現。` : `還有 ${p.more} 件，在聊天裡問就看得到。`);
   return h("section", { "aria-label": SECTIONS[id] }, h("h2", null, SECTIONS[id], note && h("span", null, note)), body, more, missing);
 }
 
@@ -169,6 +171,8 @@ function quotaRow(vendor, now) {
 }
 
 const BUILD = {
+  // Nothing from outside: no empty box for it.
+  outside: () => (state.outside.items.length || !state.outside.ok) && part("outside", state.outside.items.length > 0 && h("ul", { class: "card rows" }, state.outside.items.map(outsideRow))),
   // Nothing to decide: the first line of the page says so already.
   needs: (now) => {
     const { now: mine } = tasksOf(state, now);
@@ -184,7 +188,7 @@ const BUILD = {
   }), tasksOf(state, now).team.map((t) => taskRow(t, now))) : empty("work", `${state.chief}手上現在沒有工作。`)),
   promises: (now) => part("promises", h("div", null,
     taskRows(tasksOf(state, now).later, now) || empty("promises", "之後沒有記著的事。"),
-    h("button", { class: "act add", id: "add-task", onclick: addSheet, onkeydown: (e) => e.repeat && e.preventDefault() }, "＋ 加一件事"))),
+    h("button", { class: "act add", id: "add-task", onclick: () => addSheet(), onkeydown: (e) => e.repeat && e.preventDefault() }, "＋ 加一件事"))),
 };
 
 /** A part that could not be read is not an empty one. */
@@ -210,7 +214,7 @@ function render() {
     pending = [];
     sayDone(null);
     undoLine();
-    if (sheet.dataset.kind === "task") sheet.close();
+    if (["task", "outside"].includes(sheet.dataset.kind)) sheet.close();
     $("peek").replaceChildren();
     if (openVendor || sheet.dataset.kind === "say") sheet.close(); // no data left to talk about
     return $("parts").replaceChildren();
@@ -227,7 +231,7 @@ function render() {
   const news = state.chat && chat.news();
   $("peek").hidden = !news && !(state.chat && chat.busy());
   $("peek").replaceChildren(h("b", null, news ? `${state.chief}回你了` : `${state.chief}正在回…`), ...(news ? [h("span", null, news.text), h("small", null, news.when)] : []));
-  const waits = state.needs.items.length + (state.needs.more ?? 0) + tasksOf(state, now).now.length;
+  const waits = state.needs.items.length + (state.needs.more ?? 0) + tasksOf(state, now).now.length + outsideWaits(state);
   $("switch").dataset.count = view === "chat" && waits ? String(waits) : "";
   $("switch").classList.toggle("news", view === "home" && Boolean(news));
   undoLine();
@@ -237,11 +241,55 @@ function render() {
   $("foot").textContent = sampleNode ? "示範資料，不是你的真實紀錄" : items.length ? `平台：${items.map((i) => i.text).join("；")}${ok ? "" : "；有些紀錄讀不到"}` : ok ? "平台過去一天沒有出狀況" : "平台狀況讀不到";
 }
 
+// --- what is outside the platform's own records -----------------------------------------
+
+const seenOutside = () => {
+  const seen = stored(SEEN_KEY);
+  return Array.isArray(seen) ? seen : [];
+};
+
+function outsideRow(o) {
+  return h("li", { class: "task" },
+    h("button", { class: "ring", id: `seen-${o.id}`, "aria-label": `看過了：${o.text}`, onclick: () => seeOutside(o) }),
+    h("button", { class: "what", id: `outside-${o.id}`, onclick: () => outsideSheet(o) }, h("span", null, o.text), h("span", { class: "small" }, OUTSIDE[o.source])));
+}
+
+/** Kept on this phone only: the mailbox and GitHub are not changed. */
+function seeOutside(o, added = false) {
+  store(SEEN_KEY, [...seenOutside().filter((id) => id !== o.id), o.id].slice(-300));
+  if (sheet.dataset.kind === "outside") sheet.close();
+  // Added: the thing on the list has its own ring, and taking back half of it would mislead.
+  sayDone(added ? { text: `放進清單了：${o.text}` } : { text: `看過了：${o.text}`, back: () => {
+    store(SEEN_KEY, seenOutside().filter((id) => id !== o.id));
+    sayDone(null);
+    settle();
+    render();
+  } });
+  settle();
+  render();
+}
+
+function outsideSheet(o) {
+  const link = webLink(o.url);
+  openSheet("outside", OUTSIDE[o.source] ?? SECTIONS.outside,
+    h("p", { class: "say" }, o.text),
+    h("div", { class: "acts" },
+      link && h("a", { class: "act main", href: link, target: "_blank", rel: "noopener noreferrer" }, "打開"),
+      state.chat && h("button", { class: "act", id: "outside-ask", onclick: () => {
+        sheet.close();
+        goTo("chat");
+        if (state.cards) chat.about("");
+        chat.write(askAbout(o));
+      } }, `交給${state.chief}`),
+      h("button", { class: "act", id: "outside-add", onclick: () => addSheet(o) }, "放進清單"),
+      h("button", { class: "act", onclick: () => seeOutside(o) }, "看過了")));
+}
+
 // --- the list -------------------------------------------------------------------------
 
 /** What is on the screen: the laptop's list, with the changes that are on their way. */
 function settle() {
-  state = real && withAdds(pending.reduce(withTask, real), storedAdds());
+  state = real && withoutSeen(withAdds(pending.reduce(withTask, real), storedAdds()), look.hidden.includes("outside") ? null : seenOutside());
 }
 
 /** One request after another: an undo must not overtake what it undoes. A lost answer is
@@ -277,8 +325,8 @@ async function changeTask(change, t) {
 function undoLine() {
   if (undone === shownUndone) return; // said once
   shownUndone = undone;
-  const { t, text } = undone ?? {};
-  $("undo-line").replaceChildren(...[text && h("span", null, text), t && h("button", { class: "act", id: "undo-task", onclick: () => changeTask({ op: "reopen", id: t.id }, t) }, "復原")].filter(Boolean));
+  const { t, text, back } = undone ?? {};
+  $("undo-line").replaceChildren(...[text && h("span", null, text), (t || back) && h("button", { class: "act", id: "undo-task", onclick: back ?? (() => changeTask({ op: "reopen", id: t.id }, t)) }, "復原")].filter(Boolean));
 }
 
 function sayDone(what) {
@@ -457,8 +505,9 @@ function taskSheet(t) {
   if (state.cards) showCard(t.id);
 }
 
-function addSheet() {
-  const words = h("input", { type: "text", id: "task-text", maxlength: 300, placeholder: "要做什麼？", "aria-label": "要做什麼", enterkeyhint: "done", autocomplete: "off" });
+/** ``from``: something from outside that becomes a thing on the list. */
+function addSheet(from) {
+  const words = h("input", { type: "text", id: "task-text", maxlength: 300, placeholder: "要做什麼？", value: from?.text.slice(0, 300) ?? "", "aria-label": "要做什麼", enterkeyhint: "done", autocomplete: "off" });
   const add = (due) => {
     const text = words.value.trim();
     if (!text) return words.focus();
@@ -468,6 +517,7 @@ function addSheet() {
     else keepAdd({ key, text, due });
     settle();
     render();
+    if (from) seeOutside(from, true);
     sendAdds();
   };
   words.addEventListener("keydown", (e) => {
@@ -710,6 +760,7 @@ async function fetchState() {
           away = "小窗更新過了，關掉再打開一次。";
         } else {
           real = fresh;
+          store(SEEN_KEY, stillSeen(seenOutside(), fresh.outside));
           away = "";
           store(COPY_KEY, real);
         }

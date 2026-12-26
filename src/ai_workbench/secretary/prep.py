@@ -111,11 +111,12 @@ def _briefs_before(cfg: SecretaryConfig, due: datetime) -> Iterator[datetime]:
     tz = ZoneInfo(cfg.timezone)
     day = due.astimezone(tz).date()
     times = sorted((_hhmm(t) for t in cfg.brief_times), reverse=True)
+    lag = timedelta(minutes=cfg.brief_lag_min)
     for back in range(0, 8):
         d = day - timedelta(days=back)
         for hh, mm in times:
             at = datetime(d.year, d.month, d.day, hh, mm, tzinfo=tz)
-            if at < due:
+            if at.astimezone(UTC) + lag < due.astimezone(UTC):
                 yield at
 
 
@@ -176,7 +177,7 @@ def prep_message(job: PrepJob, cmd: str) -> str:
         f'做完時，需要老闆決定就執行 {cmd} decide add --prep {job.key} "<問題>" '
         '--option "<選項1>" --option "<選項2>" --recommend <推薦第幾個>，'
         "問題附上草稿位置與一句理由；不需要老闆決定就執行 "
-        f"{cmd} prep done {job.key}。不要另外傳訊息給老闆，決定會放進下一則晨報或晚間收尾。"
+        f"{cmd} prep done {job.key}。不要另外傳訊息給老闆，決定會放進老闆的清單。"
     )
 
 
