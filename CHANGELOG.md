@@ -7,6 +7,8 @@
 ### Added
 
 - 記憶每天加密備份（ADR 0031，預設關）：`[backup] memory_files`，一般和私密各一個檔，跟著每日備份上傳到私有 repo；`secretary memory-key` 做和確認鑰匙，`secretary backup --restore-memory` 在新電腦還原。
+- 讓別人也能裝的設計（ADR 0033，`docs/setup.md`）：盤點 24 個手動步驟、情境、證明。設定預設值不再寫死第一台筆電的磁碟和腳本（`doctor.toml` 沒寫 `disk_paths` 的話，現在只看家目錄所在的磁碟；要看別的磁碟請寫明）；doctor 可以不檢查 Tailscale（`check_tailscale`），修不好時可以指向安裝程式（`setup_app`）。
+- 修正「重新登入 AI」登入 ChatGPT：有兩個以上代理時 OpenClaw 要求指定是哪一個，現在固定是共用的 `main`。
 - 小窗點開一件事（#63，ADR 0027）：等你選的問題一次一題，選了會寫進那件事的紀錄；看得到每一步的時間、回答幾次、平均幾秒、用多少 token。新增 `secretary decide add --card <ID>` 和 `GET /api/card`。
 - 外來技能要先整份讀過、登記，才裝得進去（`python -m ai_workbench.skills`，`docs/skills.md`）：接 OpenClaw 的 `security.installPolicy`，沒讀過或內容變了就擋下；doctor 會把繞過安裝放進來的、裝好後被改過的移到待讀區，不刪。要設定才會用。
 - 小窗的聊天分成「日常」和各個專案，每件事在同一段聊天裡有自己的名字（#63，ADR 0027，`panel_cards` 預設關）：送出前看得到「歸到：…」，按一下就能換或開成新的一件事；猜是哪件事在手機上算，不花額度；點名字看目前、下一步和已決定的事。專案也有自己的對話。打開後總管的規則多一段「每件事的紀錄和專案」。
