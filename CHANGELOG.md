@@ -8,15 +8,16 @@
 
 - 外面的事直接在小窗的清單上（#157，ADR 0026）：GitHub、行程、重要的信由祕書檢查時寫下，不用等報告；`[checkin] reports = false` 拿掉晨報、晚間收尾、週回顧，改成早晚各最多響一次「有 N 件新的」，沒有新事就不響，不用模型。預設不變
 - 小窗可以釘住聊天裡的一段話，或只複製那一段（#63，ADR 0027）
+- 安裝的核心 `python -m ai_workbench.setup`（ADR 0033，`docs/setup.md`）：從空的電腦裝好 Node、OpenClaw、Claude Code、三個外掛、一般／私密、技能關卡、祕書、doctor、小窗和自動啟動，可以中斷、可以重跑；自己改過的設定留著。設定頁（`wizard`）在瀏覽器裡問問題、看進度、開官方登入。doctor 多一個 `gateway_restart_file`，用安裝程式裝的才有。
 - 小窗可以打開總管做好的檔案（#63，ADR 0027）：聊天裡直接按，圖片直接顯示；放大鏡裡按專案列出所有檔案
 - 小窗看得到總管記住了什麼（#63，ADR 0028）：按專案分開，可以換位置、回到上一次、刪掉再復原；私密的不列
-- 安裝的核心 `python -m ai_workbench.setup`（ADR 0033，`docs/setup.md`）：從空的電腦裝好 Node、OpenClaw、Claude Code、三個外掛、一般／私密、技能關卡、祕書、doctor、小窗和自動啟動，可以中斷、可以重跑；自己改過的設定留著。設定頁（`wizard`）在瀏覽器裡問問題、看進度、開官方登入。doctor 多一個 `gateway_restart_file`，用安裝程式裝的才有。Windows 安裝檔還沒有。
 - 小窗可以找以前聊過的（#63，ADR 0027）：右上角放大鏡，可以說時間（「上個月 民宿」），點了回到原位；還沒打字時列出決定過的事和最近聊的段落。用 OpenClaw 自己的全文索引，不呼叫模型。
 - 讓別人也能裝的設計（ADR 0033，`docs/setup.md`）：盤點 24 個手動步驟、情境、證明。設定預設值不再寫死第一台筆電的磁碟和腳本（`doctor.toml` 沒寫 `disk_paths` 的話，現在只看家目錄所在的磁碟；要看別的磁碟請寫明）；doctor 可以不檢查 Tailscale（`check_tailscale`），修不好時可以指向安裝程式（`setup_app`）。
 - 修正「重新登入 AI」登入 ChatGPT：有兩個以上代理時 OpenClaw 要求指定是哪一個，現在固定是共用的 `main`。
 - 小窗點開一件事（#63，ADR 0027）：等你選的問題一次一題，選了會寫進那件事的紀錄；看得到每一步的時間、回答幾次、平均幾秒、用多少 token。新增 `secretary decide add --card <ID>` 和 `GET /api/card`。
 - 外來技能要先整份讀過、登記，才裝得進去（`python -m ai_workbench.skills`，`docs/skills.md`）：接 OpenClaw 的 `security.installPolicy`，沒讀過或內容變了就擋下；doctor 會把繞過安裝放進來的、裝好後被改過的移到待讀區，不刪。要設定才會用。
 - 技能關卡在 Windows 的做法：OpenClaw 在 Windows 不肯執行我們的檢查（`C:\` 預設權限），會全部擋下，所以讀過的技能改用 `python -m ai_workbench.skills install` 放進去；`policy` 不再需要家目錄的環境變數。
+- 修兩個在 Windows 失敗的技能測試：掃描速度改成比「文字變 4 倍、時間變幾倍」，不再比秒數。
 - 記憶每天加密備份（ADR 0031，預設關）：`[backup] memory_files`，一般和私密各一個檔，跟著每日備份上傳到私有 repo；`secretary memory-key` 做和確認鑰匙，`secretary backup --restore-memory` 在新電腦還原。
 - 小窗的聊天分成「日常」和各個專案，每件事在同一段聊天裡有自己的名字（#63，ADR 0027，`panel_cards` 預設關）：送出前看得到「歸到：…」，按一下就能換或開成新的一件事；猜是哪件事在手機上算，不花額度；點名字看目前、下一步和已決定的事。專案也有自己的對話。打開後總管的規則多一段「每件事的紀錄和專案」。
 - Each thing on the owner's list is a card with a short page (decided, where it stands, next, whose turn), and can belong to a project space: `secretary commit page|show|move`, `secretary space` (#63, ADR 0027). Behind the panel's chat a card can have a short OpenClaw conversation of its own that starts from its page (`panel_cards`, off; plugin `card-page`).
@@ -93,6 +94,7 @@
 - 花費帳本加 `scope` 欄：`personal`（老闆自己的用量，例如他自己用的 Claude API）照樣顯示但不算進平台總額；平台或代理用掉的照算。`usage spend … --personal`。
 - 祕書規則新增「回應速度與品質」：每則訊息幾秒內回覆，超過約 30 秒的工作交給背景子代理、不在對話裡等，做完驗證再回報。
 - `secretary usage`：整個服務的用量與花費總表（白話）。各家額度取帳本最新讀數（ChatGPT 由 `openclaw status --usage` 自動讀，`--refresh` 立刻讀，背景每小時讀一次；Claude、Muse 用截圖或用量卡手動記），本月花費對照常態預算 US$60 與上限 US$100，查不到的部分列出原因。`usage quota …`、`usage spend …` 記讀數與花費。OpenClaw 視窗被問「用了多少」時會照這張表回答。
+- Windows 安裝檔（Inno Setup，只裝在自己的帳號，不用系統管理員，還沒簽章）。設定頁多了手機連線（帶著接 Tailscale，掃 QR code 打開小窗；別人設好的網址不動）、主動準備和 GitHub。準備代理在自己的 OpenClaw profile 裡也能檢查（ADR 0033）。
 
 ### Fixed
 

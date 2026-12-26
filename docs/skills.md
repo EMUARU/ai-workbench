@@ -81,5 +81,5 @@ security: {
 
 - `tests/test_skills.py`、`tests/test_doctor_skills.py`。
 - `python scripts/e2e_skill_policy.py --openclaw <openclaw.mjs>`：真的 OpenClaw 2026.12.10，10 項全過。測的是本機來源；ClawHub 和 Git 來源走同一個關卡，是照文件，沒有實測。
-- Windows（2026-12-26，筆電）：OpenClaw 的關卡照上面說的全部擋下。`install` 在 Windows 還沒跑過。
+- Windows（2026-12-26，筆電）：OpenClaw 的關卡照上面說的全部擋下。`install` 用測試技能跑過整個流程：擋下、登記、裝入、更新，內容一字不差。
 - 沒驗證：真的模型會不會照規則讀完才登記。

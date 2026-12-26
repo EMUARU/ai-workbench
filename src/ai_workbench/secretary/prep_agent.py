@@ -33,6 +33,7 @@ from zoneinfo import ZoneInfo
 from ai_workbench.doctor.system import System
 from ai_workbench.secretary.config import SecretaryConfig
 from ai_workbench.secretary.prep import DecisionStore, PrepJob, PrepState, _data
+from ai_workbench.setup.layout import PROFILE
 
 WEB_TOOLS = frozenset({"web_search", "web_fetch"})
 TOOL_KEYS = frozenset({"allow", "deny", "fs"})  # others can add tools back
@@ -63,6 +64,18 @@ def config_file() -> Path:
     """Where the CLI and the Gateway both look. Not a setting: another file could pass the
     check while OpenClaw uses this one."""
     return Path.home() / ".openclaw" / "openclaw.json"
+
+
+def _own_profile(cfg: SecretaryConfig) -> Path | None:
+    """The settings of the profile we run in, when the setup program made both (ADR 0033).
+
+    The CLI we start inherits OPENCLAW_PROFILE and looks in that profile's folder. That it is
+    the one meant is only believed when the secretary's own settings name the same file.
+    No other profile: the setup program's ``openclaw`` command always uses this one."""
+    if os.environ.get("OPENCLAW_PROFILE") != PROFILE or not cfg.openclaw_config:
+        return None
+    path = Path.home() / f".openclaw-{PROFILE}" / "openclaw.json"
+    return path if _folder(cfg.openclaw_config) == _folder(str(path)) else None
 
 
 def _folder(path: str) -> str:
@@ -105,13 +118,15 @@ def problem(cfg: SecretaryConfig) -> str:
     Both the settings file and OpenClaw's copy of the last settings its Gateway accepted
     are checked: an edit can sit in the file for minutes before the Gateway uses it.
     """
-    path = config_file()
+    own = _own_profile(cfg)
+    path = own or config_file()
     # The Gateway sets OPENCLAW_STATE_DIR to the usual folder for everything it starts.
     usual = {"OPENCLAW_CONFIG_PATH": path, "OPENCLAW_STATE_DIR": path.parent}
     moved = [
         k
         for k in MOVED
         if (value := os.environ.get(k))
+        and not (own and k == "OPENCLAW_PROFILE")
         and not (k in usual and _folder(value) == _folder(str(usual[k])))
     ]
     if moved:

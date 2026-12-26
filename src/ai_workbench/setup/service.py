@@ -14,6 +14,7 @@ import os
 import subprocess
 import sys
 import time
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -228,6 +229,47 @@ def start(at: Layout, python: str) -> None:
         creationflags=flags,
         start_new_session=not WINDOWS,
     )
+
+
+# --- our own windows -------------------------------------------------------------------
+
+
+def _windows(at: Layout) -> Path:
+    return at.state / "setup" / "windows"
+
+
+def _asked_to_close(at: Layout) -> int:
+    try:
+        return (_windows(at) / "close").stat().st_mtime_ns
+    except FileNotFoundError:
+        return 0
+
+
+@contextlib.contextmanager
+def window(at: Layout) -> Iterator[Callable[[], bool]]:
+    """The setup page or a sign-in is open: an update has to wait for it. Gives a function
+    that says whether it was asked to close."""
+    before = _asked_to_close(at)
+    with locked(_windows(at) / str(os.getpid()), 1.0):
+        yield lambda: _asked_to_close(at) != before
+
+
+def close_windows(at: Layout, wait_s: float = 60.0) -> bool:
+    """Ask them to close and wait. A page closes when nothing is being installed any more, a
+    sign-in only when its owner is done. True when none is left."""
+    if not _windows(at).is_dir():
+        return True
+    (_windows(at) / "close").write_text(str(time.time_ns()), "utf-8")
+    end = time.monotonic() + wait_s
+    for lock in _windows(at).glob("*.lock"):
+        try:
+            with locked(lock.with_suffix(""), max(0.2, end - time.monotonic())):
+                pass
+        except TimeoutError:
+            return False
+        with contextlib.suppress(OSError):
+            lock.unlink()
+    return True
 
 
 # --- after a sign-in ----------------------------------------------------------------------

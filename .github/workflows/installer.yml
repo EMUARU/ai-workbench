@@ -7,6 +7,8 @@ on:
     paths:
       - "src/ai_workbench/setup/**"
       - "plugins/**"
+      - "installer/**"
+      - "scripts/build_installer.py"
       - "scripts/e2e_setup.py"
       - ".github/workflows/installer.yml"
   workflow_dispatch:
@@ -54,3 +56,67 @@ jobs:
         if: failure()
         shell: bash
         run: tail -n 60 "$RUNNER_TEMP/工作 台/logs/"*.log || true
+
+  windows-installer:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: python scripts/build_installer.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-installer
+          path: dist/*.exe
+          if-no-files-found: error
+      - name: Install, use, update, uninstall
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Must($what, $ok) { if ($ok) { "ok   $what" } else { "FAIL $what"; exit 1 } }
+          $app = "$env:RUNNER_TEMP\使用者 王\AIWorkbench"
+          $exe = (Get-Item dist\*.exe).FullName
+          $quiet = '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=`"$app`""
+          $p = Start-Process $exe -ArgumentList ($quiet + '/LOG=inno.log') -Wait -PassThru
+          Must 'the installer finished' ($p.ExitCode -eq 0)
+          $menu = [Environment]::GetFolderPath('Programs')
+          Must 'the setup page is in the Start menu' (Test-Path "$menu\AI Workbench 設定.lnk")
+          $python = "$app\app\python\python.exe"
+          & $python scripts\e2e_setup.py $app --stay
+          Must 'everything works with the installed Python' ($LASTEXITCODE -eq 0)
+          # the same installer again is what an update does, while everything runs and the
+          # setup page is open
+          $page = Start-Process "$app\app\python\pythonw.exe" -ArgumentList '-m', 'ai_workbench.setup', '--root', "`"$app`"", 'wizard', '--no-browser' -PassThru
+          Start-Sleep 5
+          Must 'the setup page is open' (-not $page.HasExited)
+          $p = Start-Process $exe -ArgumentList $quiet -Wait -PassThru
+          Must 'an update over a running installation' ($p.ExitCode -eq 0)
+          Must 'it closed the setup page' ($page.HasExited)
+          Remove-Item -Recurse "$app\app\python\Lib\site-packages\ai_workbench"
+          $p = Start-Process $exe -ArgumentList $quiet -Wait -PassThru
+          Must 'installing again repairs a broken one' ($p.ExitCode -eq 0)
+          $other = "$env:RUNNER_TEMP\other"
+          New-Item "$other\mine.txt" -Force | Out-Null
+          $p = Start-Process $exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', "/DIR=`"$other`"" -Wait -PassThru
+          Must 'never into a folder with other things' ($p.ExitCode -ne 0 -and (Get-ChildItem $other).Count -eq 1)
+          & $python -m ai_workbench.setup --root $app apply
+          Must 'and setup again' ($LASTEXITCODE -eq 0)
+          $p = Start-Process "$app\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES' -Wait -PassThru
+          Start-Sleep 10   # it goes on in a copy of itself
+          Must 'uninstalled' ($p.ExitCode -eq 0)
+          Must 'the programs are gone' (-not (Test-Path "$app\app") -and -not (Test-Path "$app\runtime"))
+          Must 'the settings and memory stay' (Test-Path "$app\data\config\secretary.toml")
+          $left = Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like "$app*" }
+          Must 'nothing runs any more' (-not $left)
+          $run = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+          Must 'nothing starts by itself any more' (-not $run.'AI Workbench')
+          $p = Start-Process $exe -ArgumentList $quiet -Wait -PassThru
+          Must 'installed again where the settings were kept' ($p.ExitCode -eq 0)
+      - name: Logs
+        if: failure()
+        shell: bash
+        run: tail -n 40 inno.log "$RUNNER_TEMP/使用者 王/AIWorkbench/logs/"*.log || true
