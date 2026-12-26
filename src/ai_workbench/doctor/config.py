@@ -65,6 +65,9 @@ class DoctorConfig:
     git: str = "git"
 
     interval_s: float = 300.0
+    # `openclaw models status` keeps a laptop busy for ~30 s. In every round it stood in the
+    # way of the owner's own chat (#63), so while the sign-in is fine it is asked this rarely.
+    model_auth_every_min: float = 120.0
 
     # Name of the setup program, when this was installed with it (docs/setup.md). What
     # doctor cannot repair is then sent there. Empty: ask in the chat.
@@ -108,7 +111,7 @@ _SECTIONS = {
     "disk": {"disk_paths", "disk_warn_gb", "disk_fail_gb", "cleanup_dirs", "cleanup_min_age_days"},
     "notify": {"notify_openclaw", "notify_toast", "notify_session_key", "renotify_hours"},
     "incidents": {"incident_git_commit", "incident_git_push"},
-    "schedule": {"interval_s"},
+    "schedule": {"interval_s", "model_auth_every_min"},
 }
 
 
@@ -126,4 +129,7 @@ def load_config(path: str | Path | None) -> DoctorConfig:
             if key not in allowed:
                 raise ValueError(f"unknown key {section}.{key}")
             setattr(cfg, key, value)
+    every = cfg.model_auth_every_min
+    if isinstance(every, bool) or not isinstance(every, int | float) or not 0 <= every <= 1440:
+        raise ValueError("model_auth_every_min must be 0 to 1440 minutes")
     return cfg

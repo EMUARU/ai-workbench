@@ -15,6 +15,7 @@ class DoctorState:
     degraded_streak: dict[str, int] = field(default_factory=dict)
     # symptom -> {"incident": id, "notified_at": iso}
     escalations: dict[str, dict[str, str]] = field(default_factory=dict)
+    model_auth_at: str = ""  # ISO time it was last asked; empty: it failed, ask every round
 
     def restarts_within(self, now: datetime, window: timedelta) -> int:
         return sum(1 for t in self.restarts if now - datetime.fromisoformat(t) < window)
@@ -38,6 +39,7 @@ def load_state(path: Path) -> DoctorState:
         secretary_starts=list(data.get("secretary_starts", [])),
         degraded_streak=dict(data.get("degraded_streak", {})),
         escalations=dict(data.get("escalations", {})),
+        model_auth_at=str(data.get("model_auth_at", "")),
     )
 
 
