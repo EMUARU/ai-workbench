@@ -154,7 +154,7 @@ def test_the_key(mine, tmp_path, monkeypatch, capsys):
     assert line not in capsys.readouterr().out
 
 
-def test_wrong_settings_are_told_and_keep_the_rest_working(mine, tmp_path):
+def test_wrong_settings_are_told_and_keep_the_rest_working(mine, repo, tmp_path):  # noqa: F811
     for wrong in (
         {"memory_key": ""},
         {"memory_key": str(tmp_path / "data" / "memory.key")},
@@ -337,3 +337,31 @@ def test_trouble_with_the_work_record_does_not_keep_memory_from_its_backup(mine)
     Path(mine.work_file).unlink()
     assert not backup.run(Machine(), mine)[0]
     assert sealed(mine, "private").read_text(encoding="utf-8") != before
+
+
+def test_a_restore_keeps_a_local_backup_that_holds_more(mine, repo, tmp_path):  # noqa: F811
+    backup.run(Machine(), mine)
+    old = tmp_path / "old.sealed"
+    shutil.copy(sealed(mine, "general"), old)
+    facts = Path(mine.memory_files["general"])
+    facts.with_name(mb.LOG).write_text('{"a": 1}\n{"b": 2}\n', encoding="utf-8")
+    mb.backup(mine)
+    newer = sealed(mine, "general").read_text(encoding="utf-8")
+    for want in ("memory-general-1.sealed", None):
+        shutil.rmtree(facts.parent)
+        _, kept = mb.restore(mine, old, facts.parent)
+        assert (kept and kept.name) == want
+    assert (Path(mine.state_dir) / "memory-general-1.sealed").read_text(encoding="utf-8") == newer
+
+
+def test_the_sealed_files_may_move_with_the_work_record(mine, repo):  # noqa: F811
+    backup.run(Machine(), mine)
+    there = Path(mine.data_repo) / "ledger" / "work.sqlite3"
+    there.parent.mkdir(exist_ok=True)
+    shutil.move(mine.work_file, there)
+    shutil.rmtree(sealed(mine, "general").parent)
+    moved = replace(mine, work_file=str(there))
+    ok, note = backup.run(Machine(), moved)
+    assert ok, note
+    files = git(repo, "ls-tree", "-r", "--name-only", "laptop")
+    assert "ledger/memory/general.sealed" in files and "secretary/memory" not in files

@@ -256,9 +256,10 @@ def _keep_memory(
     keep = {}
     for path in sorted(p for name in FOLDERS for p in (new / name).rglob("*.sealed")):
         name, before = path.relative_to(new).as_posix(), path.read_text(encoding="utf-8")
-        here = repo / name
-        after = here.read_text(encoding="utf-8") if here.is_file() else ""
-        if replace and (here.resolve() in fresh or path.stem not in cfg.memory_files):
+        here = Path(cfg.work_file).with_name("memory").resolve() / path.name
+        inside = here.is_file() and here.is_relative_to(repo)
+        after = here.read_text(encoding="utf-8") if inside else ""
+        if replace and (here in fresh or path.stem not in (cfg.memory_files or {})):
             continue
         if not after or not memory_backup.may_replace(cfg, before, after):
             keep[name] = before
@@ -293,9 +294,8 @@ def _push(
             raise BackupError("work_file 不在 data_repo 會上傳的資料夾裡，沒有上傳")
     if any(not path.resolve().is_relative_to(repo) for path in sealed):
         raise BackupError("work_file 不在 data_repo 裡，記憶的備份沒有上傳")
-    if any(
-        Path(str(f)).expanduser().resolve().is_relative_to(repo) for f in cfg.memory_files.values()
-    ):
+    plain = cfg.memory_files.values() if isinstance(cfg.memory_files, dict) else ()
+    if any(Path(str(f)).expanduser().resolve().is_relative_to(repo) for f in plain):
         raise BackupError("記憶的原文放在 data_repo 裡，會沒加密就上傳；請移出去，這次沒有上傳")
     url = git(repo, "remote", "get-url", "origin").out.strip()
     seen = system.run([cfg.gh, "repo", "view", url, "--json", "isPrivate"], 60)

@@ -595,10 +595,11 @@ def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[in
         if args.restore_memory:
             sealed, folder = map(Path, args.restore_memory)
             try:
-                done = memory_backup.restore(cfg, sealed, folder)
+                done, kept = memory_backup.restore(cfg, sealed, folder)
             except (memory_backup.MemoryBackupError, OSError, ValueError, KeyError) as exc:
                 return 1, f"還原失敗：{exc}"
-            return 0, f"已還原到 {folder}：{'、'.join(p.name for p in done)}"
+            more = f"；這台電腦原本的備份移到 {kept}" if kept else ""
+            return 0, f"已還原到 {folder}：{'、'.join(p.name for p in done)}{more}"
         ok, note = backup.run(system, cfg, replace_memory=args.replace_memory)
         return (0 if ok else 1), note
 

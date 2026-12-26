@@ -19,6 +19,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -305,13 +306,24 @@ def backup(cfg: SecretaryConfig, replace: bool = False) -> tuple[list[Path], lis
     return kept, notes, problems
 
 
-def restore(cfg: SecretaryConfig, sealed: Path, folder: Path) -> list[Path]:
+def _aside(cfg: SecretaryConfig, target: Path) -> Path:
+    """Moves a sealed file out of the way, to a name that is not taken."""
+    number, there = 1, Path(cfg.state_dir)
+    there.mkdir(parents=True, exist_ok=True)
+    while (kept := there / f"memory-{target.stem}-{number}.sealed").exists():
+        number += 1
+    return Path(shutil.move(target, kept))
+
+
+def restore(cfg: SecretaryConfig, sealed: Path, folder: Path) -> tuple[list[Path], Path | None]:
     """Writes the files of one scope into `folder`. Never over an existing file.
 
     Restored to where the memory lives, it is also what the next backup goes on from: one made
-    here in between, of a memory begun again, would refuse it as too small."""
+    here in between, of a memory begun again, would refuse it as too small. That one is moved
+    aside, not lost: it can also hold more than the restored one. (files, the one moved)"""
     whole = sealed.read_text(encoding="utf-8")
     scope, files = unseal(cfg.node, load_key(cfg), whole)
+    home = _scopes(cfg).get(scope)
     targets = {folder / name: text for name, text in files.items()}
     if any(Path(name).name != name or name in ("", ".", "..") for name in files):
         raise MemoryBackupError("備份裡的檔名不對")
@@ -321,7 +333,9 @@ def restore(cfg: SecretaryConfig, sealed: Path, folder: Path) -> list[Path]:
     for target, text in targets.items():
         with target.open("xb") as fh:
             fh.write(text.encode("utf-8"))
-    home = _scopes(cfg).get(scope)
+    kept, target = None, _folder(cfg) / f"{scope}.sealed"
     if home and home.parent.resolve() == folder.resolve():
-        _put(_folder(cfg) / f"{scope}.sealed", whole)
-    return list(targets)
+        if target.exists() and target.read_text(encoding="utf-8") != whole:
+            kept = _aside(cfg, target)
+        _put(target, whole)
+    return list(targets), kept

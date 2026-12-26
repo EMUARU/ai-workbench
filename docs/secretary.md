@@ -173,7 +173,7 @@ secretary work list | show <ID>
 3. 用記事本開新檔，貼上密碼管理器裡的鑰匙，存成 `memory_key` 指的檔案。
 4. 每個範圍跑一次：`secretary backup --restore-memory restored\secretary\memory\general.sealed <memory_files 裡 general 那個檔的資料夾>`，私密的換成 `private`。
 5. 說「不覆蓋」時，表示 OpenClaw 已經在那裡開始記了：先把那裡的 `facts.md` 和 `facts-log.jsonl` 移到別的資料夾，再跑一次。
-6. 工作紀錄也要還原：`secretary backup --restore restored\secretary\work-export.jsonl <work_file>`（`work_file` 不在 `secretary/` 的話，換成它的資料夾）。
+6. 工作紀錄也要還原：`secretary backup --restore restored\secretary\work-export.jsonl <work_file>`（`work_file` 不在 `secretary/` 的話，換成它的資料夾）。說「已經存在」時，把新的 `work_file`、旁邊的 `work-export.jsonl` 和 `backup_dir` 裡新的 `work-*.sqlite3` 移到別的資料夾，再跑一次。
 7. 跑 `secretary backup`，成功了再啟動祕書。說「少了」或「比這裡完整」時，是上面還有一步沒做；**不要**用 `--replace-memory`。
 
 最多少掉最後一次備份之後的事，平常不超過一天。
