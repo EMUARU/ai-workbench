@@ -11,6 +11,7 @@
 - 修正「重新登入 AI」登入 ChatGPT：有兩個以上代理時 OpenClaw 要求指定是哪一個，現在固定是共用的 `main`。
 - 小窗點開一件事（#63，ADR 0027）：等你選的問題一次一題，選了會寫進那件事的紀錄；看得到每一步的時間、回答幾次、平均幾秒、用多少 token。新增 `secretary decide add --card <ID>` 和 `GET /api/card`。
 - 外來技能要先整份讀過、登記，才裝得進去（`python -m ai_workbench.skills`，`docs/skills.md`）：接 OpenClaw 的 `security.installPolicy`，沒讀過或內容變了就擋下；doctor 會把繞過安裝放進來的、裝好後被改過的移到待讀區，不刪。要設定才會用。
+- 記憶每天加密備份（ADR 0031，預設關）：`[backup] memory_files`，一般和私密各一個檔，跟著每日備份上傳到私有 repo；`secretary memory-key` 做和確認鑰匙，`secretary backup --restore-memory` 在新電腦還原。
 - 小窗的聊天分成「日常」和各個專案，每件事在同一段聊天裡有自己的名字（#63，ADR 0027，`panel_cards` 預設關）：送出前看得到「歸到：…」，按一下就能換或開成新的一件事；猜是哪件事在手機上算，不花額度；點名字看目前、下一步和已決定的事。專案也有自己的對話。打開後總管的規則多一段「每件事的紀錄和專案」。
 - Each thing on the owner's list is a card with a short page (decided, where it stands, next, whose turn), and can belong to a project space: `secretary commit page|show|move`, `secretary space` (#63, ADR 0027). Behind the panel's chat a card can have a short OpenClaw conversation of its own that starts from its page (`panel_cards`, off; plugin `card-page`).
 - 小窗的任務清單可以直接改（#63，ADR 0026）：完成、復原、延後、不做、加一件事、交給總管；分成「等你」「正在做」「之後」。改清單不花額度。

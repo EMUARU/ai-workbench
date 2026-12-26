@@ -21,7 +21,7 @@ All records were checked against what is built and running on 2026-12-26: [what 
 | [0001](0001-openclaw-as-the-window.md) | Use OpenClaw as the single chat window | Accepted (OpenClaw is the engine; the window is also our panel, 0025) |
 | [0002](0002-self-build-only-three-things.md) | Self-build only three things; built-ins must pass a real test first | Accepted (refined by 0014, 0018, 0025, 0028; the count of three is history) |
 | [0003](0003-unknown-quota-never-dispatches.md) | Unknown quota never means "go" | Accepted (narrowed by 0010; extended by 0022) |
-| [0004](0004-public-code-private-data.md) | Public code repo, private data repo | Accepted (encrypted memory backup being built, #155) |
+| [0004](0004-public-code-private-data.md) | Public code repo, private data repo | Accepted (memory backup: 0031, not on the laptop yet) |
 | [0005](0005-cross-model-review.md) | Every change is reviewed by a different model | Accepted (a second Claude may review when GPT is short) |
 | [0006](0006-ntfy-for-phone-push.md) | Replace OpenClaw web push with ntfy | Accepted |
 | [0007](0007-cloud-models-for-private.md) | Private chats use cloud subscription models, not local models | Accepted |
@@ -48,10 +48,9 @@ All records were checked against what is built and running on 2026-12-26: [what 
 | [0028](0028-one-line-per-fact.md) | Memory is one line per fact, and a turn gets only the few that fit | Accepted; amends 0002 for memory |
 | [0029](0029-agents-and-skills.md) | Agents and skills: few, checked, and only where they earn their place | Accepted; amends 0014 |
 | [0030](0030-skills-that-learn.md) | Skills that learn: drafts from experience, a trial before use, and a small shelf | Accepted |
+| [0031](0031-memory-backup-is-sealed.md) | The memory backup is sealed on the owner's computer, with the owner's own key | Accepted |
 | [0032](0032-one-agent-whoever-answers.md) | One agent for the owner, whichever vendor answers: a used-up vendor is not a failed chat | Accepted |
 | [0033](0033-anyone-can-install-it.md) | Anyone can install it: one installer, one page of questions, the full feature set | Accepted; amends 0017 and 0019 |
-
-0031 is kept for the sealed memory backup (#155).
 
 ## Plans that were dropped
 
