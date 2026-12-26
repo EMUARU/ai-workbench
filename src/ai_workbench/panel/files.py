@@ -48,18 +48,35 @@ def listing(cfg: SecretaryConfig, body: object = None) -> dict:
                 more = True
                 break
             try:
-                got = gw.call("artifacts.list", {"sessionKey": key}).get("attachments")
+                answer = gw.call("artifacts.list", {"sessionKey": key})
             except Refused:
                 continue  # a card nobody has talked about yet has no conversation
-            if not isinstance(got, dict):
-                continue
+            got = answer.get("attachments")
+            got = got if isinstance(got, dict) else {}
+            before = len(out)
             more |= got.get("truncated") is True
             session = got.get("sessionId") if isinstance(got.get("sessionId"), str) else ""
-            for m in got.get("messages") or []:
+            for m in _list(got.get("messages")):
                 if row := chat._row(m):
                     out += _of(row, place, session)
+            out += _unplaced(answer, place, {f["file"].get("file") for f in out[before:]})
     out.sort(key=lambda f: f["at"], reverse=True)
     return {"items": out[:MOST], "more": more or len(out) > MOST}
+
+
+def _list(value: object) -> list:
+    return value if isinstance(value, list) else []
+
+
+def _unplaced(answer: dict, place: dict, seen: set) -> list[dict]:
+    """Sound and film of the chief's: OpenClaw lists them without the message they came in."""
+    where = place | {"id": "", "session": "", "who": "them", "at": ""}
+    blocks = [
+        {"artifactId": a.get("id"), "label": a.get("title")} | a
+        for a in _list(answer.get("artifacts"))
+        if isinstance(a, dict) and a.get("id") not in seen
+    ]
+    return [where | {"file": g} for g in chat._given({"content": blocks})]
 
 
 def _of(row: dict, place: dict, session: str) -> list[dict]:

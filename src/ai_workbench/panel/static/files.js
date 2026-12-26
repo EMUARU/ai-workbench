@@ -30,20 +30,22 @@ export function makeFiles({ h, openSheet, chat, clock, jump, lost, sample }) {
     draw(got.why ? FILES_WHY[got.why] ?? FILES_WHY.away : "");
   }
 
+  const back = () => draw();
+
   function draw(line = "") {
     const chips = chat.spaces().map((s) => [s.id, s.name]);
     const here = (all ?? []).filter((f) => space === null || f.space === space);
     const rows = (some) => some.map((f) => h("li", null,
-      h("button", { class: "what", onclick: () => jump(f) },
-        h("span", { class: "small" }, `${f.card ? f.title || chat.titleOf(f.card) : "日常"}，${clock(f.at, Date.now())}`), f.who === "me" && h("span", null, f.file.name)),
-      f.who === "them" && h("div", { class: "files" }, chat.given(f.card, f.file))));
+      h("button", { class: "what", onclick: () => jump(f, back), disabled: !f.id },
+        h("span", { class: "small" }, `${f.card ? f.title || chat.titleOf(f.card) : "日常"}${f.at && `，${clock(f.at, Date.now())}`}`), f.who === "me" && h("span", null, f.file.name)),
+      f.who === "them" && h("div", { class: "files" }, chat.given(f.card, f.file, back))));
     const part = (title, some) => some.length > 0 && [h("h3", null, title), h("ul", { class: "card pick found" }, rows(some))];
     openSheet("find", "檔案",
       h("div", { id: "files" },
         line && h("p", { class: "small", role: "status" }, line),
         chips.length > 1 && h("div", { class: "acts" }, [[null, "全部"], ...chips].map(([id, name]) => h("button", { class: "act", "aria-pressed": String(id === space), onclick: () => { space = id; draw(line); } }, name))),
         part("總管做的", here.filter((f) => f.who === "them")),
-        part("你傳的", here.filter((f) => f.who === "me")),
+        part("傳給總管的", here.filter((f) => f.who === "me")),
         all && !here.length && h("p", { class: "small" }, "這裡還沒有檔案。"),
         more && h("p", { class: "small" }, "檔案很多，這裡只列比較新的。")));
   }

@@ -85,6 +85,20 @@ def test_a_matter_nobody_talked_about_yet_is_left_out(gw, cfg):
     assert files.listing(cfg) == {"items": [], "more": False}
 
 
+def test_sound_and_film_are_listed_though_openclaw_does_not_say_where(gw, cfg):
+    film = {"id": FID.replace("8000", "8001"), "type": "video", "title": "片.mp4"}
+    known = {"id": FID, "title": "報告.docx"}
+    messages = [message("assistant", "m2", 1_798_000_001_000, [attached()])]
+    gw.answers["artifacts.list"] = {
+        "artifacts": [known, film, 3, {"id": "../x"}],
+        "attachments": {"sessionId": "s1", "messages": messages},
+    }
+    got = [(f["file"]["name"], f["id"]) for f in files.listing(cfg)["items"]]
+    assert got == [("報告.docx", "m2"), ("片.mp4", "")]
+    gw.answers["artifacts.list"] = {"artifacts": 3, "attachments": {"messages": 5}}
+    assert files.listing(cfg)["items"] == []
+
+
 def test_only_what_openclaw_keeps_for_the_chat_is_given_in_an_answer():
     odd = attached(fid="/etc/passwd"), attached(fid=None), {"type": "image", "url": "x"}, 3
     svg = attached("a.svg", kind="image/svg+xml")
@@ -102,14 +116,14 @@ def test_only_what_openclaw_keeps_for_the_chat_is_given_in_an_answer():
 
 def test_a_file_arrives_whole_and_is_never_a_page_of_ours(gw, cfg, get):
     page = b"<script>1</script>" * 9000
-    about = {"title": '報告"\r\nX: 1.html', "mimeType": "text/html"}
+    about = {"title": '報告"\r\nX: 1\ud800.html', "mimeType": "text/html"}
     gw.answers["artifacts.download"] = {"artifact": about, "url": PLACE}
     gw.files[PLACE] = page
     res, body = get(f"/api/file?card=&id={FID}")
     assert (res.status, body) == (200, page)
     assert res.getheader("X-Content-Type-Options") == "nosniff" and res.getheader("X") is None
     kind, name = res.getheader("Content-Disposition").split("; ")
-    assert kind == "attachment" and unquote(name) == "filename*=UTF-8''報告___X_ 1.html"
+    assert kind == "attachment" and unquote(name) == "filename*=UTF-8''報告___X_ 1_.html"
     asked = [p for m, p in gw.calls if m == "artifacts.download"]
     assert asked == [{"sessionKey": MAIN, "artifactId": FID}]
 

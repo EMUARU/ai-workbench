@@ -522,15 +522,15 @@ export function makeChat({ h, stored, store, changed, look, open, choose, sample
   const addressOf = (card, g) => `api/file?${new URLSearchParams({ card, id: g.file })}`;
 
   /** A file the chief made: a picture to look at, anything else to save and open. */
-  function given(card, g) {
+  function given(card, g, back) {
     const words = [g.name, weigh(g.size)].filter(Boolean).join("，");
     if (sample) return chip(words);
-    if (!g.file) return chip(`${g.name}（送不過來，請${chief}換成 PDF 或壓縮檔）`);
+    if (!g.file) return chip(`${g.name}（送不過來，${g.large ? "可能太大" : `請${chief}換成 PDF 或壓縮檔`}）`);
     const src = addressOf(card, g);
     const link = h("a", { class: "file", href: src, download: g.name }, `打開 ${words}`);
     if (!g.image) return link;
     const img = h("img", { src, alt: g.name, loading: "lazy" });
-    const show = h("button", { class: "picture", onclick: () => look(src, link) }, img);
+    const show = h("button", { class: "picture", onclick: () => look(src, link, back) }, img);
     img.addEventListener("error", () => show.replaceWith(chip(`${words}（現在看不到）`)));
     return show;
   }

@@ -98,23 +98,23 @@ export function makeFind({ h, openSheet, closeSheet, openCard, chat, goTo, lost,
   }
 
   /** To the place itself when it is on the screen's part of the chat, else what stood around it. */
-  function jump(x) {
+  function jump(x, from) {
     if (chat.has(x)) {
       closeSheet();
       goTo("chat");
       return void chat.jump(x);
     }
-    around(x);
+    around(x, from);
   }
 
-  async function around(x) {
+  async function around(x, from) {
     const mine = ++asked;
     const talk = h("ol", { class: "talk" });
     const line = h("p", { class: "small", role: "status" }, "正在打開…");
     const more = (way, text) => h("button", { class: "act", hidden: true, onclick: () => page(way) }, text);
     const ways = { older: more("older", "更早的"), newer: more("newer", "更晚的") };
     const pages = {};
-    const back = h("button", { class: "act", onclick: () => (asked++, draw()) }, "回到找到的");
+    const back = h("button", { class: "act", onclick: () => (asked++, from ? from() : draw()) }, from ? "回到檔案" : "回到找到的");
     openSheet("find", nameOf(x), h("div", { class: "acts" }, back, h("button", { class: "act", onclick: () => { closeSheet(); goTo("chat"); chat.about(x.card); } }, "接著聊這件事")), line, ways.older, talk, ways.newer);
     const add = (got, way) => {
       const rows = got.messages.map((m) => {

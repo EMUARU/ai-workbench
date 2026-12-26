@@ -772,7 +772,7 @@ Object.assign(cases, {
     await chat(p);
     l.add("them", "做好了", "", 0, ["報告.docx"]);
     await p.waitForSelector("#talk .them .file");
-    assert.match(await talk(p), /報告\.docx[^]*還打不開/);
+    assert.match(await talk(p), /報告\.docx[^]*這裡打不開/);
   },
   "photos that the browser threw away are asked for, never sent as half a message": async (p, l) => {
     await chat(p);
@@ -1542,6 +1542,12 @@ const carded = {
     assert.equal(await p.locator("#files a.file").count(), 1);
     await p.click("#files .what");
     await p.waitForSelector("#talk .hit:has-text('做好了')");
+    l.listed.items = [{ ...place, who: "them", file: picture }, { ...place, id: "", at: "", who: "them", file: { ...sheet, name: "片.mp4" } }];
+    await p.click("#open-find");
+    await p.click("#sheet button:text-is('檔案')");
+    await p.click("#files .picture");
+    await p.click("#sheet button:text-is('回到檔案')");
+    await p.waitForSelector("#files a.file:has-text('片.mp4')");
   },
   "kept: what the chief remembers is looked at by space, moved, removed and brought back": async (p, l) => {
     const topics = ["家裡", "專案：春天的旅行"];

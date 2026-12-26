@@ -63,7 +63,7 @@ _SWITCHED = re.compile(
 # Not in a file's name: what paths and Windows use, control characters, and marks that make
 # "gpj.exe" look like "exe.jpg".
 _NOT_IN_NAME = re.compile(
-    r'[\\/:*?"<>|\x00-\x1f\x7f-\x9f\u061c\u200b\u200e\u200f\u2028-\u202e\u2066-\u2069\ufeff]'
+    r'[\\/:*?"<>|\x00-\x1f\x7f-\x9f\u061c\u200b\u200e\u200f\u2028-\u202e\u2066-\u2069\ufeff\ud800-\udfff]'
 )
 GIVEN = re.compile(r"artifact_managed_(?:media|image)_[0-9a-f-]{36}")  # a file in an answer
 _ID = re.compile(r"[0-9a-f]{32}")
@@ -177,7 +177,8 @@ def _given(message: dict) -> list[dict]:
         out.append(
             {
                 "file": fid,
-                "name": plain_name(a.get("label") or a.get("alt")) or "檔案",
+                "large": refused and a.get("code") != "unsupported-format",
+                "name": plain_name(a.get("label") or a.get("alt") or a.get("fileName")) or "檔案",
                 "size": size if type(size) is int and size > 0 else 0,
                 "image": kind in ("image/png", "image/jpeg", "image/gif", "image/webp"),
             }
