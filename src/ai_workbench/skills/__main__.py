@@ -8,7 +8,7 @@ import os
 import sys
 from pathlib import Path
 
-from .review import RISKS, ReviewError, Reviews
+from .review import RISKS, Reviews
 from .scan import digest, scan
 
 DEFAULT_HOME = Path.home() / ".ai-workbench" / "skills"
