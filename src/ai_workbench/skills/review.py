@@ -11,6 +11,7 @@ import json
 import os
 import re
 import shutil
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -197,7 +198,9 @@ class Reviews:
         source, name = source.resolve(), safe_name(name or source.resolve().name)
         if not source.is_dir() or not has_skill_file([p.name for p in source.iterdir()]):
             raise ReviewError("there is no SKILL.md directly in that folder")
-        if not root.parent.is_dir() or root.resolve().is_relative_to(self.home.resolve()):
+        root = root.resolve()
+        wrong = any(root.is_relative_to(place) for place in (self.home.resolve(), source))
+        if wrong or root.name.lower() != "skills" or not root.parent.is_dir():
             raise ReviewError(f"not a skills folder of OpenClaw: {root}")
         request = {"targetType": "skill", "targetName": name, "sourcePath": str(source)}
         answer = self.answer(request | {"protocolVersion": 1})
@@ -217,8 +220,15 @@ class Reviews:
             if target.exists():
                 if digest(target) == sha:
                     return target, None
+                if not target.is_dir() or not has_skill_file([p.name for p in target.iterdir()]):
+                    raise ReviewError(f"{target} is not a skill (a group of them?); left as it is")
                 old = self.move_out(target)
-            new.rename(target)
+            try:
+                _rename(new, target)
+            except OSError:
+                if old:
+                    shutil.copytree(old, target)
+                raise ReviewError("the files are in use; nothing changed, try again") from None
         finally:
             shutil.rmtree(new, ignore_errors=True)
         return target, old
@@ -297,6 +307,17 @@ def installed(root: Path) -> list[tuple[str, Path]]:
         folders[:] = [n for n in folders if not n.startswith(".") and n != "node_modules"]
         out += [("link", here / n) for n in folders if is_link(here / n)]
     return sorted(out, key=lambda row: row[1])
+
+
+def _rename(new: Path, target: Path) -> None:
+    """On Windows a virus scanner may hold new files open for a moment."""
+    for wait in (0.2, 0.5, 1, 2):
+        try:
+            new.rename(target)
+            return
+        except PermissionError:
+            time.sleep(wait)
+    new.rename(target)
 
 
 def _copyable(folder: Path) -> None:

@@ -440,12 +440,48 @@ def test_our_own_install_refuses_wrong_places(reviews, skill, tmp_path):
         (skill.parent, tmp_path / "skills"),
         (tmp_path / "nothing", tmp_path / "skills"),
         (skill, tmp_path / "typo" / "skills"),
-        (skill, reviews.to_read),
+        (skill, reviews.home / "skills"),
+        (skill, skill / "skills"),
+        (skill, tmp_path / "skills" / "weather"),
+        (skill, tmp_path),
     ):
         with pytest.raises(ReviewError):
             reviews.install(source, root)
     with pytest.raises(ReviewError):
         reviews.install(skill, tmp_path / "skills", "../weather")
+
+
+def test_a_group_of_skills_is_not_taken_for_an_older_one(reviews, skill, tmp_path):
+    ask(reviews, skill)
+    approve(reviews, digest(skill))
+    group = tmp_path / "skills" / "weather"
+    shutil.copytree(skill, group / "mail")
+    with pytest.raises(ReviewError, match="group"):
+        reviews.install(skill, tmp_path / "skills")
+    assert (group / "mail" / "SKILL.md").is_file()
+
+
+def test_when_files_are_held_the_older_skill_stays(reviews, skill, tmp_path, monkeypatch):
+    root, first = tmp_path / "skills", digest(skill)
+    ask(reviews, skill)
+    approve(reviews, first)
+    reviews.install(skill, root)
+    (skill / "more.md").write_text("more", encoding="utf-8")
+    ask(reviews, skill)
+    approve(reviews, digest(skill))
+    rename = Path.rename
+
+    def held(self, target):
+        if self.name.startswith(".new-"):
+            raise PermissionError
+        return rename(self, target)
+
+    monkeypatch.setattr(Path, "rename", held)
+    monkeypatch.setattr("ai_workbench.skills.review.time.sleep", lambda _: None)
+    with pytest.raises(ReviewError, match="in use"):
+        reviews.install(skill, root)
+    assert digest(root / "weather") == first
+    assert [p.name for p in root.iterdir()] == ["weather"]
 
 
 def test_a_change_while_installing_leaves_nothing(reviews, skill, tmp_path, monkeypatch):
