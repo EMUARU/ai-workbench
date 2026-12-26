@@ -17,6 +17,7 @@ from hypothesis import strategies as st
 from ai_workbench.doctor import playbook
 from ai_workbench.doctor.config import DoctorConfig
 from ai_workbench.doctor.config import load_config as load_doctor
+from ai_workbench.doctor.model import CheckResult, Status
 from ai_workbench.doctor.state import DoctorState
 from ai_workbench.router.dispatch import load_config as load_router
 from ai_workbench.scopes.audit import audit
@@ -428,8 +429,9 @@ def page(tmp_path, monkeypatch):
     began = []
     work = server.Work(Layout(tmp_path / "root"))
     monkeypatch.setattr(work, "begin", began.append)
-    srv, word = server.make(work.at, work=work)
+    srv, ticket = server.make(work.at, work=work)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
+    word = ""
 
     def ask(path, body=None, **headers):
         head = {"X-Setup": word} | {k.replace("_", "-"): v for k, v in headers.items()}
@@ -440,6 +442,10 @@ def page(tmp_path, monkeypatch):
         text = res.read().decode()
         return res.status, json.loads(text) if path.startswith("/api") else text
 
+    assert ask("/api/enter", {}, X_Setup="guess")[0] == 403
+    word = ask("/api/enter", {}, X_Setup=ticket)[1]["word"]
+    assert ask("/api/enter", {}, X_Setup=ticket)[0] == 403  # once
+    assert ask("/api/state", X_Setup=ticket)[0] == 403
     yield ask, work, began
     srv.shutdown()
     srv.server_close()
@@ -511,3 +517,39 @@ def test_the_program_ends_after_the_page_is_closed(tmp_path, monkeypatch):
     start, opened = time.monotonic(), []
     server.wizard(Layout(tmp_path), opened.append, idle_s=0.3)
     assert opened[0].startswith("http://127.0.0.1:") and time.monotonic() - start < 10
+
+
+def test_opening_the_page_again_finishes_everything(tmp_path, monkeypatch):
+    began = []
+    monkeypatch.setattr(server.Work, "begin", lambda self, todo: began.append(todo))
+    monkeypatch.setattr(server.os, "environ", dict(server.os.environ))
+    at = Layout(tmp_path)
+    server.wizard(at, lambda url: None, idle_s=0.1)
+    assert [s.id for s in began[0]] == list(server.EARLY)
+    steps.Ctx(at, {}).remember("openclaw", {})
+    server.wizard(at, lambda url: None, idle_s=0.1)
+    assert began[1] == steps.STEPS  # replacing a program stops the others
+
+
+def test_a_broken_answers_file_is_named(page):
+    ask, work, _ = page
+    answers.write(server.answers_file(work.at), "{")
+    for reply in (ask("/api/state"), ask("/api/apply", BOTH)):
+        assert reply[0] == 500 and "answers.json" in reply[1]["error"]
+
+
+def test_doctor_never_starts_a_second_secretary(tmp_path, monkeypatch):
+    ask = tmp_path / "restart-gateway"
+    cfg = DoctorConfig(state_dir=str(tmp_path), gateway_restart_file=str(ask))
+
+    class Machine(steps.RealSystem):
+        def launch(self, cmd):
+            raise AssertionError("a second one")
+
+        def sleep(self, seconds):
+            pass
+
+    good = CheckResult("secretary", Status.OK)
+    monkeypatch.setattr(playbook, "check_secretary", lambda *a: good)
+    assert playbook.START_SECRETARY.run(playbook.Ctx(Machine(), cfg, DoctorState()))[0]
+    assert (tmp_path / "restart-secretary").exists()

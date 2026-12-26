@@ -1,13 +1,19 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
-const word = location.hash.slice(1) || sessionStorage.getItem("word") || "";
-sessionStorage.setItem("word", word); // a reload keeps working
+const ticket = location.hash.slice(1);
+let word = sessionStorage.getItem("word") || ""; // a reload keeps working
 history.replaceState(null, "", "/");
 
 const inputs = new Map(); // question id -> {q, row, el, bad}
 let now = null; // the last state
 let touched = false; // something on the page differs from what is saved
 let waiting = {}; // vendor -> when its sign-in was opened
+
+async function enter() {
+  if (!ticket) return;
+  const res = await fetch("/api/enter", { method: "POST", headers: { "X-Setup": ticket } });
+  if (res.ok) sessionStorage.setItem("word", word = (await res.json()).word);
+}
 
 async function call(path, body) {
   const res = await fetch(path, {
@@ -69,8 +75,11 @@ function build(state) {
   }
 }
 
+const vendors = (state) => state.questions.filter((q) => (q.id === "chatgpt" || q.id === "claude") && state.answers[q.id]);
+const missing = (state) => vendors(state).filter((q) => state.signed[q.id] !== "yes");
+
 function signs(state) {
-  const chosen = state.questions.filter((q) => (q.id === "chatgpt" || q.id === "claude") && state.answers[q.id]);
+  const chosen = vendors(state);
   $("signs").hidden = !(state.can_connect && chosen.length);
   $("sign-rows").replaceChildren(...chosen.map((q) => {
     const status = state.signed[q.id];
@@ -111,7 +120,7 @@ function show() {
     return li;
   }));
   signs(state);
-  const all = Object.keys(state.signed).length && Object.values(state.signed).every((s) => s === "yes");
+  const all = state.saved && !missing(state).length;
   $("ready").hidden = !(state.installed && all && !state.busy && !state.error);
   $("open-panel").href = state.panel;
   $("topic").hidden = !state.topic;
@@ -123,11 +132,10 @@ function show() {
     ? "想改哪一題就改，按「套用」。"
     : "選好要用的 AI 就能開始，其他不動也可以，之後隨時能改。";
   const go = $("go");
-  go.hidden = state.installed && !touched && !state.error && !state.busy;
   go.disabled = applying;
-  go.textContent = applying ? "正在做…" : state.error ? "再試一次" : state.installed ? "套用" : "開始安裝";
-  $("foot").textContent = applying ? "可以先登入帳號，不用等" : state.busy ? "已經先在背景下載需要的東西" : "";
-  document.querySelector("footer").hidden = go.hidden;
+  go.textContent = applying ? "正在做…" : state.error ? "再試一次" : !state.installed ? "開始安裝" : touched ? "套用" : "檢查並修好";
+  $("foot").textContent = applying ? (state.can_connect && missing(state).length ? "可以先登入帳號，不用等" : "")
+    : state.busy ? "已經先在背景下載需要的東西" : "";
 }
 
 $("go").addEventListener("click", async () => {
@@ -135,6 +143,7 @@ $("go").addEventListener("click", async () => {
   $("go").disabled = true;
   const { ok, data } = await call("/api/apply", given);
   if (!ok) {
+    if (data.error) { $("notice").hidden = false; $("notice").textContent = data.error; }
     for (const [id, why] of Object.entries(data.problems || {})) {
       const row = inputs.get(id);
       if (row) row.bad.textContent = why;
@@ -161,9 +170,9 @@ let turn = 0;
 async function loop() {
   try {
     await refresh();
-    const asking = Object.keys(waiting).some((v) => now.signed[v] !== "yes");
-    // seconds of work each time, so only while somebody is signing in, or once when it can
-    if (now.can_connect && (asking ? turn % 5 === 0 : !Object.keys(now.signed).length && turn % 10 === 0)) {
+    // seconds of work each time: often only while somebody is signing in
+    const often = Object.keys(waiting).length ? 5 : 20;
+    if (now.can_connect && missing(now).length && (turn % often === 0 || !Object.keys(now.signed).length)) {
       await call("/api/look", {});
     }
   } catch (error) {
@@ -175,4 +184,4 @@ async function loop() {
   turn += 1;
   setTimeout(loop, 1000);
 }
-loop();
+enter().finally(loop);

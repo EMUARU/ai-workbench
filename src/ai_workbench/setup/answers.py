@@ -166,7 +166,10 @@ def load(file: Path) -> dict:
     """Saved answers. A question that is new since then gets its default."""
     if not file.exists():
         return defaults()
-    data = json.loads(file.read_text(encoding="utf-8"))
+    try:
+        data = json.loads(file.read_text(encoding="utf-8"))
+    except ValueError:
+        raise ValueError(f"{file} 壞了。刪掉它就會從預設值重新選") from None
     if not isinstance(data, dict):
         raise ValueError(f"{file} 不是設定頁存的檔案")
     known = {k: v for k, v in data.items() if k in BY_ID or k in LEARNT}

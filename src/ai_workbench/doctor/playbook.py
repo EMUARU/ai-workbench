@@ -227,10 +227,16 @@ def _start_secretary(ctx: Ctx) -> tuple[bool, str]:
     # Saved before the start: if doctor dies while waiting below, the attempt still counts.
     save_state(Path(ctx.cfg.state_dir) / "state.json", ctx.state)
     # The same interpreter as doctor: both live in one environment, pythonw has no window.
-    cmd = [sys.executable, "-m", "ai_workbench.secretary"]
-    res = ctx.sys.launch([*cmd, "--config", ctx.cfg.secretary_config, "watch"])
-    if res.rc != 0:
-        return False, f"啟動失敗：{_tail(res.err)}"
+    if ctx.cfg.gateway_restart_file:  # the setup program holds this one too: ask, never a second
+        try:
+            Path(ctx.cfg.gateway_restart_file).with_name("restart-secretary").touch()
+        except OSError as exc:
+            return False, f"沒辦法要求重啟：{type(exc).__name__}"
+    else:
+        cmd = [sys.executable, "-m", "ai_workbench.secretary"]
+        res = ctx.sys.launch([*cmd, "--config", ctx.cfg.secretary_config, "watch"])
+        if res.rc != 0:
+            return False, f"啟動失敗：{_tail(res.err)}"
     start = ctx.sys.monotonic()
     while ctx.sys.monotonic() - start < SECRETARY_START_S:
         if check_secretary(ctx.sys, ctx.cfg, None).status is Status.OK:

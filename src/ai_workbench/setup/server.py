@@ -1,7 +1,8 @@
 """The setup page, for this computer's own browser only (docs/setup.md).
 
-Every start makes a new password. It is in the address the browser is opened with, after the
-``#``, so it is not sent or logged; the page sends it back in a header with each request.
+Every start makes a new password, which the page sends in a header with each request. The
+address the browser is opened with only has a ticket for it (after the ``#``, so it is not
+logged) that works once: other users of the computer can see how a browser was started.
 """
 
 from __future__ import annotations
@@ -164,8 +165,9 @@ def terminal(cmd: list[str]) -> bool:
 
 
 def make(at: Layout, port: int = 0, work: Work | None = None) -> tuple[ThreadingHTTPServer, str]:
-    """The server, not running yet, and its password."""
-    word = secrets.token_urlsafe(24)
+    """The server, not running yet, and the ticket for its password."""
+    word, ticket = secrets.token_urlsafe(24), secrets.token_urlsafe(24)
+    tickets = {ticket}
     work = work or Work(at)
 
     class Handler(BaseHTTPRequestHandler):
@@ -209,11 +211,22 @@ def make(at: Layout, port: int = 0, work: Work | None = None) -> tuple[Threading
             elif not self._ours():
                 self._json({"error": "請從設定程式打開這一頁"}, HTTPStatus.FORBIDDEN)
             elif self.path == "/api/state":
-                self._json(state(at, work))
+                try:
+                    self._json(state(at, work))
+                except (steps.SetupError, ValueError, OSError) as exc:
+                    self._json({"error": str(exc)}, HTTPStatus.INTERNAL_SERVER_ERROR)
             else:
                 self._json({"error": "沒有這一頁"}, HTTPStatus.NOT_FOUND)
 
         def do_POST(self) -> None:  # noqa: N802
+            if self.path == "/api/enter" and self._here():
+                try:
+                    tickets.remove(self.headers.get("X-Setup") or "")
+                except KeyError:
+                    self._json({"error": "請從設定程式打開這一頁"}, HTTPStatus.FORBIDDEN)
+                else:
+                    self._json({"word": word})
+                return
             if not self._ours():
                 self._json({"error": "請從設定程式打開這一頁"}, HTTPStatus.FORBIDDEN)
                 return
@@ -243,7 +256,11 @@ def make(at: Layout, port: int = 0, work: Work | None = None) -> tuple[Threading
 
         def _apply(self, given: dict) -> None:
             asked = {k: v for k, v in given.items() if k in answers.BY_ID}
-            merged = load(at) | asked
+            try:
+                merged = load(at) | asked
+            except (ValueError, OSError) as exc:
+                self._json({"error": str(exc)}, HTTPStatus.INTERNAL_SERVER_ERROR)
+                return
             if bad := answers.problems(merged):
                 self._json({"problems": bad}, HTTPStatus.UNPROCESSABLE_ENTITY)
                 return
@@ -266,7 +283,7 @@ def make(at: Layout, port: int = 0, work: Work | None = None) -> tuple[Threading
 
     srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     srv.daemon_threads = True
-    return srv, word
+    return srv, ticket
 
 
 def console_python() -> str:
@@ -320,11 +337,14 @@ def _leave_when_closed(srv: ThreadingHTTPServer, work: Work, idle_s: float) -> N
 def wizard(at: Layout, open_page, idle_s: float = 600.0) -> None:
     os.environ.update(steps.environment(at))
     work = Work(at)
-    srv, word = make(at, work=work)
+    srv, ticket = make(at, work=work)
     if service.running(at):
         work.look()
-    work.begin([s for s in steps.STEPS if s.id in EARLY])
-    open_page(f"http://127.0.0.1:{srv.server_port}/#{word}")
+    # Installed before: finish what was interrupted, an update, or what stopped. All of it,
+    # because replacing a program stops the others and only the last steps start them again.
+    whole = steps.Ctx(at, {}).applied().get("openclaw") is not None
+    work.begin([s for s in steps.STEPS if whole or s.id in EARLY])
+    open_page(f"http://127.0.0.1:{srv.server_port}/#{ticket}")
     threading.Thread(target=_leave_when_closed, args=(srv, work, idle_s), daemon=True).start()
     with contextlib.suppress(KeyboardInterrupt):
         srv.serve_forever()

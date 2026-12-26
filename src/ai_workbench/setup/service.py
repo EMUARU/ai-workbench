@@ -167,9 +167,11 @@ def serve(at: Layout, python: str, poll_s: float = 1.0) -> bool:
             _stop_file(at).unlink(missing_ok=True)
             try:
                 while not _stop_file(at).exists():
-                    if at.restart_file.exists():
-                        at.restart_file.unlink(missing_ok=True)
-                        children["gateway"].restart()
+                    for name, child in children.items():
+                        asked = at.restart_file.with_name(f"restart-{name}")
+                        if asked.exists():
+                            asked.unlink(missing_ok=True)
+                            child.restart()
                     for child in children.values():
                         child.look()
                     time.sleep(poll_s)
