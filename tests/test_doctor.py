@@ -427,13 +427,13 @@ def test_a_fine_sign_in_is_not_asked_about_in_every_round(cfg, tmp_path):  # 63
     file = tmp_path / "state.json"
     state = DoctorState()
     for _ in range(24):  # two hours, and doctor is started again for every round
-        rep = make(cfg, sys, state).run_once()
+        rep = make(cfg, sys, state)[2].run_once()
         assert rep.all_healthy and len(rep.results) >= 3  # the others are looked at every time
         save_state(file, state)
         state = load_state(file)
         sys.t += 300
     assert asked(sys) == 1
-    make(cfg, sys, state).run_once()
+    make(cfg, sys, state)[2].run_once()
     assert asked(sys) == 2
 
 
@@ -442,18 +442,18 @@ def test_a_broken_sign_in_is_asked_about_until_it_is_fine(cfg):  # 63
     sys.models = {"auth": {"oauth": {"profiles": [{"provider": "openai", "status": "expired"}]}}}
     state = DoctorState()
     for _ in range(3):
-        make(cfg, sys, state).run_once()
+        make(cfg, sys, state)[2].run_once()
         sys.t += 300
     assert asked(sys) == 3
     sys.models = {"auth": {"oauth": {"profiles": [{"provider": "openai", "status": "ok"}]}}}
-    rep = make(cfg, sys, state).run_once()
+    rep = make(cfg, sys, state)[2].run_once()
     assert [i.outcome for i in rep.incidents] == ["resolved"]  # 5 minutes later, not two hours
 
 
 def test_a_clock_set_back_does_not_switch_the_check_off(cfg):  # 63
     sys = FakeSystem()
     state = DoctorState(model_auth_at=(T0 + timedelta(days=30)).isoformat())
-    make(cfg, sys, state).run_once()
+    make(cfg, sys, state)[2].run_once()
     assert asked(sys) == 1
 
 
