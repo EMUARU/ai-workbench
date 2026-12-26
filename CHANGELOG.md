@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-27
+
+第一個有安裝檔的版本。Windows 下載 `AI-Workbench.exe`，Linux 下載 `install.sh`，步驟在 [docs/setup.md](https://github.com/EMUARU/ai-workbench/blob/main/docs/setup.md)。
+
+- 用你自己的 ChatGPT 或 Claude 訂閱，在你自己的電腦上跑。設定頁目前只有繁體中文。
+- 安裝檔沒有簽章，Windows 會警告「不明的發行者」。檔案的雜湊在 `SHA256SUMS`。
+- 還沒在真機上驗過：重新開機後自動啟動、從頭登入 ChatGPT、ARM。
+
 ### Added
 
 - 小窗三種版面：泡泡、圓環、信紙，和 6 組配色隨意搭（#63）
