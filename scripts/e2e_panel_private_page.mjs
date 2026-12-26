@@ -94,6 +94,23 @@ await check("the earlier one is found and goes on", async () => {
   await say("第二句");
   await answers(2);
 });
+await check("a switch waits for what is on its way and keeps what did not go out", async () => {
+  await page.route("**/api/private/send", (r) => r.fulfill({ status: 409, contentType: "application/json", body: '{"why":"refused"}' }));
+  await say("沒送出去的話");
+  await page.getByText("筆電沒收下這句").waitFor();
+  await page.unroute("**/api/private/send");
+  await tap("以前的");
+  await tap("開新的一段");
+  await page.getByText("新的私密對話").waitFor();
+  assert.equal(await page.locator("#say").inputValue(), "沒送出去的話");
+  await page.locator("#say").fill("");
+  await tap("以前的");
+  await tap("在這支手機設指紋");
+  await tap("不用");
+  await tap("以前的");
+  await page.locator("#sheet .what").first().click();
+  await page.locator("#talk .me", { hasText: "斑馬" }).waitFor();
+});
 await check("the everyday page does not find it", async () => {
   const other = await context.newPage();
   await other.goto(`${url}#chat`);

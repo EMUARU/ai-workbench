@@ -216,7 +216,7 @@ panel_voice = true   # 要先有 panel_chat，而且 OpenClaw 要有能用的聽
 
 `panel_private = "lock"` 打開後，首頁最下面有「私密對話」。它是另外一頁，和一般聊天只共用配色和畫字的程式（ADR 0034）。
 
-- **進去**：第一次自己選 PIN（至少 6 個字），之後可以改用指紋。別種進法：`"confirm"` 問一次，`"open"` 直接進。**打開功能後自己先進去一次**，因為第一個打開的人決定 PIN。
+- **進去**：第一次自己選 PIN（至少 6 個字），之後可以改用指紋，每支手機各設一次。Android 的指紋也能用螢幕鎖密碼代替，所以知道那個密碼的人進得來；不想這樣就只用 PIN。別種進法：`"confirm"` 問一次，`"open"` 直接進。**打開功能後自己先進去一次**，因為第一個打開的人決定 PIN。
 - **離開**：按「離開」、關掉、重新整理，或 `panel_private_leave_min`（預設 15）分鐘沒碰。還在回覆不算有碰；回覆會寫完，下次在「以前的」看得到。切到別的 App 時畫面會蓋住。
 - **每次進去是新的一段**。「以前的」列出較早的，可以接著說，也可以馬上刪（刪了不能復原）。30 天自動刪是另一個設定（[私密對話留多久](private-general.md)）。
 - 忘了 PIN：筆電上 `secretary private reset-pin`，指紋也會清掉。
@@ -227,7 +227,7 @@ panel_voice = true   # 要先有 panel_chat，而且 OpenClaw 要有能用的聽
 | --- | --- |
 | 手機碰不到一般對話，一般聊天碰不到私密的 | 對話由筆電決定，手機只拿到一個看不出意思的編號；`test_each_visit_is_a_new_private_conversation_whatever_the_phone_says`、`test_no_other_name_opens_or_deletes_anything` |
 | 猜 PIN 猜不完 | 錯 5 次後要等 1、2、4 … 60 分鐘，重開程式也不歸零。前 5 次加上等待期間的 6 次，之後一小時最多一次，一年最多 11 + 8,766 次；隨機的 6 位數被猜中的機會不到 0.9%。生日之類的 PIN 沒有這個保證 |
-| 手機上不留內容 | 沒寫進儲存空間；真的瀏覽器檢查過 localStorage、sessionStorage 和快取 |
+| 手機上不留內容 | 只存「不要再問指紋」這個記號，其他都不寫進儲存空間；真的瀏覽器檢查過 localStorage、sessionStorage 和快取 |
 | 過期後不再送字 | 每個字送出前都看通行證還在不在；`test_the_stream_ends_with_the_visit_and_does_not_keep_it_open` |
 
 擋不住的：已經能在筆電上執行程式的人；Android 截圖；內容會送到模型廠商。照片、檔案和小窗的聽寫還沒有（鍵盤自己的麥克風可以用）。

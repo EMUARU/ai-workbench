@@ -7,11 +7,13 @@ import { MAX_SEND, WHY, afterTry, again, ago, cleanLook, delivered, missing, nex
 const $ = (id) => document.getElementById(id);
 const darkPhone = matchMedia("(prefers-color-scheme: dark)");
 const { rich } = makeRich(h);
+const NO_FINGER = "panel-private-no-finger"; // the only thing this page stores: "do not ask"
 const TOUCH_MS = 60_000; // how often the laptop hears that the owner is still here
 const QUIET_MS = 40_000; // as in chat.js
 const SAY = {
   wrong: "不對，再試一次。", short: "至少要 6 個字。", away: "連不到筆電，它可能睡著了。",
   owner: "這個小窗只給主人看。請確認手機的 Tailscale 登入。", broken: "筆電上的鎖讀不到。在筆電執行 secretary private reset-pin。",
+  locked: "已經離開了。", going: "還有一句正在送，等一下再按。",
   refused: "OpenClaw 沒有答應，等一下再試。", gone: "這段已經不在了。", nofinger: "這支手機不能用指紋開，請用 PIN。",
 };
 
@@ -24,6 +26,7 @@ let keys = [];
 let talk = null;
 let outbox = [];
 let sending = false;
+let moving = false; // to another conversation: nothing goes out until it is there
 let stopping = "";
 let line = null; // the open connection: { stop, heard }
 let fails = 0;
@@ -114,7 +117,7 @@ function gate(note = "") {
   clearTimeout(pumpTimer);
   talk = null;
   outbox = [];
-  [sending, stopping, fails] = [false, "", 0];
+  [sending, moving, stopping, fails] = [false, false, "", 0];
   $("say").value = "";
   $("talk").replaceChildren();
   offer?.remove();
@@ -142,7 +145,7 @@ async function door(note) {
       if (why) tell(why);
       else enter(rest);
     };
-    if (how === "open" && !note) return go();
+    if (how === "open" && !note) go();
     return $("gate").replaceChildren(h("h1", null, "進入私密對話？"), about, say, h("div", { class: "acts" }, h("button", { class: "act main", onclick: go }, "進入")));
   }
   const field = (label, id) => {
@@ -161,7 +164,7 @@ async function door(note) {
     pin.value = twice.value = "";
     if (why === "wait") return door("試太多次了。");
     if (why) return void (tell(why), pin.focus());
-    enter(rest);
+    enter(rest, true);
   } }, first, !got.set && second, h("div", { class: "acts" }, go));
   const finger = keys.length > 0 && (await canFinger()) && h("div", { class: "acts" }, h("button", { class: "act main", onclick: async () => {
     try {
@@ -182,7 +185,8 @@ async function door(note) {
   $("gate").replaceChildren(h("h1", null, got.set ? "私密對話" : "先設一個 PIN"), about, ...some(!got.set && h("p", null, "忘了的話，要在筆電上重設。"), say, finger, form));
 }
 
-async function enter({ token, minutes }) {
+/** ``typed``: with the PIN, so this phone may not have the fingerprint yet. */
+async function enter({ token, minutes }, typed = false) {
   pass = token;
   leaveMs = minutes * 60_000;
   touched = told = Date.now();
@@ -193,8 +197,12 @@ async function enter({ token, minutes }) {
   listen();
   draw();
   $("say").focus();
-  if (how !== "lock" || keys.length || !(await canFinger()) || !pass) return;
-  offer = h("div", { class: "card need spaced" }, h("p", null, "下次要用指紋進來嗎？"), h("div", { class: "acts" },
+  if (typed && localStorage.getItem(NO_FINGER) !== "1" && (await canFinger()) && pass) offerFinger();
+}
+
+function offerFinger() {
+  offer?.remove();
+  offer = h("div", { class: "card need spaced" }, h("p", null, "下次要用指紋進來嗎？"), h("p", { class: "small" }, "知道這支手機螢幕鎖密碼的人，也能用它進來。"), h("div", { class: "acts" },
     h("button", { class: "act main", onclick: async () => {
       let why = "";
       try {
@@ -203,7 +211,10 @@ async function enter({ token, minutes }) {
         why = "nofinger";
       }
       if (offer.isConnected) offer.replaceChildren(why ? SAY[why] ?? SAY.refused : "設好了，下次用指紋就能進來。");
-    } }, "用指紋"), h("button", { class: "act", onclick: () => offer.remove() }, "不用")));
+    } }, "用指紋"), h("button", { class: "act", onclick: () => {
+      offer.remove();
+      localStorage.setItem(NO_FINGER, "1");
+    } }, "不用")));
   $("talk").before(offer); // not part of the conversation, which is drawn anew each time
 }
 
@@ -279,7 +290,7 @@ function submit() {
 
 async function pump() {
   clearTimeout(pumpTimer);
-  if (sending || !line?.live || !talk) return;
+  if (sending || moving || !line?.live || !talk) return;
   const open = () => outbox.some((m) => m.state === "sent");
   if (open()) pumpTimer = setTimeout(() => {
     outbox = missing(outbox, talk?.busy, new Set(), Date.now());
@@ -355,32 +366,43 @@ function openSheet(title, ...body) {
   if (!sheet.open) sheet.showModal();
 }
 
+/** To another conversation. What did not go out yet comes along, back in the box. */
+async function move(what, body) {
+  if (sending || outbox.some((m) => m.state === "sent")) return "going";
+  moving = true;
+  const mine = pass;
+  const { why } = await ask(what, body);
+  if (mine !== pass) return "locked";
+  moving = false;
+  if (why) {
+    pump();
+    return why;
+  }
+  $("say").value = [...outbox.map((m) => m.text), $("say").value].filter(Boolean).join("\n");
+  hush();
+  [talk, outbox] = [null, []];
+  draw(true);
+  listen();
+  return "";
+}
+
 async function past() {
   openSheet("以前的私密對話", h("p", null, "正在找…"));
-  const { why, items = [], more } = await ask("past");
+  const [{ why, items = [], more }, finger] = await Promise.all([ask("past"), canFinger()]);
   if (!pass || !$("sheet").open) return;
   const say = h("p", { role: "status" }, why ? SAY[why] ?? SAY.refused : "");
   const go = async (id) => {
-    const { why } = await ask("go", id ? { id } : {});
+    const why = await move("go", id ? { id } : {});
     if (why) return void (say.textContent = SAY[why] ?? SAY.refused);
     $("sheet").close();
-    hush();
-    [talk, outbox] = [null, []];
-    draw(true);
-    listen();
   };
   // Asked twice: it cannot be taken back.
   const drop = (id, name) => {
     const really = h("button", { class: "act main", onclick: async () => {
       really.disabled = true;
-      const { why } = await ask("forget", id ? { id } : {});
+      const why = id ? (await ask("forget", { id })).why : await move("forget", {});
       if (!pass) return;
       if (why) return openSheet("沒有刪掉", h("p", null, SAY[why] ?? SAY.refused));
-      if (!id) {
-        hush();
-        [talk, outbox] = [null, []];
-        listen();
-      }
       past();
     } }, "刪掉");
     openSheet("刪了不能復原", h("p", null, `「${name}」會從筆電上刪掉。已經記在私密記憶裡的事不會。`), h("div", { class: "acts" }, really, h("button", { class: "act", onclick: past }, "不刪")));
@@ -392,7 +414,7 @@ async function past() {
       const name = x.title || "沒有標題";
       return h("li", { class: "pinned" }, h("button", { class: "what", onclick: () => go(x.id) }, h("span", null, name), x.at && h("span", { class: "small" }, ago(x.at, Date.now()))), h("button", { class: "act plain down", "aria-label": `刪掉「${name}」`, onclick: () => drop(x.id, name) }, "刪"));
     })), more && h("p", { class: "small" }, "只列出最近的 50 段。"),
-    how === "lock" && h("div", { class: "acts" }, h("button", { class: "act plain", onclick: changePin }, "換 PIN")));
+    how === "lock" && h("div", { class: "acts" }, finger && h("button", { class: "act plain", onclick: () => ($("sheet").close(), offerFinger(), scrollTo(0, 0)) }, "在這支手機設指紋"), h("button", { class: "act plain", onclick: changePin }, "換 PIN")));
 }
 
 function changePin() {
@@ -423,7 +445,7 @@ function touch() {
 function start() {
   look();
   darkPhone.addEventListener("change", look);
-  for (const what of ["pointerdown", "keydown", "wheel", "touchmove"]) addEventListener(what, touch, { passive: true });
+  for (const what of ["pointerdown", "keydown", "input", "wheel", "touchmove"]) addEventListener(what, touch, { passive: true });
   $("leave").addEventListener("click", () => {
     pass && ask("lock", {}, true);
     pass = "";

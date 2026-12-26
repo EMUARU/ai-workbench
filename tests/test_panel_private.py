@@ -145,10 +145,13 @@ def test_a_new_pin_needs_the_old_one_and_ends_other_visits_and_fingerprints(room
     assert why(room.open, {"pin": PIN}) == "wrong" and room.open({"pin": "777777"})
 
 
-@pytest.mark.parametrize("text", ["", "{}", '{"pin": null}', "[1]"])
+@pytest.mark.parametrize("text", ["", "\xff\xfe", "{}", '{"pin": null}', "[1]"])
 def test_a_damaged_lock_stays_shut(room, cfg, text):
     room.open({"new": PIN})
-    (private.Path(cfg.state_dir) / private.FILE).write_text(text)
+    file = private.Path(cfg.state_dir) / private.FILE
+    file.write_bytes(
+        text.encode("latin-1") if text else file.read_bytes().replace(b'"salt": "', b'"salt": "x')
+    )
     assert why(room.open, {"new": "999999"}) == "broken" and why(room.ask) == "broken"
 
 
@@ -168,13 +171,15 @@ def test_without_a_lock_a_tap_is_enough(cfg):
 # --- while inside ---------------------------------------------------------------------------
 
 
-def test_it_closes_after_a_while_without_a_touch(room, time):
+def test_it_closes_after_a_while_without_a_touch(room, time, gw):
     token = {"token": room.open({"new": PIN})["token"]}
     time.t += 14 * 60
     assert room.touch(token) == {}
     time.t += 14 * 60
     assert room.touch(token) == {}
-    time.t += 15 * 60
+    time.t += 14 * 60
+    room.send(said(**token))  # the page repeats this by itself
+    time.t += 60
     assert why(room.touch, token) == "locked"
 
 

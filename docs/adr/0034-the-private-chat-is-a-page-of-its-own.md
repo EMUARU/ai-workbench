@@ -10,7 +10,7 @@ The panel opens for whoever holds the owner's unlocked phone. The general agent 
 ## Decision
 
 1. **Its own page and its own server side.** `/private` shares colours and drawing code with the everyday page and nothing else: no draft, copy, search, card or notification. The laptop names the conversation; the phone cannot.
-2. **The lock is checked on the laptop.** A PIN, kept as an scrypt hash, with growing waits after five wrong ones. The fingerprint gives a secret of 32 bytes made by the phone's own key (WebAuthn `prf`), of which only the hash is kept. So no signature has to be checked and no new dependency is needed.
+2. **The lock is checked on the laptop.** A PIN, kept as an scrypt hash, with growing waits after five wrong ones. The fingerprint gives a secret of 32 bytes made by a passkey of the phone (WebAuthn `prf`), of which only the hash is kept. So no signature has to be checked and no new dependency is needed.
 3. **The pass lives in the page's memory.** Closing, reloading, a restart of the panel or 15 minutes without a touch end it.
 4. **Each visit is a new conversation.** Earlier ones can be opened, or deleted at once, because OpenClaw deletes whole conversations only.
 5. **Off until switched on** (`panel_private`). The installer switches it on with the private agent.
@@ -19,5 +19,6 @@ The panel opens for whoever holds the owner's unlocked phone. The general agent 
 
 - The first person to open the page chooses the PIN. The owner should do that right after switching it on.
 - The PIN guards the phone, not the laptop: whoever runs programs there reads the conversations anyway, and can reset it (`secretary private reset-pin`).
+- "Fingerprint" means whatever unlocks the phone: Android also takes the code of its screen lock, and the passkey may sync within the owner's Google account. Somebody who should not get in with that code is kept out by not setting up the fingerprint.
 - A phone without `prf` uses the PIN.
 - Photos, files and dictation are not in the private page yet.

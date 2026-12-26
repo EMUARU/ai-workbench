@@ -5,11 +5,11 @@ private conversation (``chat.check``), and this one can name nothing else: the l
 the conversation, and it is always one of ``private_agent``.
 
 Getting in (``panel_private``): with ``"lock"`` a PIN, or a secret that the phone gives out
-only after a fingerprint (the WebAuthn ``prf`` extension). Only hashes of both are kept, and
-wrong PINs have to wait longer and longer. What the phone gets for it is a pass that lives in
-the page's memory, so closing the page is leaving. It ends by itself after
-``panel_private_leave_min`` minutes without a touch; an answer that is still being written
-does not count as one. Restarting the panel ends every visit.
+only after a fingerprint or its own screen lock (the WebAuthn ``prf`` extension). Only
+hashes of both are kept, and wrong PINs have to wait longer and longer. What the phone gets
+for it is a pass that lives in the page's memory, so closing the page is leaving. It ends by
+itself after ``panel_private_leave_min`` minutes without a touch; an answer that is still
+being written does not count as one. Restarting the panel ends every visit.
 
 Every visit begins a new conversation, because OpenClaw can delete a whole conversation but
 not what was said before a ``/new`` (``secretary/private_chats.py``).
@@ -116,10 +116,11 @@ class Room:
             text = (Path(self.cfg.state_dir) / FILE).read_text(encoding="utf-8")
         except FileNotFoundError:
             return {"pin": None, "keys": [], "wrong": 0, "until": 0}
-        except OSError:
+        except (OSError, ValueError):
             raise ChatError("broken") from None
         try:
             data = json.loads(text)
+            bytes.fromhex(data["pin"]["salt"])
             if not (
                 isinstance(data["pin"]["salt"], str)
                 and isinstance(data["pin"]["hash"], str)
@@ -273,7 +274,8 @@ class Room:
         return replace(self.cfg, panel_chat_session=visit.key, panel_cards=False, panel_voice=False)
 
     def send(self, body: object) -> dict:
-        visit = self._visit(body)
+        # The page repeats this by itself: that is not the owner being there.
+        visit = self._visit(body, touch=False)
         return chat.send(
             self._as(visit), {k: body[k] for k in ("id", "text", "session") if k in body}
         )
