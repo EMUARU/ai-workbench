@@ -28,13 +28,13 @@
 
 ```
  Entry       phone ─┐ Tailscale (no public endpoint)
-             laptop ┴─► OpenClaw web UI, themed (daily chat)
-                        own small phone panel, Apr–Jun 2027: quota, approvals, tasks, settings
+             laptop ┴─► own small phone panel: chat, tasks, quota
+                        OpenClaw web UI on the computer (same conversation)
                                  │
  Boss layer  this repo: router · quota ledger · delivery evidence · private/general split
  (ours)                 secretary · self-healing doctor
                                  │
- Execution   OpenClaw (runtime, memory, subagents)     Orca (coding agents: Claude Code, Codex…)
+ Execution   OpenClaw (runtime, memory, subagents)     Claude Code, Codex (Orca: trial in Feb)
                                  │
  Models      subscriptions: ChatGPT Plus (incl. Codex) · Claude Pro · Muse (manual)
              paid lane: off by default, owner switch, monthly cap
@@ -46,21 +46,22 @@ We build only the boss layer. The runtime and the coding workspace are existing 
 
 | When | What |
 | --- | --- |
-| Jan 2027 | Read-only study of which vendor quotas can be read; one real task verified end to end; cloud trial |
-| Feb–Mar | Router on every chat turn (OpenClaw hook); privacy isolation tests; four weeks of real use |
-| Apr–Jun | The owner's phone panel; public release only with evidence of value; Q2 review (including whether to build a full custom chat UI) |
+| Done in Dec 2026 | Study of readable quotas; router per chat turn; phone panel with chat; one real task delivered with evidence |
+| Jan 2027 | Cards, memory and skill checks in real use; the list takes over from the reports; second verified task; first count of on-time delivery; failure drills; cloud trial |
+| Feb–Mar | Orca trial; at least four weeks of real use; the eight-week check on 18 Feb |
+| Apr–Jun | Public release only with evidence of value; Q2 review (runtime, and whether the panel also replaces the page on the computer) |
 
-**Stop rules** ([ADR 0017](docs/adr/0017-zero-based-2027-strategy.md)): if two vendors still give no reliable quota data after January, routing becomes advice only. After eight weeks, stop expanding unless at least ten comparable tasks beat a single-vendor baseline. If a vendor ships cross-vendor routing or a quota API, adopt it instead of ours.
+**Stop rules** ([ADR 0017](docs/adr/0017-zero-based-2027-strategy.md)): if two vendors give no reliable quota data, routing becomes advice only (automatic, measured over three days). After eight weeks, stop expanding unless at least ten comparable tasks beat a single-vendor baseline. If a vendor ships cross-vendor routing or a quota API, adopt it instead of ours.
 
 ## Verified and not verified
 
 | Verified | Not verified yet |
 | --- | --- |
-| 487 unit tests pass in CI; no test calls a real model | A task handed over from the phone and delivered with evidence, end to end: no recorded run yet |
-| Private and general agents run on the laptop; the leak audit reports 0 errors | That a general chat really cannot read private memory (acceptance test #48) |
-| Claude usage is readable through the Claude Code CLI | Muse usage (the vendor rejects the read) |
-| ChatGPT refused 0% of the legal eval prompts | The router on every chat turn with real subscriptions ([tested with fake models](docs/router-per-turn.md), off by default) |
-| The secretary and the doctor run on the laptop; two built-ins that failed real tests were replaced (web push → ntfy, `openclaw doctor --fix` → our doctor) | Orca on native Windows; the cloud trial; each vendor's terms for automatic dispatch |
+| More than 1,900 unit tests; no test calls a real model | The share of tasks delivered on time: one real delivery (2026-12-22, checked by tests, accepted by the owner in the project chat) is not a rate. A task handed over from the phone all the way to delivery: no recorded run yet |
+| Private and general agents run on the laptop; the leak audit reports 0 errors | That a general chat cannot read private transcripts (#48); searching private memory was tested on the laptop and finds nothing |
+| ChatGPT and Claude allowance was read in 97% of the rounds in the three days to 2026-12-25; it depends on the Claude sign-in working | Muse allowance (no number in the last three days checked) |
+| ChatGPT refused 0% of the legal eval prompts | What the [per-turn router](docs/router-per-turn.md) saves: it runs on the laptop since 2026-12-24, with too little use to say, and the owner's main chat keeps its hand-picked model |
+| The secretary and the doctor run on the laptop; built-ins that failed real tests were replaced (web push → ntfy, `openclaw doctor --fix` → our doctor) | Recovery when something breaks in the middle of a task; the panel on a real phone; Orca on native Windows; the cloud trial; each vendor's terms for automatic dispatch |
 
 ## What is in here
 
@@ -73,14 +74,16 @@ We build only the boss layer. The runtime and the coding workspace are existing 
 | Private / general memory | [`src/ai_workbench/scopes/`](src/ai_workbench/scopes/) | Two OpenClaw agents and a leak audit ([docs](docs/private-general.md)) |
 | Secretary | [`src/ai_workbench/secretary/`](src/ai_workbench/secretary/) | Morning brief, zero-cost check-ins, commitments, pre-approved rules, phone push via ntfy ([docs](docs/secretary.md)) |
 | Self-healing doctor | [`src/ai_workbench/doctor/`](src/ai_workbench/doctor/) | Health checks every 5 minutes, tiered repair, asks the owner only for the step it cannot do ([docs](docs/self-healing.md)) |
-| Team mode | [`skills/team-mode/`](skills/team-mode/SKILL.md) | Lead, builder, reviewer from another vendor, tests as the judge; becomes glue around Orca after a laptop trial |
+| Team mode | [`skills/team-mode/`](skills/team-mode/SKILL.md) | Lead, builder, reviewer from another vendor, tests as the judge; not in use; waits for the Orca trial |
+| Phone panel | [`src/ai_workbench/panel/`](src/ai_workbench/panel/) | The owner's window on the phone: chat, dictation, photos and files, the task list, quota ([docs](docs/panel.md)) |
+| Memory | [`plugins/facts/`](plugins/facts/) | One line per fact, only the few that fit a message ([docs](docs/facts.md)) |
 | Config templates | [`config/templates/`](config/templates/) | Example settings; real values live in a private repository |
 
-Decisions are in [`docs/adr/`](docs/adr/) (start with the four listed at the top). Plans we dropped, and why, are listed there too; old plans are kept in [`docs/archive/`](docs/archive/).
+Decisions are in [`docs/adr/`](docs/adr/) (start with the five listed at the top). Plans we dropped, and why, are listed there too; old plans are kept in [`docs/archive/`](docs/archive/).
 
 ## Engineering practice
 
-- **Issue → branch → PR → CI → review by a different vendor's model → squash merge → SemVer release** ([CONTRIBUTING](CONTRIBUTING.md), [ADR 0005](docs/adr/0005-cross-model-review.md)). Each PR states what was verified, with the test or command, and what still is not.
+- **Issue → branch → PR → CI → review by another vendor's model (a second, independent Claude for Claude's work when GPT's allowance is short) → squash merge → SemVer release** ([CONTRIBUTING](CONTRIBUTING.md), [ADR 0005](docs/adr/0005-cross-model-review.md)). Each PR states what was verified, with the test or command, and what still is not.
 - **Roles**: the owner is the Product Owner (what, priority, budget, acceptance); the model team decides how ([process](docs/process.md)).
 - **CI**: ruff lint and format (including Bandit-style security rules), pytest with a coverage floor, gitleaks, a skill security scan, a PowerShell encoding check, a personal-data check, and a supply-chain job (pip-audit, CycloneDX SBOM). Third-party actions are pinned to commit SHAs.
 - **Outside baseline**: the process is checked against Japan Digital Agency's AI-driven development guidebook v1.0, section by section ([mapping](docs/dg-guidebook-mapping.md), [ADR 0015](docs/adr/0015-digital-agency-guide-as-process-baseline.md)).

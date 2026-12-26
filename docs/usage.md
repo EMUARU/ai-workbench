@@ -38,7 +38,7 @@ Claude Code 的存取憑證約 8 小時到期。OpenClaw 只拿來讀用量，�
 
 其他三家沒有公布到期日：OpenClaw 的 ChatGPT 登入和 Codex 會自己換新；Muse 沒有寫能撐多久。所以祕書每小時讀用量時順便檢查，原本正常的登入連續 3 次檢查失敗，就每天推播提醒一次（`state_dir/sign-ins.json`）。網路斷線、逾時不算失敗。
 
-不論哪種，跨家分派規則（`python -m ai_workbench.router`，`docs/router.md`）在 Claude 每週讀數超過 24 小時、已過重置時間或不明時，都**不會自動派工給 Claude**。
+不論哪種，跨家分派規則（`python -m ai_workbench.router`，`docs/router.md`）在 Claude 每週讀數超過 1 小時、已過重置時間或不明時，都**不會自動派工給 Claude**。
 
 ## 已驗證與未驗證
 

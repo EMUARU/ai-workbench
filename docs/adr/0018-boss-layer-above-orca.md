@@ -1,6 +1,7 @@
 # 0018. Be the owner's boss layer above Orca, not a rebuild of it
 
 - Status: Accepted (2026-12-19; the owner chose this option on a decision card)
+- Not started: the laptop trial of Orca and the bot week (see Update)
 - Refines: [0014](0014-vendor-native-first.md) (team mode), [0017](0017-zero-based-2027-strategy.md) (roadmap: team mode, phone panel)
 
 ## Context
@@ -41,3 +42,11 @@ The owner chose between two ways of going beyond Orca: rebuild an Orca-like work
 - The ADR 0017 headline and runtime (OpenClaw) do not change.
 - Unverified: native Windows use, how Orca reads Codex usage, whether Relay is end-to-end encrypted, and whether repository hooks run inside Orca worktrees. The laptop trial checks these.
 - The cross-vendor review of this decision (ADR 0005) is still pending.
+
+## Update (2026-12-26)
+
+- **Orca is not installed.** Claude Code and Codex have done the coding directly. The architecture pictures show Orca as planned, not running.
+- **Deferred to February**, or earlier when two coding tasks have to run side by side on the laptop. The bot week waits until the reports have become list entries (0026); a comparison with something that is being replaced says nothing.
+- Going beyond Orca (point 2) is still the measure. Partly there: the chat model is chosen by quota per turn; outward actions are blocked in code for coding agents and the prep agent, but only by instruction for the chief; memory is separate. Follow-ups and interruptions are not counted yet.
+- Rewriting `skills/team-mode` (#80) waits with it. The skill is not in use.
+- The cross-vendor review noted as pending was never done. It is done before the Orca trial starts (#80).

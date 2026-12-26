@@ -28,4 +28,10 @@ Every window comparison we planned counts engineering results: the Orca bot tria
 - The owner does almost nothing extra: one monthly question and the final choice. The team writes the log readers.
 - A trial week cannot prove research quality on its own; R1 needs 10 seeded questions per window, run by the team, not the owner.
 - Unverified: whether each window's logs show open time, the preceding notification and the first message (OpenClaw yes in principle; Orca and vendor apps unknown). Where a window has no such log, its opens are recorded as unknown, not guessed. The 15-minute window and the progress-question patterns are defaults to calibrate on real logs.
-- Cross-vendor review (ADR 0005) pending.
+- Cross-vendor review (ADR 0005): the decision answers GPT's two reviews of 2026-12-20; the final text was not reviewed again.
+
+## Update (2026-12-26)
+
+- **Point 5 is done.** One question, same GPT model, both windows (2026-12-23). The owner left the pick to the team on 12-25: Hermes' answer was slightly better, and took twice as long (215 s against 105 s). One question run through Hermes' Codex mode does not show its memory or tools, and none of the three groups in point 3 was measured. So OpenClaw stays and there are no further Hermes tests until 0017 point 5 applies.
+- Point 3 was not applied to the phone panel, which came in December: the owner asked for it, so there was no comparison to win. The voluntary-open count still applies to it.
+- **Nothing counts weekly chats and corrections yet**, so the four-week trend (C2) has no input. Without it the first comparison cannot be made before February.

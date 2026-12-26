@@ -25,3 +25,8 @@ The repository read as a collection of tools and plans: a router, a ledger, a se
 - Every new feature has to name which of the three values it serves and how the metric would show it.
 - "Product" does not mean a public launch. A public release still needs the evidence 0017 asks for.
 - Unverified: whether anyone other than the owner has this problem badly enough to want the product. No user research has been done.
+
+## Update (2026-12-26)
+
+- The owner's requirement: 「讓別人安裝好安裝檔和簡單帳號設定看客製化就要能用到完整功能」. Someone else must get every feature from an installer, a simple account setup and their own choices.
+- This keeps point 7: one install serves one person, with that person's own subscriptions. We still host nothing for others. What changes is that "built for one person's setup" no longer allows anything tied to the first owner's laptop. The installer's design gets its own record.
