@@ -1,6 +1,6 @@
 # 0013. Reliability before UI breadth; primary metric is on-time delivery with evidence
 
-- Status: Accepted (2026-12-13). The Hermes Agent plan (preview and February A/B) was cancelled by [0017](0017-zero-based-2027-strategy.md); the metric and the reliability-first order still stand.
+- Status: Accepted (2026-12-13). The Hermes Agent plan (preview and February A/B) was cancelled by [0017](0017-zero-based-2027-strategy.md); the metric still stands. The order was followed until 2026-12-25; then the owner asked for the phone panel, and it was built ahead of the remaining drills.
 - Amends: [0012](0012-own-ui-and-north-star.md) (metric and first-slice order)
 
 ## Context
@@ -23,3 +23,10 @@ An outside review (Codex, 2026-12-13) and our own audit found that none of the G
 ## Amendment (2026-12-13)
 
 The owner approved splitting the Hermes Agent check (#62) into two stages. Stage 1 (12/14–16) is the zero-quota desk check above, plus which quota a subscription login bills. Stage 2 runs in December only if stage 1 shows no extra cost: one non-private MLAS request given in a single sentence from the phone, recording how many follow-ups the owner needed and the actual cost. If Hermes needs a paid API key, stage 2 is skipped. Stage 2 is a small usefulness probe, not the A/B; the formal comparison against OpenClaw stays in February and still does not overlap the cloud trial.
+
+## Update (2026-12-26)
+
+- Done from the list: the task record's core (`secretary work`), the outbox (#58), and one real delivery on 2026-12-22: tests run by our gate, accepted by the owner.
+- **Not done: the metric itself.** The records it needs exist, but nothing adds them up. One real delivery is not a rate.
+- **Not done: the failure drills** (#16 in the private repo, stage 2 of the [phone hand-off](../acceptance/phone-handoff-e2e.md)).
+- "Codex implements, Claude reviews" is no longer how we work. Either may write; 0005 says who reviews.

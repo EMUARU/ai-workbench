@@ -2,6 +2,7 @@
 
 - Status: Accepted (2026-12-18; team decision under the owner's 48-hour rule, design meeting notes in [docs/meetings/2026-12-18-vendor-personal-agents.md](../meetings/2026-12-18-vendor-personal-agents.md))
 - Refines: [0012](0012-own-ui-and-north-star.md) (share metric), [0014](0014-vendor-native-first.md) (secretary scope, ledger)
+- Amended by: [0017](0017-zero-based-2027-strategy.md) (headline; no Hermes A/B, point 7), [0025](0025-chat-inside-the-phone-panel.md) (point 4: dictation and reading aloud are in the panel)
 
 ## Context
 
@@ -50,3 +51,8 @@ None of them dispatches across vendors, keeps a private/general boundary that th
 - Hermes 1.0 (secondary): https://magica.com/news/nous-research-hermes-agent-1-desktop-web-cloud · https://ai-tldr.dev/releases/nousresearch-hermes-agent-v1-0-0/
 - ChatGPT plan in other apps (official): https://help.openai.com/en/articles/20001542-using-your-chatgpt-plan-in-other-apps-and-sites
 - Open-source survey (secondary): https://upsy.ai/guides/open-source-personal-ai-assistant · zeroapi: https://github.com/dorukardahan/zeroapi
+
+## Update (2026-12-26)
+
+- Mail and calendar entries on the owner's list (0026 point 6) do not break point 1: they show what waits for the owner. Booking, buying and calling stay out.
+- **The monthly value test (point 5) and the weekly drain question (point 2) have no home**: nothing counts them. January 2027 is the first month that counts. They join the repeating entries named in 0014.

@@ -1,6 +1,6 @@
 # 0001. Use OpenClaw as the single chat window
 
-- Status: Accepted (2026-12-10). Confirmed by [0017](0017-zero-based-2027-strategy.md): OpenClaw stays the runtime and the daily chat window (themed); Hermes is deferred.
+- Status: Accepted (2026-12-10). Confirmed by [0017](0017-zero-based-2027-strategy.md): OpenClaw stays the runtime. Since [0025](0025-chat-inside-the-phone-panel.md) the owner can also chat in our phone panel, which shows the same OpenClaw conversation. Hermes was compared once and not adopted ([0021](0021-compare-windows-on-chat-research-and-use.md)).
 
 ## Context
 

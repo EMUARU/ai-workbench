@@ -15,7 +15,8 @@ Decides *how*: design, branching, tools, tests. Does not ask the PO technical qu
 3. **Build.** One branch and one PR per story (`Closes #n`). Tests for every
    acceptance criterion; docs list what is verified and what is not.
 4. **Review.** A reviewer other than the author checks for correctness bugs; a
-   different model family when available. Findings are fixed with a test each.
+   different model family first, a second independent Claude when that one's allowance is
+   short (ADR 0005). Findings are fixed with a test each.
 5. **CI** (lint, tests, secret scan, skill scan, personal-data scan) must be green.
    The team squash-merges under the PO's standing approval.
 6. **Acceptance** (label `po-accept`). The PO checks the acceptance criteria against

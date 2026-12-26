@@ -1,6 +1,6 @@
 # 0003. Unknown quota never means "go"
 
-- Status: Accepted (2026-12-11)
+- Status: Accepted (2026-12-11). Narrowed by [0010](0010-pace-strong-quota.md) for the owner's own requests; [0022](0022-measure-readability-and-advise.md) adds what happens when two vendors cannot be read.
 
 ## Context
 
@@ -8,7 +8,7 @@ Claude Pro's weekly quota ran out three days early once. Quota readings come fro
 
 ## Decision
 
-Automatic dispatch to a provider happens only on a **known, fresh** weekly reading under the stop threshold (default 70%). Missing, unverified, malformed, stale (over 24 hours) or past-reset readings all count as unknown, and unknown means: do not dispatch, tell the owner why. Claude and Muse stay manual until verified. A ledger records missing values as blank and unchecked ones as `unverified`, never as zero.
+Automatic dispatch to a provider happens only on a **known, fresh** weekly reading under the stop threshold (default 70%). Missing, unverified, malformed, stale (over 1 hour, `stale_hours`; 24 hours at first) or past-reset readings all count as unknown, and unknown means: do not dispatch, tell the owner why. Claude and Muse stay manual until verified. A ledger records missing values as blank and unchecked ones as `unverified`, never as zero.
 
 ## Consequences
 

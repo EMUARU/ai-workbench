@@ -2,7 +2,7 @@
 
 - Status: Accepted (2026-12-18; owner approved the strategy, design meeting notes in [docs/meetings/2026-12-18-vendor-native-first.md](../meetings/2026-12-18-vendor-native-first.md))
 - Refines: [0002](0002-self-build-only-three-things.md) (scope of the three self-built parts)
-- Refined by: [0016](0016-vendor-personal-agents-are-peers.md) (secretary scope, ledger), [0018](0018-boss-layer-above-orca.md) (team mode)
+- Refined by: [0016](0016-vendor-personal-agents-are-peers.md) (secretary scope, ledger), [0018](0018-boss-layer-above-orca.md) (team mode), [0029](0029-agents-and-skills.md) (point 6: skills)
 
 ## Context
 
@@ -39,3 +39,9 @@ The owner asked for the strongest current AI development tools to be compared wi
 - OpenUsage: https://github.com/robinebers/openusage
 - Grok Build: https://startupfortune.com/cursor-is-now-grok-build-as-spacex-folds-its-coding-app-into-grok/
 - Antigravity terms: https://infoworld.com/article/4255695/google-limits-antigravity-bans-to-the-coding-tool-spells-out-banned-agent-setups.html
+
+## Update (2026-12-26)
+
+- Point 4 is finished (#79): Claude and ChatGPT are read their vendors' own way. Muse gave no number in any of the last three days' readings.
+- Point 5: the scheduled reports run on ChatGPT and fall back to Claude when it is used up ([0031](0031-one-agent-whoever-answers.md)).
+- **The weekly check of vendor terms and changelogs was never built.** It was given to the weekly review, which does not contain it and is about to end (0026). It becomes a repeating entry on the team's side of the list.
