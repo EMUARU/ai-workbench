@@ -189,6 +189,40 @@ class Reviews:
         )
         return _block(reason) | {"findings": shown}
 
+    def install(self, source: Path, root: Path, name: str = "") -> tuple[Path, Path | None]:
+        """Put a skill that was read into `root`: (where it is, where the older one went).
+
+        The way in where OpenClaw's own check cannot run (Windows, docs/skills.md). It asks the
+        same question; what goes in is the copy that was compared with the record."""
+        source, name = source.resolve(), safe_name(name or source.resolve().name)
+        if not source.is_dir() or not has_skill_file([p.name for p in source.iterdir()]):
+            raise ReviewError("there is no SKILL.md directly in that folder")
+        if not root.parent.is_dir() or root.resolve().is_relative_to(self.home.resolve()):
+            raise ReviewError(f"not a skills folder of OpenClaw: {root}")
+        request = {"targetType": "skill", "targetName": name, "sourcePath": str(source)}
+        answer = self.answer(request | {"protocolVersion": 1})
+        if answer["decision"] != "allow":
+            raise ReviewError(answer["reason"])
+        root.mkdir(exist_ok=True)
+        # OpenClaw passes over dot folders, so it never sees half a skill.
+        new, target, old = root / f".new-{name}-{os.getpid()}", root / name, None
+        shutil.rmtree(new, ignore_errors=True)
+        try:
+            shutil.copytree(source, new, symlinks=True)
+            sha = digest(new)
+            if not self.find(name, sha):
+                raise ReviewError("the skill changed while it was copied")
+            if is_link(target):
+                raise ReviewError(f"{target} leads elsewhere; remove it first")
+            if target.exists():
+                if digest(target) == sha:
+                    return target, None
+                old = self.move_out(target)
+            new.rename(target)
+        finally:
+            shutil.rmtree(new, ignore_errors=True)
+        return target, old
+
     def check(self, roots: list[Path]) -> list[tuple[str, Path]]:
         """Installed skills that nobody read, or that changed after they were read.
 

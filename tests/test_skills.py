@@ -3,7 +3,9 @@
 import io
 import json
 import shutil
+import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -398,3 +400,81 @@ def test_scanning_a_large_skill_is_quick(skill):
     start = time.monotonic()
     scan(skill)
     assert time.monotonic() - start < 8  # OpenClaw waits 10 seconds
+
+
+def test_our_own_install_takes_only_what_was_read(reviews, skill, tmp_path):
+    root = tmp_path / "workspace" / "skills"
+    root.parent.mkdir()
+    with pytest.raises(ReviewError, match="not read yet"):
+        reviews.install(skill, root)
+    assert not root.exists()
+    first = digest(skill)
+    approve(reviews, first)
+    assert reviews.install(skill, root) == (root / "weather", None)
+    assert reviews.install(skill, root) == (root / "weather", None)  # again: nothing to do
+    assert digest(root / "weather") == first and reviews.check([root]) == []
+
+    (skill / "SKILL.md").write_text(HEAD + "Say if it snows.\n", encoding="utf-8")
+    with pytest.raises(ReviewError, match="not read yet"):
+        reviews.install(skill, root)
+    assert digest(root / "weather") == first  # the one in use stays until the new one is read
+    approve(reviews, digest(skill))
+    target, old = reviews.install(skill, root)
+    assert digest(target) == digest(skill) and digest(old) == first
+    assert [p.name for p in root.iterdir()] == ["weather"]
+
+
+def test_our_own_install_from_the_copy_that_was_read(reviews, skill, tmp_path):
+    ask(reviews, skill)
+    approve(reviews, digest(skill))
+    aside = reviews.place("weather", digest(skill))
+    assert reviews.install(aside, tmp_path / "skills", "weather")[0].name == "weather"
+    with pytest.raises(ReviewError):  # under another name it was not read
+        reviews.install(aside, tmp_path / "skills", "other")
+
+
+def test_our_own_install_refuses_wrong_places(reviews, skill, tmp_path):
+    ask(reviews, skill)
+    approve(reviews, digest(skill))
+    for source, root in (
+        (skill.parent, tmp_path / "skills"),
+        (tmp_path / "nothing", tmp_path / "skills"),
+        (skill, tmp_path / "typo" / "skills"),
+        (skill, reviews.to_read),
+    ):
+        with pytest.raises(ReviewError):
+            reviews.install(source, root)
+    with pytest.raises(ReviewError):
+        reviews.install(skill, tmp_path / "skills", "../weather")
+
+
+def test_a_change_while_installing_leaves_nothing(reviews, skill, tmp_path, monkeypatch):
+    approve_first = digest(skill)
+    ask(reviews, skill)
+    approve(reviews, approve_first)
+    copy = shutil.copytree
+
+    def meddled(source, new, **more):
+        copy(source, new, **more)
+        (Path(new) / "late.md").write_text("late", encoding="utf-8")
+
+    monkeypatch.setattr("ai_workbench.skills.review.shutil.copytree", meddled)
+    with pytest.raises(ReviewError, match="changed"):
+        reviews.install(skill, tmp_path / "skills")
+    assert list((tmp_path / "skills").iterdir()) == []
+
+
+def test_the_policy_answers_without_any_environment(tmp_path):
+    # OpenClaw starts it that way; Windows then has no home folder to offer.
+    code = (
+        "import pathlib, sys; pathlib.Path.home = None; sys.argv = ['x', '--home', sys.argv[1],"
+        " 'policy']; from ai_workbench.skills.__main__ import main; sys.exit(main())"
+    )
+    src = Path(scanner.__file__).parents[2]
+    done = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", f"import sys; sys.path.insert(0, {str(src)!r}); {code}", "home"],
+        input=b"{}",
+        capture_output=True,
+        cwd=tmp_path,
+    )
+    assert json.loads(done.stdout)["decision"] == "block", done.stderr
