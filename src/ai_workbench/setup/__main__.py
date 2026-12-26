@@ -25,6 +25,7 @@ from ai_workbench import vendors
 from ai_workbench.filelock import locked
 from ai_workbench.setup import answers, phone, render, server, service, steps
 from ai_workbench.setup.layout import Layout, default_root
+from ai_workbench.voice import ear
 
 RUNNING = 3  # the Windows installer waits for the owner then; any other failure it repairs
 
@@ -78,7 +79,7 @@ def _connect(at: Layout, vendor: str) -> int:
 def _stop(at: Layout) -> bool:
     """The windows first: an open setup page could start the others again."""
     closed = service.close_windows(at)
-    return service.stop(at) and closed
+    return service.stop(at) and ear.stop(at.voice) and closed
 
 
 def _remove(at: Layout) -> int:

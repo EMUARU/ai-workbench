@@ -6,6 +6,7 @@ on:
   pull_request:
     paths:
       - "src/ai_workbench/setup/**"
+      - "src/ai_workbench/voice/**"
       - "plugins/**"
       - "installer/**"
       - "scripts/build_installer.py"
@@ -38,19 +39,28 @@ jobs:
       # like the real thing: from a wheel, in a Python of its own, in a folder with a space
       # and letters that are not ASCII
       - run: python -m pip wheel --no-deps -w dist .
-      - name: Install, run again, change, remove (Linux)
+      - name: Install, run again, change, dictate, remove (Linux)
         if: runner.os == 'Linux'
         run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q espeak-ng
+          espeak-ng -v cmn -s 140 -w speech.wav "明天早上九點提醒我開會"
           python -m venv --copies "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install dist/*.whl
-          "$RUNNER_TEMP/venv/bin/python" scripts/e2e_setup.py "$RUNNER_TEMP/工作 台"
-      - name: Install, run again, change, remove (Windows)
+          "$RUNNER_TEMP/venv/bin/python" scripts/e2e_setup.py "$RUNNER_TEMP/工作 台" --speech speech.wav
+      - name: Install, run again, change, dictate, remove (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
+          # there is no Chinese voice on this Windows; that words come out is what counts here
+          Add-Type -AssemblyName System.Speech
+          $voice = New-Object System.Speech.Synthesis.SpeechSynthesizer
+          $voice.SetOutputToWaveFile("$PWD\speech.wav")
+          $voice.Speak('Please remind me about the meeting tomorrow morning at nine')
+          $voice.Dispose()
           python -m venv "$env:RUNNER_TEMP\venv"
           & "$env:RUNNER_TEMP\venv\Scripts\python.exe" -m pip install (Get-Item dist\*.whl)
-          & "$env:RUNNER_TEMP\venv\Scripts\python.exe" scripts/e2e_setup.py "$env:RUNNER_TEMP\工作 台"
+          & "$env:RUNNER_TEMP\venv\Scripts\python.exe" scripts/e2e_setup.py "$env:RUNNER_TEMP\工作 台" --speech speech.wav
           exit $LASTEXITCODE
       - name: Logs
         if: failure()

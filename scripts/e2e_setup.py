@@ -3,9 +3,12 @@
 For a throw-away computer (CI, a container): it downloads Node, OpenClaw and Claude Code and
 registers programs that start by themselves. Nothing is signed in and no model is called.
 
-    python scripts/e2e_setup.py ROOT [--stay]     (run with the Python that has ai-workbench)
+    python scripts/e2e_setup.py ROOT [--stay] [--speech FILE.wav]
 
---stay leaves it installed and running.
+Run it with the Python that has ai-workbench.
+
+--stay leaves it installed and running. --speech also installs dictation (about 2 GB) and has
+it write down that recording.
 """
 
 from __future__ import annotations
@@ -16,11 +19,13 @@ import subprocess
 import sys
 import time
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
 
 from ai_workbench.setup.__main__ import main as setup
 from ai_workbench.setup.layout import Layout
 from ai_workbench.setup.service import running
+from ai_workbench.voice import ear
 
 GIVEN = {
     "chatgpt": True,
@@ -61,6 +66,24 @@ child = service._Child(
 child.start()
 os._exit(1)
 """
+
+
+def dictation(at: Layout, apply: Callable[..., int], recording: str) -> None:
+    """The command OpenClaw was given, with a real recording and the real model."""
+    check("dictation is installed", apply(voice=True) > 0)
+    check("nothing to do after that", apply(voice=True) == 0)
+    media = json.loads(at.openclaw_json.read_text("utf-8"))["tools"]["media"]
+    model = media["models"][0]
+    cmd = [model["command"], *model["args"]]
+    cmd[-1] = str(Path(recording).resolve())
+    for turn in ("the first time", "again"):
+        start = time.monotonic()
+        res = subprocess.run(cmd, capture_output=True, timeout=model["timeoutSeconds"])  # noqa: S603
+        text = res.stdout.decode("utf-8").strip()
+        took = f"{time.monotonic() - start:.0f} s"
+        print(f"     heard {turn} in {took}: {text} {res.stderr.decode('utf-8', 'replace')[-300:]}")
+        check(f"dictation wrote words down {turn}", res.returncode == 0 and len(text) > 3)
+    check("it stays ready", ear.call(at.voice, {"ping": True}) is not None)
 
 
 def main() -> None:
@@ -131,10 +154,13 @@ def main() -> None:
     check("what we start ends when we are killed", not late.exists())
 
     check("somebody else's OpenClaw is untouched", tree(theirs) == before)
+    if "--speech" in sys.argv:
+        dictation(at, apply, sys.argv[sys.argv.index("--speech") + 1])
     if "--stay" in sys.argv:
         return
     check("remove works", setup(["--root", str(at.root), "remove"]) == 0)
     check("nothing runs any more", not running(at))
+    check("dictation ended too", ear.call(at.voice, {"ping": True}) is None)
     check("the settings stay", at.secretary_toml.is_file())
 
 
