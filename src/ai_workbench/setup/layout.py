@@ -13,6 +13,13 @@ APP_NAME = "AI Workbench 設定"  # what the Start menu says; doctor sends peopl
 FORBIDDEN = '%"!^&<>|$`\n\r'  # cmd.exe, sh or OpenClaw's settings would read these as code
 
 
+def console_python() -> str:
+    """The setup page runs without a window (pythonw). What it writes down is for programs
+    whose words somebody reads, and a sign-in needs a window."""
+    exe = sys.executable
+    return exe[: -len("pythonw.exe")] + "python.exe" if exe.lower().endswith("pythonw.exe") else exe
+
+
 def default_root() -> Path:
     if WINDOWS:
         return Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData/Local", "AIWorkbench")
