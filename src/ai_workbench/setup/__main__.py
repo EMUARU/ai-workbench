@@ -1,6 +1,6 @@
 """``python -m ai_workbench.setup``: install, change and remove (docs/setup.md).
 
-wizard [--no-browser]    the setup page in the browser
+wizard [--no-browser] [--port N]   the setup page in the browser
 apply [--answers FILE]   do everything that is not done yet; FILE: {"claude": true, ...}
 questions                every question with its default, as JSON
 connect chatgpt|claude|phone|github   the vendor's own sign-in, in this window
@@ -28,6 +28,19 @@ from ai_workbench.setup.layout import Layout, default_root
 from ai_workbench.voice import ear
 
 RUNNING = 3  # the Windows installer waits for the owner then; any other failure it repairs
+
+
+PAGE_PORT = 8766  # for a computer without a screen, so that the ssh line can be typed ahead
+
+
+def _elsewhere(url: str) -> None:
+    port = url.rsplit(":", 1)[1].split("/")[0]
+    print(
+        f"設定頁：{url}\n\n這台電腦沒有螢幕的話，在你自己的電腦上執行下面這行，"
+        f"留著它，再用瀏覽器打開上面的網址：\n"
+        f"  ssh -L {port}:127.0.0.1:{port} <這台電腦>\n\n設定完按 Ctrl+C 結束，背景程式會繼續跑。",
+        flush=True,
+    )
 
 
 def _apply(at: Layout, given: dict) -> int:
@@ -107,7 +120,9 @@ def main(argv: list[str] | None = None) -> int:
     sub = p.add_subparsers(dest="command", required=True)
     sub.add_parser("apply").add_argument("--answers", type=Path)
     sub.add_parser("questions")
-    sub.add_parser("wizard").add_argument("--no-browser", action="store_true")
+    page = sub.add_parser("wizard")
+    page.add_argument("--no-browser", action="store_true")
+    page.add_argument("--port", type=int, default=0, help="0: any that is free")
     sub.add_parser("connect").add_argument(
         "vendor", choices=["chatgpt", "claude", "phone", "github"]
     )
@@ -127,8 +142,10 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(rows, ensure_ascii=False, indent=1))
             return 0
         if args.command == "wizard":
-            see = print if args.no_browser else webbrowser.open
-            server.wizard(at, see)
+            see, port = webbrowser.open, args.port
+            if args.no_browser or not server.has_screen():
+                see, port = _elsewhere, port or PAGE_PORT
+            server.wizard(at, see, port=port)
             return 0
         if args.command == "connect":
             with service.window(at):

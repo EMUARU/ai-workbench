@@ -78,7 +78,7 @@ QUESTIONS = (
     Question("push", "phone", "推播到手機", False, "只送短標題，內容留在這台電腦",
              "手機裝免費的 ntfy App"),
     Question("voice", "phone", "用說的（聽寫）", False,
-             "在小窗按麥克風說話。聲音不離開這台電腦；沒有 NVIDIA 顯示卡也能用，但比較慢",
+             "在小窗按麥克風說話。聲音不離開這台電腦；沒有 NVIDIA 顯示卡也能用，但一句話要等十幾秒",
              "下載約 2 GB"),
     Question("reports", "proactive", "晨報、晚間收尾、週回顧", False, "",
              "每天用 2 次模型回合，週日 3 次"),

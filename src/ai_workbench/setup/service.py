@@ -10,6 +10,7 @@ twice is harmless, and it stops when a file asks it to, which works the same eve
 from __future__ import annotations
 
 import contextlib
+import getpass
 import os
 import subprocess
 import sys
@@ -353,6 +354,26 @@ def set_autostart(at: Layout, python: str) -> None:
     _unit_file().write_text(_unit(at, python), encoding="utf-8")
     if not (_systemctl("daemon-reload") and _systemctl("enable", UNIT)):
         raise OSError("systemctl --user enable")
+    screen = os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
+    # a server: nobody signs in, and what a user runs ends when their ssh does
+    if not screen and not _lingers() and _linger("enable"):
+        _linger_file().touch()
+
+
+def _lingers() -> bool:
+    return Path("/var/lib/systemd/linger", getpass.getuser()).exists()
+
+
+def _linger(what: str) -> bool:
+    with contextlib.suppress(OSError):
+        cmd = ["loginctl", "--no-ask-password", f"{what}-linger"]
+        return subprocess.run(cmd, capture_output=True, check=False).returncode == 0  # noqa: S603
+    return False
+
+
+def _linger_file() -> Path:
+    """There when we turned it on, so that removing us turns it off again."""
+    return _unit_file().with_suffix(".linger")
 
 
 def clear_autostart() -> None:
@@ -368,3 +389,5 @@ def clear_autostart() -> None:
     if _unit_file().is_file():
         _systemctl("disable", UNIT)
         _unit_file().unlink()
+    if _linger_file().is_file() and _linger("disable"):
+        _linger_file().unlink()

@@ -883,3 +883,31 @@ def test_one_ear_that_leaves_when_asked(tmp_path):
     assert "error" in ear.call(tmp_path, {"path": str(tmp_path / "bad.wav")})
     assert first.poll() is None
     assert ear.stop(tmp_path) and first.wait(20) == 0
+
+
+# --- Linux --------------------------------------------------------------------------------
+
+
+def test_the_released_linux_installer_knows_its_wheel(tmp_path):
+    wheel = tmp_path / "ai_workbench-9.8.7-py3-none-any.whl"
+    wheel.write_bytes(b"wheel")
+    out = tmp_path / "install.sh"
+    script = Path(__file__).parents[1] / "scripts" / "linux_installer.py"
+    subprocess.run([sys.executable, str(script), str(wheel), str(out)], check=True)
+    text = out.read_text("utf-8")
+    assert '\nVERSION="9.8.7"' in text
+    assert f'\nSHA256="{hashlib.sha256(b"wheel").hexdigest()}"' in text
+
+
+def test_without_a_screen_the_page_says_how_to_reach_it(tmp_path, monkeypatch, capsys):
+    asked = {}
+    monkeypatch.setattr(server, "has_screen", lambda: False)
+
+    def wizard(at, see, port):
+        asked["port"] = port
+        see(f"http://127.0.0.1:{port}/#ticket")
+
+    monkeypatch.setattr(server, "wizard", wizard)
+    assert cli.main(["--root", str(tmp_path), "wizard"]) == 0
+    said = capsys.readouterr().out
+    assert asked == {"port": 8766} and "ssh -L 8766:127.0.0.1:8766" in said and "#ticket" in said

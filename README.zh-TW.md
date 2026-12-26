@@ -41,6 +41,15 @@
 
 只自建老闆層；runtime 和寫程式的工作區都用現成的開源產品，不重寫（[ADR 0018](docs/adr/0018-boss-layer-above-orca.md)）。現在全部跑在主人的筆電；2027 年 1 月試一個月雲端主機，只放非私密工作。詳見 [架構概要](docs/architecture.md)。
 
+## 自己裝一份
+
+裝在你自己的電腦，用你自己的 ChatGPT 或 Claude 訂閱。從 v0.6.0 開始，[下載頁](https://github.com/EMUARU/ai-workbench/releases/latest) 有安裝檔：
+
+- **Windows**：執行 `AI-Workbench.exe`，不用系統管理員。它沒有簽章，Windows 會說「不明的發行者」，按「其他資訊」→「仍要執行」。
+- **Linux**（Python 3.12 以上）：下載 `install.sh`，執行 `sh install.sh`。沒有螢幕的主機也可以，它會告訴你怎麼連到設定頁。
+
+接著在設定頁選功能、登入帳號，就可以用。每一題都有預設，之後隨時能改。細節和還沒驗證的部分：[安裝與設定](docs/setup.md)。
+
 ## 路線圖
 
 | 時間 | 內容 |
