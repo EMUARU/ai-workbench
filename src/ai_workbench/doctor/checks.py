@@ -5,10 +5,12 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from datetime import datetime
+from pathlib import Path
 
 from ai_workbench.doctor.config import DoctorConfig
 from ai_workbench.doctor.model import CheckResult, Status
 from ai_workbench.doctor.system import System
+from ai_workbench.skills.review import ReviewError, Reviews
 
 Check = Callable[[System, DoctorConfig, datetime | None], CheckResult]
 
@@ -216,6 +218,49 @@ def check_secretary(sys: System, cfg: DoctorConfig, _: datetime | None) -> Check
     return CheckResult(name, Status.FAIL, "secretary_down", "祕書背景程序沒有在跑")
 
 
+SKILL_ERRORS = (OSError, ValueError, TypeError, RuntimeError)  # wrong settings or record
+
+
+def plain(name: str) -> str:
+    """A file name that can always be written to the incident log."""
+    return name.encode("utf-8", "replace").decode()
+
+
+def skill_reviews(cfg: DoctorConfig) -> tuple[Reviews, list[Path]]:
+    """The record and the folders, or an error when moving skills could do harm."""
+    if not isinstance(cfg.skill_dirs, list) or not all(isinstance(d, str) for d in cfg.skill_dirs):
+        raise ReviewError("skill_dirs 要是清單")
+    dirs = [Path(d).expanduser() for d in cfg.skill_dirs]
+    home = Path(cfg.skills_home).expanduser()
+    for path in (*dirs, home):
+        if not path.is_absolute() or path == Path(path.anchor):
+            raise ReviewError(f"要寫完整路徑：{path}")
+    if any(home.is_relative_to(d) for d in dirs):
+        raise ReviewError("skills_home 不能放在技能資料夾裡")
+    reviews = Reviews(home)
+    if not reviews.file.is_file():  # a wrong path or a first run: every skill would look unread
+        raise ReviewError("還沒有審查紀錄，先登記現有的技能")
+    return reviews, dirs
+
+
+def check_skills(sys: System, cfg: DoctorConfig, _: datetime | None) -> CheckResult:
+    """Every installed skill is one that was read, unchanged since (docs/skills.md)."""
+    name = "skills"
+    try:
+        reviews, dirs = skill_reviews(cfg)
+        bad = reviews.check(dirs)
+    except SKILL_ERRORS as exc:
+        detail = str(exc) if isinstance(exc, ReviewError) else type(exc).__name__
+        detail = f"讀不到技能或審查紀錄（{detail}）"
+        return CheckResult(name, Status.FAIL, "skills_unreadable", detail)
+    if not bad:
+        return CheckResult(name, Status.OK)
+    words = {"unread": "沒讀過", "changed": "被改過", "link": "是連結"}
+    words |= {"loose": "SKILL.md 放錯層", "unreadable": "打不開"}
+    shown = "、".join(f"{plain(folder.name)}（{words[state]}）" for state, folder in bad[:5])
+    return CheckResult(name, Status.FAIL, "skills_unread", f"{len(bad)} 個技能要檢查：{shown}")
+
+
 def enabled_checks(cfg: DoctorConfig) -> list[Check]:
     checks: list[Check] = [check_gateway, check_tailscale]
     if cfg.check_model_auth:
@@ -224,6 +269,8 @@ def enabled_checks(cfg: DoctorConfig) -> list[Check]:
         checks.append(check_gh)
     if cfg.secretary_config:
         checks.append(check_secretary)
+    if cfg.skill_dirs or cfg.skills_home:
+        checks.append(check_skills)
     checks.append(check_disk)
     return checks
 
@@ -234,5 +281,6 @@ CHECKS_BY_NAME: dict[str, Check] = {
     "model_auth": check_model_auth,
     "github": check_gh,
     "secretary": check_secretary,
+    "skills": check_skills,
     "disk": check_disk,
 }

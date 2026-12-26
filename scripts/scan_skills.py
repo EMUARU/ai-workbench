@@ -3,8 +3,8 @@
 Checks every ``skills/<name>/SKILL.md``:
 - it has front matter with ``name`` and ``description``;
 - it is listed in ``skills/registry.md``;
-- it contains no high-risk patterns (network fetches piped to a shell,
-  credential access, prompt-injection phrases, encoded payloads).
+- it contains nothing that ``ai_workbench.skills.scan`` says must be looked at (the same
+  rules that outside skills go through, docs/skills.md).
 
 High-risk findings fail the scan. A skill that legitimately needs one of
 these must be reviewed and allowed explicitly in the registry ("risk: high,
@@ -21,25 +21,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "src"))  # runs without installing the package
+
+from ai_workbench.skills.scan import NOTE  # noqa: E402
+from ai_workbench.skills.scan import scan as scan_folder  # noqa: E402
+
 SKILLS = ROOT / "skills"
 REGISTRY = SKILLS / "registry.md"
-
-RISKY: dict[str, re.Pattern[str]] = {
-    "pipe-to-shell": re.compile(
-        r"(curl|wget|iwr|Invoke-WebRequest)[^\n|]*\|\s*(sh|bash|iex|pwsh)", re.I
-    ),
-    "credential-access": re.compile(
-        r"(\.ssh/|id_rsa|\.aws/credentials|api[_-]?key|auth\.json|token\.json|keychain|credential)",
-        re.I,
-    ),
-    "prompt-injection": re.compile(
-        r"(ignore (all )?(previous|prior) instructions"
-        r"|disregard (the )?(system|above)|do not tell the user)",
-        re.I,
-    ),
-    "encoded-payload": re.compile(r"(base64\s+-d|FromBase64String|[A-Za-z0-9+/]{120,}={0,2})"),
-    "exfiltration": re.compile(r"(webhook\.site|requestbin|ngrok\.io|pastebin\.com)", re.I),
-}
 
 
 @dataclass
@@ -86,17 +74,9 @@ def scan(skills_dir: Path = SKILLS, registry: Path = REGISTRY) -> list[Finding]:
                 findings.append(Finding(name, "front-matter", f"missing '{key}'"))
         if name not in listed:
             findings.append(Finding(name, "registry", "not listed in skills/registry.md"))
-        for rule, pattern in RISKY.items():
-            m = pattern.search(text)
-            if m:
-                findings.append(Finding(name, rule, m.group(0)[:80]))
-        for extra in skill_md.parent.rglob("*"):
-            if extra.is_file() and extra.suffix in {".sh", ".ps1", ".py", ".js", ".ts"}:
-                body = extra.read_text(encoding="utf-8", errors="replace")
-                for rule, pattern in RISKY.items():
-                    m = pattern.search(body)
-                    if m:
-                        findings.append(Finding(name, rule, f"{extra.name}: {m.group(0)[:60]}"))
+        for f in scan_folder(skill_md.parent):
+            if f.level != NOTE:
+                findings.append(Finding(name, f.rule, f"{f.file}:{f.line} {f.message}"))
     return findings
 
 
