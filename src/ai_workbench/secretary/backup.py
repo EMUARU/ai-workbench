@@ -244,18 +244,21 @@ def _keeps_uploaded(new: Path, rows: list[tuple[int, str]]) -> None:
             )
 
 
-def _keep_memory(cfg: SecretaryConfig, new: Path, repo: Path, replace: bool) -> dict[str, str]:
+def _keep_memory(
+    cfg: SecretaryConfig, new: Path, repo: Path, sealed: list[Path], replace: bool
+) -> dict[str, str]:
     """Uploaded memory that what is here must not replace: it is missing here (a new
     computer), sealed with another key, or holds more. {path in the repo: text}
 
-    `replace` is the owner's word that what is here is right. It cannot mean a memory that is
-    simply not here, unless that scope is no longer in the settings."""
+    `replace` is the owner's word that what is here is right. It counts only for a
+    memory sealed in this run (`sealed`), or a scope that is no longer in the settings."""
+    fresh = {path.resolve() for path in sealed}
     keep = {}
-    for path in sorted((new / "secretary").rglob("*.sealed")):
+    for path in sorted(p for name in FOLDERS for p in (new / name).rglob("*.sealed")):
         name, before = path.relative_to(new).as_posix(), path.read_text(encoding="utf-8")
         here = repo / name
         after = here.read_text(encoding="utf-8") if here.is_file() else ""
-        if replace and (after or path.stem not in cfg.memory_files):
+        if replace and (here.resolve() in fresh or path.stem not in cfg.memory_files):
             continue
         if not after or not memory_backup.may_replace(cfg, before, after):
             keep[name] = before
@@ -290,6 +293,10 @@ def _push(
             raise BackupError("work_file 不在 data_repo 會上傳的資料夾裡，沒有上傳")
     if any(not path.resolve().is_relative_to(repo) for path in sealed):
         raise BackupError("work_file 不在 data_repo 裡，記憶的備份沒有上傳")
+    if any(
+        Path(str(f)).expanduser().resolve().is_relative_to(repo) for f in cfg.memory_files.values()
+    ):
+        raise BackupError("記憶的原文放在 data_repo 裡，會沒加密就上傳；請移出去，這次沒有上傳")
     url = git(repo, "remote", "get-url", "origin").out.strip()
     seen = system.run([cfg.gh, "repo", "view", url, "--json", "isPrivate"], 60)
     try:
@@ -318,7 +325,7 @@ def _push(
             _no_links(repo / name)
         if start == BRANCH:
             _keeps_uploaded(new, _read(lines) if lines else [])
-        keep = _keep_memory(cfg, new, repo, replace_memory) if start == BRANCH else {}
+        keep = _keep_memory(cfg, new, repo, sealed, replace_memory) if start == BRANCH else {}
         for name in FOLDERS:  # also one that is gone from the live repo
             if (new / name).exists():
                 shutil.rmtree(new / name)
@@ -410,6 +417,9 @@ def _run(system: System, cfg: SecretaryConfig, replace_memory: bool) -> tuple[bo
     notes: list[str] = []
     lines, problems = None, []
     try:
+        # A problem with the memory does not stop the rest, but the run counts as failed.
+        sealed, said, problems = memory_backup.backup(cfg, replace_memory)
+        notes += said
         copy = copy_work(cfg, today)
         if copy is None and any(rows for _, rows in _known(cfg)):
             raise BackupError(f"工作紀錄不見了：{cfg.work_file}；舊的備份還在 {cfg.backup_dir}")
@@ -421,9 +431,6 @@ def _run(system: System, cfg: SecretaryConfig, replace_memory: bool) -> tuple[bo
             _prove(copy, lines)
             drop_old(cfg, today)
             notes.append("工作紀錄已備份，也確認還原得回來")
-        # A problem with the memory does not stop the rest, but the run counts as failed.
-        sealed, said, problems = memory_backup.backup(cfg, replace_memory)
-        notes += said
         if cfg.backup_push:
             if not cfg.data_repo:
                 raise BackupError("要上傳就要設 [paths] data_repo")

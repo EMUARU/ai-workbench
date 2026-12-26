@@ -264,3 +264,76 @@ def test_show_opens_notepad_with_the_right_file(mine, tmp_path, monkeypatch):
     (tmp_path / "System32" / "notepad.exe").touch()
     assert cli.run(["memory-key", "show"], Machine(), mine)[0] == 0
     assert opened == [[str(tmp_path / "System32" / "notepad.exe"), mine.memory_key]]
+
+
+def begin_again(cfg):  # noqa: F811
+    for file in map(Path, cfg.memory_files.values()):
+        file.parent.mkdir(exist_ok=True)
+        file.write_text("# 事實\n\n- 新：1\n", encoding="utf-8")
+        file.with_name(mb.LOG).write_text('{"new": 1}\n', encoding="utf-8")
+
+
+def test_restoring_after_a_fresh_start_goes_on_by_itself(mine, repo, tmp_path):  # noqa: F811
+    # The steps of docs/secretary.md, with a daily run in between.
+    log = Path(mine.memory_files["private"]).with_name(mb.LOG)
+    log.write_text('{"p": 1}\n', encoding="utf-8")
+    backup.run(Machine(), mine)
+    clone = tmp_path / "restored"
+    subprocess.run(["git", "clone", "-q", "-b", "laptop", str(repo), str(clone)], check=True)  # noqa: S607
+    lose_the_laptop(mine, tmp_path)
+    begin_again(mine)
+    backup.run(Machine(), mine)  # refused in the repo, but it leaves a small copy here
+    for scope, file in mine.memory_files.items():
+        folder = Path(file).parent
+        args = [str(clone / "secretary" / "memory" / f"{scope}.sealed"), str(folder)]
+        assert cli.run(["backup", "--restore-memory", *args], Machine(), mine)[0] == 1
+        shutil.rmtree(folder)
+        assert cli.run(["backup", "--restore-memory", *args], Machine(), mine)[0] == 0
+    ok, note = backup.run(Machine(), mine)
+    assert ok, note
+    with Path(mine.memory_files["general"]).with_name(mb.LOG).open("a", encoding="utf-8") as fh:
+        fh.write('{"b": 2}\n')
+    assert backup.run(Machine(), mine)[0]
+
+
+@pytest.mark.parametrize("gone", ["memory", "key"])
+def test_the_override_needs_a_memory_sealed_now(mine, repo, tmp_path, gone):  # noqa: F811
+    backup.run(Machine(), mine)
+    names = [f"laptop:secretary/memory/{s}.sealed" for s in ("general", "private")]
+    before = git(repo, "show", names[0])
+    lose_the_laptop(mine, tmp_path)
+    begin_again(mine)
+    backup.run(Machine(), mine)
+    if gone == "memory":
+        for file in map(Path, mine.memory_files.values()):
+            shutil.rmtree(file.parent)
+    else:
+        Path(mine.memory_key).unlink()
+    ok, _ = backup.run(Machine(), mine, replace_memory=True)
+    assert not ok and git(repo, "show", names[0]) == before
+
+
+def test_when_node_does_not_run_the_old_backup_stays(mine):
+    backup.run(Machine(), mine)
+    before = sealed(mine, "general").read_text(encoding="utf-8")
+    broken = replace(mine, node=str(Path(mine.state_dir) / "no-node"))
+    assert not mb.may_replace(broken, before, before + " ")
+    with pytest.raises(mb.NoNodeError):
+        mb._held(broken.node, mb.load_key(mine), sealed(mine, "general"))
+
+
+def test_memory_inside_the_uploaded_repo_is_not_sent_in_plain_text(mine, repo):  # noqa: F811
+    inside = Path(mine.data_repo) / "config" / "facts.md"
+    inside.write_text(GENERAL, encoding="utf-8")
+    ok, note = backup.run(Machine(), replace(mine, memory_files={"general": str(inside)}))
+    assert not ok and "沒加密" in note
+    assert "laptop" not in git(repo, "branch", "--list", "laptop")
+
+
+def test_trouble_with_the_work_record_does_not_keep_memory_from_its_backup(mine):
+    backup.run(Machine(), mine)
+    before = sealed(mine, "private").read_text(encoding="utf-8")
+    Path(mine.memory_files["private"]).write_text(PRIVATE + "- 新：1\n", encoding="utf-8")
+    Path(mine.work_file).unlink()
+    assert not backup.run(Machine(), mine)[0]
+    assert sealed(mine, "private").read_text(encoding="utf-8") != before

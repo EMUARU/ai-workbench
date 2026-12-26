@@ -46,6 +46,10 @@ class OtherKeyError(MemoryBackupError):
 # --- the key -----------------------------------------------------------------
 
 
+class NoNodeError(MemoryBackupError):
+    """Node did not run, so nothing is known about the backup: it is not damaged."""
+
+
 def _text(raw: bytes) -> str:
     """32 bytes and a check, in letters and digits that survive copying by hand."""
     body = base64.b32encode(raw + hashlib.sha256(raw).digest()[:3]).decode()
@@ -148,7 +152,7 @@ def _node(node: str, action: str, key: bytes, head: str, data: bytes) -> bytes:
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
     except (OSError, subprocess.TimeoutExpired):
-        raise MemoryBackupError(f"跑不了 Node（[paths] node = {node}）") from None
+        raise NoNodeError(f"跑不了 Node（[paths] node = {node}）") from None
     if done.returncode:  # Node's own message can hold parts of the request
         raise MemoryBackupError("加密失敗" if action == "seal" else "打不開：鑰匙不對，或檔案壞了")
     return base64.b64decode(done.stdout)
@@ -210,7 +214,7 @@ def _held(node: str, key: bytes, target: Path) -> tuple[str, dict[str, str]] | N
         return None
     try:
         return unseal(node, key, target.read_text(encoding="utf-8"))
-    except OtherKeyError:
+    except (OtherKeyError, NoNodeError):
         raise  # sealing with a new key would hide that the old one is gone
     except (MemoryBackupError, ValueError):
         return None
@@ -233,11 +237,19 @@ def may_replace(cfg: SecretaryConfig, before: str, after: str) -> bool:
         return False
     try:
         then = unseal(cfg.node, key, before)
-    except OtherKeyError:
+    except (OtherKeyError, NoNodeError):
         return False
     except (MemoryBackupError, ValueError):
         return True  # damaged: nothing to keep
     return then[0] == scope and _continues(then[1], now)
+
+
+def _put(target: Path, text: str) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    part = target.with_name(target.name + ".part")
+    part.unlink(missing_ok=True)
+    part.write_text(text, encoding="utf-8", newline="\n")
+    part.replace(target)
 
 
 def _one(cfg: SecretaryConfig, key: bytes, scope: str, facts: Path, replace: bool) -> Path | None:
@@ -261,11 +273,7 @@ def _one(cfg: SecretaryConfig, key: bytes, scope: str, facts: Path, replace: boo
     text = seal(cfg.node, key, scope, now)
     if unseal(cfg.node, key, text) != (scope, now):
         raise MemoryBackupError(f"{scope} 的備份打開後不一樣，沒有存")
-    target.parent.mkdir(parents=True, exist_ok=True)
-    part = target.with_name(target.name + ".part")
-    part.unlink(missing_ok=True)
-    part.write_text(text, encoding="utf-8", newline="\n")
-    part.replace(target)
+    _put(target, text)
     return target
 
 
@@ -298,8 +306,12 @@ def backup(cfg: SecretaryConfig, replace: bool = False) -> tuple[list[Path], lis
 
 
 def restore(cfg: SecretaryConfig, sealed: Path, folder: Path) -> list[Path]:
-    """Writes the files of one scope into `folder`. Never over an existing file."""
-    _, files = unseal(cfg.node, load_key(cfg), sealed.read_text(encoding="utf-8"))
+    """Writes the files of one scope into `folder`. Never over an existing file.
+
+    Restored to where the memory lives, it is also what the next backup goes on from: one made
+    here in between, of a memory begun again, would refuse it as too small."""
+    whole = sealed.read_text(encoding="utf-8")
+    scope, files = unseal(cfg.node, load_key(cfg), whole)
     targets = {folder / name: text for name, text in files.items()}
     if any(Path(name).name != name or name in ("", ".", "..") for name in files):
         raise MemoryBackupError("備份裡的檔名不對")
@@ -309,4 +321,7 @@ def restore(cfg: SecretaryConfig, sealed: Path, folder: Path) -> list[Path]:
     for target, text in targets.items():
         with target.open("xb") as fh:
             fh.write(text.encode("utf-8"))
+    home = _scopes(cfg).get(scope)
+    if home and home.parent.resolve() == folder.resolve():
+        _put(_folder(cfg) / f"{scope}.sealed", whole)
     return list(targets)
