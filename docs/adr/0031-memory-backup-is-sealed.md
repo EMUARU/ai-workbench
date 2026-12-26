@@ -15,7 +15,7 @@ The facts file on the laptop is the only copy. The daily upload to the private r
 3. **Not git-crypt.** It needs another program on Windows, its filters fail open (a clone without the filter commits plain text), and one missed attribute line publishes a file. Here plain text is never written into the repo.
 4. **Node does the encryption.** Python has no cipher built in and we add no dependency. OpenClaw already brings Node, whose `crypto` is OpenSSL. We write no cipher ourselves.
 5. **One key per owner**, made on their computer, 256 bits, with a check for typing mistakes. It is never printed, sent or put on a command line, and may not lie in the repo or backup folder. A second copy goes into the owner's password manager; we cannot recover it.
-6. **A backup that cannot be opened is not a success.** Each one is opened and compared after writing. A memory file that is missing or empty stops the run instead of replacing the last good copy.
+6. **A backup that cannot be opened is not a success.** Each one is opened and compared after writing. A memory that is missing, empty or begun again (its log does not continue the old one) does not replace the last good copy, here or in the repo, unless the owner says so.
 
 ## For other people later
 

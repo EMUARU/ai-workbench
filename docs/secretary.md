@@ -162,9 +162,20 @@ secretary work list | show <ID>
 2. **存第二把**：主人在筆電前時跑 `secretary memory-key show`，記事本打開後把那一行存進密碼管理器。**沒存的話，筆電壞了備份就打不開。** 鑰匙不會印在畫面上，也不要貼進對話。
 3. **確認存對**：`secretary memory-key check`，從密碼管理器貼回來比對。
 
-內容沒變就不重傳；寫完當場打開比對；記憶檔不見或變空時停下並報失敗，不蓋掉舊的。舊版本留在 git 紀錄裡，所以說「忘掉」的事仍在舊的加密備份裡。
+還沒確認過第二把時，每次備份的紀錄都會提醒。
 
-**筆電不見時**：在新電腦裝好 OpenClaw（帶有 Node）和 ai-workbench，把 `laptop` 分支拉下來，鑰匙那一行存成 `memory_key` 指的檔案，再跑 `secretary backup --restore-memory <general.sealed> <新資料夾>`，每個範圍一次。不會覆蓋既有檔案。最多少掉最後一次備份之後的事，平常不超過一天。
+內容沒變就不重傳；寫完當場打開比對。記憶檔不見、變空，或少了備份裡已有的紀錄（弄丟後從頭記起）時，停下那一份並報失敗，不蓋掉舊的；其他備份照做，一小時後再試。私有 repo 裡那份也一樣：這台電腦沒有、鑰匙不同，或比較不完整，就不會被蓋掉。真的要用現在這份，才跑 `secretary backup --replace-memory`。直接在檔案裡刪掉幾行，分不出是不是故意的，會照常備份；舊版本都留在 git 紀錄裡，「忘掉」的事也還在舊的加密備份裡。
+
+**筆電不見時**，在新電腦：
+
+1. 裝好 OpenClaw（帶有 Node）、ai-workbench 和設定檔，先不要啟動祕書背景程序。
+2. 取回備份：`git clone -b laptop <私有 repo 網址> restored`。
+3. 用記事本開新檔，貼上密碼管理器裡的鑰匙，存成 `memory_key` 指的檔案。
+4. 每個範圍跑一次：`secretary backup --restore-memory restored\secretary\memory\general.sealed <memory_files 裡 general 那個檔的資料夾>`，私密的換成 `private`。
+5. 說「不覆蓋」時，表示 OpenClaw 已經在那裡開始記了：先把那裡的 `facts.md` 和 `facts-log.jsonl` 移到別的資料夾，再跑一次。
+6. 跑 `secretary backup`，成功了再啟動祕書。
+
+最多少掉最後一次備份之後的事，平常不超過一天。
 
 ## 安裝（筆電）
 

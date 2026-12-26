@@ -244,7 +244,32 @@ def _keeps_uploaded(new: Path, rows: list[tuple[int, str]]) -> None:
             )
 
 
-def _push(system: System, cfg: SecretaryConfig, lines: Path | None, sealed: list[Path]) -> str:
+def _keep_memory(cfg: SecretaryConfig, new: Path, repo: Path, replace: bool) -> dict[str, str]:
+    """Uploaded memory that what is here must not replace: it is missing here (a new
+    computer), sealed with another key, or holds more. {path in the repo: text}
+
+    `replace` is the owner's word that what is here is right. It cannot mean a memory that is
+    simply not here, unless that scope is no longer in the settings."""
+    keep = {}
+    for path in sorted((new / "secretary").rglob("*.sealed")):
+        name, before = path.relative_to(new).as_posix(), path.read_text(encoding="utf-8")
+        here = repo / name
+        after = here.read_text(encoding="utf-8") if here.is_file() else ""
+        if replace and (after or path.stem not in cfg.memory_files):
+            continue
+        if not after or not memory_backup.may_replace(cfg, before, after):
+            keep[name] = before
+    return keep
+
+
+def _push(
+    system: System,
+    cfg: SecretaryConfig,
+    lines: Path | None,
+    sealed: list[Path],
+    replace_memory: bool = False,
+) -> tuple[str, str]:
+    """(what was done, a problem with the memory that is left)"""
     repo = Path(cfg.data_repo).resolve()
 
     def git(at: Path, *args: str, ok: tuple[int, ...] = (0,)):
@@ -263,6 +288,8 @@ def _push(system: System, cfg: SecretaryConfig, lines: Path | None, sealed: list
             inside = lines.resolve().relative_to(repo).as_posix()
         if inside.split("/")[0] not in FOLDERS:
             raise BackupError("work_file 不在 data_repo 會上傳的資料夾裡，沒有上傳")
+    if any(not path.resolve().is_relative_to(repo) for path in sealed):
+        raise BackupError("work_file 不在 data_repo 裡，記憶的備份沒有上傳")
     url = git(repo, "remote", "get-url", "origin").out.strip()
     seen = system.run([cfg.gh, "repo", "view", url, "--json", "isPrivate"], 60)
     try:
@@ -291,6 +318,7 @@ def _push(system: System, cfg: SecretaryConfig, lines: Path | None, sealed: list
             _no_links(repo / name)
         if start == BRANCH:
             _keeps_uploaded(new, _read(lines) if lines else [])
+        keep = _keep_memory(cfg, new, repo, replace_memory) if start == BRANCH else {}
         for name in FOLDERS:  # also one that is gone from the live repo
             if (new / name).exists():
                 shutil.rmtree(new / name)
@@ -304,6 +332,9 @@ def _push(system: System, cfg: SecretaryConfig, lines: Path | None, sealed: list
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(source, target)
                 _no_sign_in(target)
+        for name, text in keep.items():
+            (new / name).parent.mkdir(parents=True, exist_ok=True)
+            (new / name).write_text(text, encoding="utf-8", newline="\n")
         # --force: the new clone now holds only what the live repo picked, so its own
         # (committed) ignore rules must not drop any of it.
         git(new, "add", "--all", "--force", "--", ".")
@@ -313,16 +344,25 @@ def _push(system: System, cfg: SecretaryConfig, lines: Path | None, sealed: list
                 raise BackupError("工作紀錄沒有排進要上傳的內容（.gitignore 擋掉？），沒有上傳")
         for path in sealed:
             name = path.resolve().relative_to(repo).as_posix()
+            if name in keep:
+                continue
             staged = git(new, "show", f":{name}", ok=(0, 128))
             if staged.rc or staged.out != path.read_text(encoding="utf-8"):
                 raise BackupError("記憶的備份沒有排進要上傳的內容（.gitignore 擋掉？），沒有上傳")
+        left = ""
+        if keep:
+            left = (
+                f"私有 repo 裡的記憶（{'、'.join(Path(n).stem for n in keep)}）比這裡完整，"
+                f"或用另一把鑰匙，沒有蓋掉；先還原它（docs/secretary.md）。"
+                f"確定不要舊的，就跑 secretary backup --replace-memory"
+            )
         same = git(new, "diff", "--cached", "--quiet", ok=(0, 1)).rc == 0
         if same and start == BRANCH:
-            return "沒有新的資料要上傳"
+            return "沒有新的資料要上傳", left
         if not same:
             git(new, "commit", "--quiet", "-m", "chore(backup): daily copy from the laptop")
         git(new, "push", "--quiet", "origin", f"HEAD:refs/heads/{BRANCH}")
-    return "已上傳到私有 repo"
+    return "已上傳到私有 repo", left
 
 
 # --- once a day --------------------------------------------------------------
@@ -348,25 +388,27 @@ def due(cfg: SecretaryConfig, now: datetime) -> bool:
         return False
     seen, tz = last(cfg), ZoneInfo(cfg.timezone)
     if not seen or seen.get("ok") is not True:
-        return True
+        # Lost memory needs a person: once an hour, not a new clone every few minutes.
+        wait = timedelta(hours=1 if seen.get("rest_ok") else 0)
+        return not seen or now - datetime.fromisoformat(seen["at"]) >= wait
     return datetime.fromisoformat(seen["at"]).astimezone(tz).date() != now.astimezone(tz).date()
 
 
-def run(system: System, cfg: SecretaryConfig) -> tuple[bool, str]:
+def run(system: System, cfg: SecretaryConfig, replace_memory: bool = False) -> tuple[bool, str]:
     if not cfg.backup_dir:
         return False, "備份沒開：secretary.toml 的 [paths] 要設 backup_dir"
     try:
         with locked(Path(cfg.state_dir) / "backup", 0.5):
-            return _run(system, cfg)
+            return _run(system, cfg, replace_memory)
     except TimeoutError:
         return False, "另一個備份正在跑，這次不做"
 
 
-def _run(system: System, cfg: SecretaryConfig) -> tuple[bool, str]:
+def _run(system: System, cfg: SecretaryConfig, replace_memory: bool) -> tuple[bool, str]:
     now = system.now()
     today = now.astimezone(ZoneInfo(cfg.timezone)).date()
     notes: list[str] = []
-    lines = None
+    lines, problems = None, []
     try:
         copy = copy_work(cfg, today)
         if copy is None and any(rows for _, rows in _known(cfg)):
@@ -379,29 +421,25 @@ def _run(system: System, cfg: SecretaryConfig) -> tuple[bool, str]:
             _prove(copy, lines)
             drop_old(cfg, today)
             notes.append("工作紀錄已備份，也確認還原得回來")
-        sealed, trouble = [], ""
-        try:
-            sealed, said = memory_backup.backup(cfg)
-            notes += [said] if said else []
-        except (memory_backup.MemoryBackupError, OSError) as exc:
-            # The rest is still backed up; the run counts as failed at the end.
-            known = isinstance(exc, memory_backup.MemoryBackupError)
-            trouble = str(exc) if known else f"記憶備份出錯（{type(exc).__name__}）"
+        # A problem with the memory does not stop the rest, but the run counts as failed.
+        sealed, said, problems = memory_backup.backup(cfg, replace_memory)
+        notes += said
         if cfg.backup_push:
             if not cfg.data_repo:
                 raise BackupError("要上傳就要設 [paths] data_repo")
-            notes.append(_push(system, cfg, lines, sealed))
-        if trouble:
-            raise BackupError(trouble)
-        ok = True
+            done, left = _push(system, cfg, lines, sealed, replace_memory)
+            notes.append(done)
+            problems += [left] if left else []
+        ok = not problems
+        rest_ok = True
     except BackupError as exc:
-        ok, notes = False, [*notes, str(exc)]
+        ok, rest_ok, notes = False, False, [*notes, str(exc)]
     except (OSError, ValueError, KeyError, TypeError, sqlite3.Error) as exc:
-        ok, notes = False, [*notes, f"備份出錯（{type(exc).__name__}）"]
-    note = "；".join(notes)
+        ok, rest_ok, notes = False, False, [*notes, f"備份出錯（{type(exc).__name__}）"]
+    note = "；".join([*notes, *problems])
     path = _status(cfg)
     path.parent.mkdir(parents=True, exist_ok=True)
-    data = {"at": now.isoformat(), "ok": ok, "note": note}
+    data = {"at": now.isoformat(), "ok": ok, "note": note, "rest_ok": rest_ok}
     part = path.with_name(path.name + ".part")
     part.unlink(missing_ok=True)
     part.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")

@@ -20,7 +20,6 @@ import os
 import re
 import secrets
 import subprocess
-import textwrap
 from pathlib import Path
 
 from ai_workbench.secretary.config import SecretaryConfig
@@ -50,7 +49,7 @@ class OtherKeyError(MemoryBackupError):
 def _text(raw: bytes) -> str:
     """32 bytes and a check, in letters and digits that survive copying by hand."""
     body = base64.b32encode(raw + hashlib.sha256(raw).digest()[:3]).decode()
-    return "AIWB-" + "-".join(textwrap.wrap(body, 7))
+    return "AIWB-" + "-".join(body[i : i + 7] for i in range(0, len(body), 7))
 
 
 def read_key(text: str) -> bytes:
@@ -92,9 +91,46 @@ def new_key(cfg: SecretaryConfig) -> Path:
 
 def load_key(cfg: SecretaryConfig) -> bytes:
     try:
-        return read_key(_key_file(cfg).read_text(encoding="utf-8-sig"))
+        raw = _key_file(cfg).read_bytes()
     except FileNotFoundError:
         raise MemoryBackupError("找不到記憶備份的鑰匙，沒有備份記憶") from None
+    # On a new computer the owner makes this file by hand; Windows may save it as UTF-16.
+    wide = raw[:2] in (b"\xff\xfe", b"\xfe\xff")
+    return read_key(raw.decode("utf-16" if wide else "utf-8", errors="ignore"))
+
+
+def show_key(cfg: SecretaryConfig) -> bool:
+    """Opens the key in Notepad. Its text is never printed: that can end up in a chat."""
+    path = _key_file(cfg)
+    load_key(cfg)
+    notepad = Path(os.environ.get("SYSTEMROOT", r"C:\Windows")) / "System32" / "notepad.exe"
+    if not notepad.is_file():
+        return False
+    subprocess.Popen([str(notepad), str(path)])  # noqa: S603
+    return True
+
+
+def _confirmed(cfg: SecretaryConfig) -> Path:
+    return Path(cfg.state_dir) / "memory-key-checked.txt"
+
+
+def check_key(cfg: SecretaryConfig, typed: str) -> bool:
+    """The copy in the password manager is the same key; that is remembered."""
+    key = load_key(cfg)
+    if read_key(typed) != key:
+        return False
+    _confirmed(cfg).parent.mkdir(parents=True, exist_ok=True)
+    _confirmed(cfg).write_text(key_id(key), encoding="utf-8")
+    return True
+
+
+def second_key_missing(cfg: SecretaryConfig) -> bool:
+    if not cfg.memory_files:
+        return False
+    try:
+        return _confirmed(cfg).read_text(encoding="utf-8") != key_id(load_key(cfg))
+    except (OSError, ValueError, MemoryBackupError):
+        return True
 
 
 # --- sealing -----------------------------------------------------------------
@@ -122,7 +158,7 @@ def seal(node: str, key: bytes, scope: str, files: dict[str, str]) -> str:
     head = f"{FORMAT}\n{scope}\nkey {key_id(key)}\n"
     inside = json.dumps({"files": files}, ensure_ascii=False).encode()
     body = base64.b64encode(_node(node, "seal", key, head, inside)).decode()
-    return head + "\n".join(textwrap.wrap(body, 76)) + "\n"
+    return head + "\n".join(body[i : i + 76] for i in range(0, len(body), 76)) + "\n"
 
 
 def unseal(node: str, key: bytes, text: str) -> tuple[str, dict[str, str]]:
@@ -180,37 +216,85 @@ def _held(node: str, key: bytes, target: Path) -> tuple[str, dict[str, str]] | N
         return None
 
 
-def backup(cfg: SecretaryConfig) -> tuple[list[Path], str]:
-    """Seals each scope that changed, and opens what it wrote. (files to upload, a note)"""
-    scopes = _scopes(cfg)
-    if not scopes:
-        return [], ""
-    key, kept, waiting = load_key(cfg), [], []
+def _continues(before: dict[str, str], now: dict[str, str]) -> bool:
+    """The log only ever grows. One that does not start with the old one belongs to a memory
+    that was lost and begun again. (Facts deleted by hand leave the log whole: that is fine.)"""
+    return now.get(LOG, "").startswith(before.get(LOG, ""))
+
+
+def may_replace(cfg: SecretaryConfig, before: str, after: str) -> bool:
+    """Whether an uploaded backup may give way to this one: same key, nothing lost."""
+    if before == after:
+        return True
+    try:
+        key = load_key(cfg)
+        scope, now = unseal(cfg.node, key, after)
+    except MemoryBackupError:
+        return False
+    try:
+        then = unseal(cfg.node, key, before)
+    except OtherKeyError:
+        return False
+    except (MemoryBackupError, ValueError):
+        return True  # damaged: nothing to keep
+    return then[0] == scope and _continues(then[1], now)
+
+
+def _one(cfg: SecretaryConfig, key: bytes, scope: str, facts: Path, replace: bool) -> Path | None:
+    target = _folder(cfg) / f"{scope}.sealed"
+    try:
+        now = _read(facts)
+    except UnicodeDecodeError:
+        raise MemoryBackupError(f"{scope} 的記憶檔不是文字，沒有備份") from None
+    if not now.get(facts.name, "").strip():
+        if target.exists():  # lost, not forgotten: the plugin always leaves its heading
+            raise MemoryBackupError(f"{scope} 的記憶不見了，舊的備份留著，可以還原")
+        return None
+    before = _held(cfg.node, key, target)
+    if before == (scope, now):
+        return target
+    if before and not replace and not _continues(before[1], now):
+        raise MemoryBackupError(
+            f"{scope} 的記憶少了備份裡已有的內容，舊的備份留著，可以還原；"
+            f"確定不要舊的，就跑 secretary backup --replace-memory"
+        )
+    text = seal(cfg.node, key, scope, now)
+    if unseal(cfg.node, key, text) != (scope, now):
+        raise MemoryBackupError(f"{scope} 的備份打開後不一樣，沒有存")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    part = target.with_name(target.name + ".part")
+    part.unlink(missing_ok=True)
+    part.write_text(text, encoding="utf-8", newline="\n")
+    part.replace(target)
+    return target
+
+
+def backup(cfg: SecretaryConfig, replace: bool = False) -> tuple[list[Path], list[str], list[str]]:
+    """Seals each scope that changed, and opens what it wrote.
+
+    Returns the files to upload, notes and problems. A scope with a problem does not keep
+    the others from their backup."""
+    kept, waiting, notes, problems = [], [], [], []
+    try:
+        scopes = _scopes(cfg)
+        key = load_key(cfg) if scopes else b""
+    except MemoryBackupError as exc:
+        return [], [], [str(exc)]
     for scope, facts in scopes.items():
-        target = _folder(cfg) / f"{scope}.sealed"
         try:
-            now = _read(facts)
-        except UnicodeDecodeError:
-            raise MemoryBackupError(f"{scope} 的記憶檔不是文字，沒有備份") from None
-        if not now.get(facts.name, "").strip():
-            if target.exists():  # lost, not forgotten: the plugin always leaves its heading
-                raise MemoryBackupError(f"{scope} 的記憶不見了，舊的備份留著，可以還原")
-            waiting.append(scope)
-            continue
-        if _held(cfg.node, key, target) != (scope, now):
-            text = seal(cfg.node, key, scope, now)
-            if unseal(cfg.node, key, text) != (scope, now):
-                raise MemoryBackupError(f"{scope} 的備份打開後不一樣，沒有存")
-            target.parent.mkdir(parents=True, exist_ok=True)
-            part = target.with_name(target.name + ".part")
-            part.unlink(missing_ok=True)
-            part.write_text(text, encoding="utf-8", newline="\n")
-            part.replace(target)
-        kept.append(target)
-    note = f"記憶已加密備份（{'、'.join(p.stem for p in kept)}）" if kept else ""
+            done = _one(cfg, key, scope, facts, replace)
+            kept.append(done) if done else waiting.append(scope)
+        except MemoryBackupError as exc:
+            problems.append(str(exc))
+        except (OSError, ValueError) as exc:
+            problems.append(f"{scope} 的記憶備份出錯（{type(exc).__name__}）")
+    if kept:
+        notes.append(f"記憶已加密備份（{'、'.join(p.stem for p in kept)}）")
     if waiting:
-        note += f"{'，' if note else ''}{'、'.join(waiting)} 還沒有記憶"
-    return kept, note
+        notes.append(f"{'、'.join(waiting)} 還沒有記憶")
+    if kept and second_key_missing(cfg):
+        notes.append("第二把鑰匙還沒確認，筆電壞了會打不開")
+    return kept, notes, problems
 
 
 def restore(cfg: SecretaryConfig, sealed: Path, folder: Path) -> list[Path]:

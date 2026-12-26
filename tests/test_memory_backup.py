@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from test_backup_upload import Machine, cfg, git, repo  # noqa: F401  (fixtures)
 
-from ai_workbench.secretary import backup, cli
+from ai_workbench.secretary import backup, cli, sources
 from ai_workbench.secretary import memory_backup as mb
 from ai_workbench.secretary.config import load_config
 
@@ -178,3 +178,89 @@ def test_names_in_a_backup_cannot_lead_elsewhere(mine, tmp_path):
         with pytest.raises(mb.MemoryBackupError):
             mb.restore(mine, bad, tmp_path / "out")
     assert not (tmp_path / "out").exists()
+
+
+def lose_the_laptop(cfg, tmp_path):  # noqa: F811
+    """A new computer: the work record is back, the memory is not."""
+    shutil.rmtree(sealed(cfg, "general").parent)
+    for file in cfg.memory_files.values():
+        shutil.rmtree(Path(file).parent)
+
+
+@pytest.mark.parametrize("state", ["key", "no key", "new key", "new facts", "not set"])
+def test_a_new_computer_does_not_take_away_the_uploaded_memory(mine, repo, tmp_path, state):  # noqa: F811
+    backup.run(Machine(), mine)
+    names = [f"laptop:secretary/memory/{s}.sealed" for s in ("general", "private")]
+    before = [git(repo, "show", n) for n in names]
+    lose_the_laptop(mine, tmp_path)
+    if "no key" in state or "new key" in state:
+        Path(mine.memory_key).unlink()
+    if state == "new key":
+        mb.new_key(mine)
+    if state in ("new key", "new facts"):
+        for file in map(Path, mine.memory_files.values()):
+            file.parent.mkdir()
+            file.write_text("# 事實\n\n- 新：1\n", encoding="utf-8")
+            file.with_name(mb.LOG).write_text('{"new": 1}\n', encoding="utf-8")
+    config = Path(mine.data_repo) / "config" / "a.toml"
+    config.write_text("x = 9\n", encoding="utf-8")
+    now = replace(mine, memory_files={}) if state == "not set" else mine
+    ok, note = backup.run(Machine(), now)
+    # The private scope had no log, so nothing tells a new one from the old.
+    same = 1 if state == "new facts" else 2
+    assert not ok and "先還原" in note
+    assert [git(repo, "show", n) for n in names][:same] == before[:same]
+    assert git(repo, "show", "laptop:config/a.toml") == "x = 9"
+    if state == "key":  # nothing here to replace it with: a slip, not a wish
+        assert not backup.run(Machine(), now, replace_memory=True)[0]
+        assert [git(repo, "show", n) for n in names] == before
+    if state == "new facts":
+        assert backup.run(Machine(), now, replace_memory=True)[0]
+        assert git(repo, "show", names[0]) != before[0]
+
+
+def test_memory_begun_again_does_not_replace_the_backup_but_others_go_on(mine):
+    backup.run(Machine(), mine)
+    before = {s: sealed(mine, s).read_text(encoding="utf-8") for s in ("general", "private")}
+    general, private = map(Path, mine.memory_files.values())
+    general.write_text("# 事實\n\n- 新：1\n", encoding="utf-8")
+    general.with_name(mb.LOG).write_text('{"new": 1}\n', encoding="utf-8")
+    private.write_text(PRIVATE + "- 新：1\n", encoding="utf-8")
+    ok, note = backup.run(Machine(), mine)
+    assert not ok and "general 的記憶少了" in note
+    assert sealed(mine, "general").read_text(encoding="utf-8") == before["general"]
+    assert sealed(mine, "private").read_text(encoding="utf-8") != before["private"]
+    soon, later = (Machine().now() + backup.timedelta(minutes=m) for m in (30, 61))
+    assert not backup.due(mine, soon) and backup.due(mine, later)
+    general.with_name(mb.LOG).write_text('{"a": 1}\n{"b": 2}\n', encoding="utf-8")
+    assert backup.run(Machine(), mine)[0]
+
+
+def test_a_key_saved_by_a_windows_editor_works_and_a_broken_one_stops_only_memory(mine):
+    file = Path(mine.memory_key)
+    text, key = file.read_text(encoding="utf-8"), mb.load_key(mine)
+    for encoding in ("utf-16", "utf-8-sig", "cp950"):
+        file.write_bytes(text.replace("\n", "\r\n").encode(encoding))
+        assert mb.load_key(mine) == key, encoding
+    file.write_bytes(b"\xff\xfe\xff")
+    ok, note = backup.run(Machine(), mine)
+    assert not ok and "鑰匙不對" in note and "工作紀錄已備份" in note
+
+
+def test_the_owner_hears_until_the_second_key_is_there(mine):
+    assert "第二把鑰匙" in backup.run(Machine(), mine)[1]
+    assert any("鑰匙" in i.title for i in sources.backups(Machine(), mine, Machine().now()))
+    assert mb.check_key(mine, Path(mine.memory_key).read_text(encoding="utf-8"))
+    assert "第二把鑰匙" not in backup.run(Machine(), mine)[1]
+    assert sources.backups(Machine(), mine, Machine().now()) == []
+
+
+def test_show_opens_notepad_with_the_right_file(mine, tmp_path, monkeypatch):
+    opened = []
+    monkeypatch.setattr(mb.subprocess, "Popen", opened.append)
+    monkeypatch.setenv("SYSTEMROOT", str(tmp_path))
+    assert cli.run(["memory-key", "show"], Machine(), mine)[0] == 1 and not opened
+    (tmp_path / "System32").mkdir()
+    (tmp_path / "System32" / "notepad.exe").touch()
+    assert cli.run(["memory-key", "show"], Machine(), mine)[0] == 0
+    assert opened == [[str(tmp_path / "System32" / "notepad.exe"), mine.memory_key]]

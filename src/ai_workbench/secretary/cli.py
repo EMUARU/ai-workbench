@@ -17,6 +17,7 @@
     orders [--write AGENTS.md]   standing orders for the OpenClaw workspace
     backup [--restore EXPORT NEW_FILE]   copy the work record now, or rebuild one
     backup --restore-memory SEALED NEW_FOLDER   open a memory backup with the key
+    backup --replace-memory   the memory here is right, even if the backup holds more
     memory-key new|show|check   the key of the memory backup; it is never printed
     usage [--refresh]  whole-service usage and spend in plain language
     usage quota PROVIDER WINDOW PCT [--reset ISO] [--source S]   add a reading
@@ -83,6 +84,7 @@ def _parser() -> argparse.ArgumentParser:
     bk = sub.add_parser("backup")
     bk.add_argument("--restore", nargs=2, metavar=("EXPORT", "NEW_FILE"))
     bk.add_argument("--restore-memory", nargs=2, metavar=("SEALED", "NEW_FOLDER"))
+    bk.add_argument("--replace-memory", action="store_true", help="the old memory may go")
     mk = sub.add_parser("memory-key")
     mk.add_argument("action", choices=["new", "show", "check"])
     b = sub.add_parser("brief")
@@ -588,7 +590,7 @@ def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[in
             except (memory_backup.MemoryBackupError, OSError, ValueError, KeyError) as exc:
                 return 1, f"還原失敗：{exc}"
             return 0, f"已還原到 {folder}：{'、'.join(p.name for p in done)}"
-        ok, note = backup.run(system, cfg)
+        ok, note = backup.run(system, cfg, replace_memory=args.replace_memory)
         return (0 if ok else 1), note
 
     if args.cmd == "memory-key":
@@ -879,13 +881,11 @@ def _memory_key(action: str, cfg: SecretaryConfig) -> tuple[int, str]:
     try:
         if action == "new":
             return 0, f"鑰匙做好了，放在 {memory_backup.new_key(cfg)}"
-        key = memory_backup.load_key(cfg)
         if action == "show":
-            if sys.platform != "win32":
-                return 1, f"請自己打開 {cfg.memory_key}"
-            os.startfile(cfg.memory_key)  # noqa: S606  # opens in the owner's editor
-            return 0, "已經用記事本打開，請把那一行存進密碼管理器"
-        same = memory_backup.read_key(getpass.getpass("貼上密碼管理器裡的鑰匙：")) == key
+            if memory_backup.show_key(cfg):
+                return 0, "已經用記事本打開，請把 AIWB 開頭那一行存進密碼管理器"
+            return 1, f"請自己打開 {cfg.memory_key}"
+        same = memory_backup.check_key(cfg, getpass.getpass("貼上密碼管理器裡的鑰匙："))
         return (0, "對，這把打得開備份") if same else (1, "不是同一把，請重新存一次")
     except (memory_backup.MemoryBackupError, OSError) as exc:
         return 1, str(exc)
