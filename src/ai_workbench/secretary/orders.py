@@ -86,6 +86,8 @@ def _cards(cfg: SecretaryConfig) -> str:
   `{cmd} commit page <ID> --decided "<一句決定>" --now "<目前>" --next "<下一步>"`，
   換人時加 `--turn me`（老闆）或 `--turn platform`（你和團隊）。
 - 老闆在一般聊天裡談的若是清單上的某件事，也照樣更新那張紀錄。
+- 要老闆在幾個做法裡選：`{cmd} decide add "<問題>" --option … --option … --recommend N
+  --card <ID>`，一次一題，每個選項一行說清楚好處和代價；他選了，那句決定會自己寫進紀錄。
 - 需要老闆回答才能繼續，才寫 `--turn me`，並在 `--next` 寫清楚要他答什麼。
 - 同一個主題有三件以上的事，或看得出會談好幾週：提議開一個專案，一句話說理由，附推薦的名字。
   老闆說好才執行 `{cmd} space open "<名字>"`，再用

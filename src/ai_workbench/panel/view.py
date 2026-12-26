@@ -29,6 +29,7 @@ from ai_workbench.secretary.work import Snapshot, WorkStore
 
 VERSION = 1  # of the snapshot's shape; a phone drops a saved copy of another version
 MAX_ITEMS = 30
+MAX_STORY = 40
 MAX_TEXT = 400
 # A full path inside other text: a drive, a network share, home, file:, or a usual Unix root
 # (also Git Bash's /d/) that does not continue a word, so 草稿/PR and web addresses pass.
@@ -156,6 +157,7 @@ def _needs(cfg: SecretaryConfig) -> tuple[bool, list[dict]]:
             "options": [_clip(o) for o in d.options],
             "recommend": d.recommend,
             "untrusted": d.untrusted,
+            "card": d.card,
         }
         for d in found
         if d.status == "open"
@@ -252,6 +254,27 @@ def _platform(cfg: SecretaryConfig, now: datetime) -> tuple[bool, list[dict]]:
                 dated &= _aware(json.loads(line).get("started_at"))
     found = sources.platform(RealSystem(), cfg, now)
     return dated, [{"text": _clip(i.title.removeprefix("[平台] "))} for i in found]
+
+
+def card(cfg: SecretaryConfig, cid: str) -> dict | None:
+    """What its page on the phone needs beyond the list: how it went, and every decision."""
+    store = CommitmentStore(_there(cfg.commitments_file))
+    items, spaces = store.all(), store.spaces()
+    if (c := items.get(cid)) is None:
+        return None
+    return {
+        "id": c.id,
+        "text": _clip(c.text),
+        "due": c.due,
+        "platform": c.owner == "platform",
+        "space": c.space if c.space in spaces else "",
+        "status": c.status,
+        "decided": c.decided,
+        "now": c.now,
+        "next": c.next,
+        "turn": c.turn,
+        "story": store.story(cid)[-MAX_STORY:],
+    }
 
 
 def _aware(text: object) -> bool:

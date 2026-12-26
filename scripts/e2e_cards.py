@@ -24,7 +24,7 @@ from zoneinfo import ZoneInfo
 from e2e_panel_chat import FULL, Phone, Slow, message
 from e2e_per_turn import Lab, seconds
 
-from ai_workbench.panel import server
+from ai_workbench.panel import chat, server
 from ai_workbench.secretary import cards
 from ai_workbench.secretary.commitments import CommitmentStore
 from ai_workbench.secretary.config import SecretaryConfig
@@ -133,6 +133,8 @@ def checks(port: int, cfg: SecretaryConfig):
     p.until(lambda: not p.pictures[a]["busy"])
     p.until(lambda: len(p.rows(b, "them")) >= 2 and not p.pictures[b]["busy"])
     ends = [p.pictures[card]["messages"][-1]["text"] for card in (a, b)]  # or the question
+    used = chat.spent(cfg, a)
+    yield "OpenClaw counts what a card used", bool(used and used["answers"] >= 2), str(used)
     yield "stopping one leaves the other", ends[0] != FULL and ends[1] == FULL, str(ends)
     p.leave()
 

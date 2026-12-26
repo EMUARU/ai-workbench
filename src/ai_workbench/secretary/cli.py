@@ -58,7 +58,7 @@ from ai_workbench.secretary import (
     watcher,
     work,
 )
-from ai_workbench.secretary.commitments import CommitmentStore, page, parse_when
+from ai_workbench.secretary.commitments import MAX_LINE, CommitmentStore, page, parse_when
 from ai_workbench.secretary.config import SecretaryConfig, load_config
 from ai_workbench.secretary.engine import Secretary, State, in_quiet_hours
 from ai_workbench.secretary.notify import hand_over, hand_to_agent
@@ -135,6 +135,7 @@ def _parser() -> argparse.ArgumentParser:
     da.add_argument("--option", action="append", default=[])
     da.add_argument("--recommend", type=int, default=1)
     da.add_argument("--prep", default="")
+    da.add_argument("--card", default="", help="the thing on the list it is about")
     dsub.add_parser("list")
     an = dsub.add_parser("answer")
     an.add_argument("id")
@@ -538,6 +539,14 @@ def _watch(system: System, cfg: SecretaryConfig) -> None:
             pusher.join(STOP_WAIT_S)
 
 
+def _decided(cfg: SecretaryConfig, d: prep.Decision, chosen: str, now: datetime) -> None:
+    """Put an answer on its card's page, once: the card's conversation has to know it."""
+    asked = " ".join(d.question.split())[: MAX_LINE // 2]
+    words = f"{asked}：{' '.join(chosen.split())}"[:MAX_LINE]
+    CommitmentStore(cfg.commitments_file).write_page(d.card, now, decided=words, ref=d.id)
+    cards.refresh(cfg)
+
+
 def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[int, str]:
     args = _parser().parse_args(argv)
     now = system.now()
@@ -756,7 +765,16 @@ def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[in
                 state = prep.PrepState(cfg)
                 if args.prep and args.prep not in state.load()["started"]:
                     return 1, f"沒有開始過的準備：{args.prep}"
-                d = store.add(args.question, args.option, args.recommend, local_now, args.prep)
+                if args.card:
+                    CommitmentStore(cfg.commitments_file)._require(args.card)
+                d = store.add(
+                    args.question,
+                    args.option,
+                    args.recommend,
+                    local_now,
+                    args.prep,
+                    card=args.card,
+                )
                 if args.prep:
                     state.mark_done(args.prep, now)
                 return 0, f"已記下 {d.id}，會放進下一則晨報或晚間收尾"
@@ -770,8 +788,17 @@ def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[in
                     rows.append(f"{d.id}  {d.question}  {opts}")
                 return 0, "\n".join(rows) or "（沒有等你決定的事）"
             if args.action == "answer":
-                d = store.answer(args.id, args.choice, local_now)
-                return 0, f"{d.id} → 選 {d.answer}. {d.options[d.answer - 1]}"
+                d = store.all().get(args.id)
+                again = d and d.card and d.status == "answered" and d.answer == args.choice
+                if not again:  # the same answer once more only finishes the card's page
+                    d = store.answer(args.id, args.choice, local_now)
+                chosen = d.options[d.answer - 1]
+                if d.card and not d.untrusted:
+                    try:
+                        _decided(cfg, d, chosen, local_now)
+                    except (OSError, ValueError):
+                        return 1, f"{d.id} 的選擇記下了，但還沒寫進 {d.card} 的紀錄；再執行一次就好"
+                return 0, f"{d.id} → 選 {d.answer}. {chosen}"
             store.drop(args.id)
             return 0, f"{args.id} → 不用決定了"
         except (KeyError, ValueError) as exc:
