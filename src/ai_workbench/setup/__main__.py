@@ -1,6 +1,6 @@
 """``python -m ai_workbench.setup``: install, change and remove (docs/setup.md).
 
-wizard [--no-browser]    the setup page in the browser
+wizard [--no-browser] [--port N]   the setup page in the browser
 apply [--answers FILE]   do everything that is not done yet; FILE: {"claude": true, ...}
 questions                every question with its default, as JSON
 connect chatgpt|claude|phone|github   the vendor's own sign-in, in this window
@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import dataclasses
+import getpass
 import json
 import os
 import subprocess
@@ -28,6 +29,31 @@ from ai_workbench.setup.layout import Layout, default_root
 from ai_workbench.voice import ear
 
 RUNNING = 3  # the Windows installer waits for the owner then; any other failure it repairs
+
+
+PAGE_PORT = 8766  # for a computer without a screen, so that the ssh line can be typed ahead
+
+
+PANEL = 8765
+
+
+def _after_logout() -> None:
+    if service.stops_at_logout():
+        print(
+            f"還差一步，不然登出後背景程式會停：sudo loginctl enable-linger {getpass.getuser()}",
+            flush=True,
+        )
+
+
+def _elsewhere(url: str) -> None:
+    port = url.rsplit(":", 1)[1].split("/")[0]
+    print(
+        f"設定頁：{url}\n\n這台電腦沒有螢幕的話，在你自己的電腦上執行下面這行，"
+        f"留著它，再用瀏覽器打開上面的網址：\n"
+        f"  ssh -L {port}:127.0.0.1:{port} -L {PANEL}:127.0.0.1:{PANEL} <這台電腦>\n\n"
+        "之後要在自己的電腦上打開總管，也是用這一行。設定完按 Ctrl+C 結束，背景程式會繼續跑。",
+        flush=True,
+    )
 
 
 def _apply(at: Layout, given: dict) -> int:
@@ -48,6 +74,7 @@ def _apply(at: Layout, given: dict) -> int:
         c = steps.Ctx(at, a, say=lambda text: print(f"  {text}", flush=True))
         worked = steps.apply(c, report=report)
     print(f"完成，這次做了 {worked} 步")
+    _after_logout()
     return 0
 
 
@@ -107,7 +134,9 @@ def main(argv: list[str] | None = None) -> int:
     sub = p.add_subparsers(dest="command", required=True)
     sub.add_parser("apply").add_argument("--answers", type=Path)
     sub.add_parser("questions")
-    sub.add_parser("wizard").add_argument("--no-browser", action="store_true")
+    page = sub.add_parser("wizard")
+    page.add_argument("--no-browser", action="store_true")
+    page.add_argument("--port", type=int, default=0, help="0: any that is free")
     sub.add_parser("connect").add_argument(
         "vendor", choices=["chatgpt", "claude", "phone", "github"]
     )
@@ -127,8 +156,13 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(rows, ensure_ascii=False, indent=1))
             return 0
         if args.command == "wizard":
-            see = print if args.no_browser else webbrowser.open
-            server.wizard(at, see)
+            if server.has_screen() and not args.no_browser:
+                server.wizard(at, webbrowser.open, port=args.port)
+                return 0
+            # it takes a while to get there from another computer
+            server.wizard(at, _elsewhere, idle_s=3600, port=args.port or PAGE_PORT)
+            print("設定頁關了。要再打開，就再執行一次", flush=True)
+            _after_logout()
             return 0
         if args.command == "connect":
             with service.window(at):

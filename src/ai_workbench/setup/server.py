@@ -197,12 +197,16 @@ def signed_in(at: Layout, vendor: str) -> str:
     return "yes" if any(_state(p) in SIGN_IN_OK for p in mine) else "no"
 
 
+def has_screen() -> bool:
+    return WINDOWS or bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+
+
 def terminal(cmd: list[str]) -> bool:
     """Open ``cmd`` in a window of its own; the vendors' sign-ins need one."""
     if WINDOWS:
         subprocess.Popen(cmd, creationflags=subprocess.CREATE_NEW_CONSOLE)  # noqa: S603
         return True
-    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+    if not has_screen():
         return False
     for name, flag in (("gnome-terminal", "--"), ("konsole", "-e"), ("xterm", "-e")):
         if exe := shutil.which(name):
@@ -383,15 +387,18 @@ def _leave_when_closed(srv: ThreadingHTTPServer, work: Work, idle_s: float, aske
     srv.shutdown()
 
 
-def wizard(at: Layout, open_page, idle_s: float = 600.0) -> None:
+def wizard(at: Layout, open_page, idle_s: float = 600.0, port: int = 0) -> None:
     os.environ.update(steps.environment(at))
     with service.window(at) as asked:
-        _wizard(at, open_page, idle_s, asked)
+        _wizard(at, open_page, idle_s, asked, port)
 
 
-def _wizard(at: Layout, open_page, idle_s: float, asked) -> None:
+def _wizard(at: Layout, open_page, idle_s: float, asked, port: int) -> None:
     work = Work(at)
-    srv, ticket = make(at, work=work)
+    try:
+        srv, ticket = make(at, port, work)
+    except OSError:  # somebody else has that one
+        srv, ticket = make(at, 0, work)
     if service.running(at):
         work.look()
     # Installed before: finish what was interrupted, an update, or what stopped. All of it,

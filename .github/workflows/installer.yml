@@ -42,12 +42,16 @@ jobs:
       - name: Install, run again, change, dictate, remove (Linux)
         if: runner.os == 'Linux'
         run: |
+          # its Chinese is not understandable; that words come out is what counts here
           sudo apt-get update -q
           sudo apt-get install -y -q espeak-ng
-          espeak-ng -v cmn -s 140 -w speech.wav "明天早上九點提醒我開會"
-          python -m venv --copies "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install dist/*.whl
-          "$RUNNER_TEMP/venv/bin/python" scripts/e2e_setup.py "$RUNNER_TEMP/工作 台" --speech speech.wav
+          espeak-ng -w speech.wav "Please remind me about the meeting tomorrow morning at nine"
+          export XDG_DATA_HOME="$RUNNER_TEMP/工作 台" AI_WORKBENCH_WHEEL="$(echo dist/*.whl)"
+          sh installer/install.sh --no-wizard
+          sh installer/install.sh --no-wizard   # an update
+          ~/.local/bin/ai-workbench-setup questions > /dev/null
+          root="$XDG_DATA_HOME/ai-workbench"
+          "$root/app/venv/bin/python" scripts/e2e_setup.py "$root" --speech speech.wav
       - name: Install, run again, change, dictate, remove (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -65,7 +69,7 @@ jobs:
       - name: Logs
         if: failure()
         shell: bash
-        run: tail -n 60 "$RUNNER_TEMP/工作 台/logs/"*.log || true
+        run: tail -n 60 "$RUNNER_TEMP/工作 台/"{,ai-workbench/}logs/*.log || true
 
   windows-installer:
     runs-on: windows-latest

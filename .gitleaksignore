@@ -1,2 +1,0 @@
-# Not a secret: the public SHA-256 of tokenizer.json in versions.toml (PR #169). One commit only.
-4c2c613e526f0c611ddd59e7d573f90ca1a120f6:src/ai_workbench/setup/versions.toml:generic-api-key:29

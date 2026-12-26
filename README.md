@@ -42,6 +42,15 @@
 
 We build only the boss layer. The runtime and the coding workspace are existing open-source products; we do not rebuild them ([ADR 0018](docs/adr/0018-boss-layer-above-orca.md)). Everything runs on the owner's laptop today; a one-month cloud trial for non-private work starts in January 2027. Details: [architecture](docs/architecture.md).
 
+## Install your own
+
+It runs on your own computer with your own ChatGPT or Claude subscription. From v0.6.0 on, the [download page](https://github.com/EMUARU/ai-workbench/releases/latest) has the installers. The setup page is in Traditional Chinese for now.
+
+- **Windows**: run `AI-Workbench.exe`; no administrator rights. It is not signed, so Windows warns about an unknown publisher: choose "More info", then "Run anyway".
+- **Linux** (Python 3.12+): download `install.sh` and run `sh install.sh`. On a server without a screen it tells you how to reach the setup page.
+
+Then pick features on the setup page and sign in. Every question has a default and can be changed later. Details and what is not verified yet: [docs/setup.md](docs/setup.md).
+
 ## Roadmap
 
 | When | What |
