@@ -61,7 +61,8 @@ def test_settings_that_could_do_harm_move_nothing(tmp_path):
         {"skill_dirs": [Path(tmp_path).anchor]},
         {"skill_dirs": ["skills"]},
         {"skill_dirs": [str(tmp_path)]},
-        {"skill_dirs": ["~nobody-here/skills"]},
+        # Windows guesses a folder for a user it does not know; that one is just not there.
+        *([] if sys.platform == "win32" else [{"skill_dirs": ["~nobody-here/skills"]}]),
         {"skills_home": 5},
         {"skills_home": ""},
     ):

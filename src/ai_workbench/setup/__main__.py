@@ -1,16 +1,18 @@
 """``python -m ai_workbench.setup``: install, change and remove (docs/setup.md).
 
-    wizard [--no-browser]    the setup page in the browser
+wizard [--no-browser]    the setup page in the browser
 apply [--answers FILE]   do everything that is not done yet; FILE: {"claude": true, ...}
 questions                every question with its default, as JSON
-connect chatgpt|claude   the vendor's own sign-in, in this window
-start | stop             the background programs
+connect chatgpt|claude|phone|github   the vendor's own sign-in, in this window
+start                    the background programs, until they are asked to stop
+stop                     stop them and close our windows; 3: something is still running
 remove                   stop and unregister everything; settings and memory stay
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import dataclasses
 import json
 import os
@@ -21,8 +23,10 @@ from pathlib import Path
 
 from ai_workbench import vendors
 from ai_workbench.filelock import locked
-from ai_workbench.setup import answers, server, service, steps
+from ai_workbench.setup import answers, phone, render, server, service, steps
 from ai_workbench.setup.layout import Layout, default_root
+
+RUNNING = 3  # the Windows installer waits for the owner then; any other failure it repairs
 
 
 def _apply(at: Layout, given: dict) -> int:
@@ -30,9 +34,17 @@ def _apply(at: Layout, given: dict) -> int:
         print(f"{'✓' if state == 'done' else '…'} {step.title}", flush=True)
 
     with locked(at.state / "setup" / "apply", 1.0):
-        c = steps.Ctx(
-            at, server.prepare(at, given), say=lambda text: print(f"  {text}", flush=True)
-        )
+        a = server.prepare(at, given)
+        found, new = server.learn_phone(a)
+        if a["phone"] and found.state != "ready":
+            print("  手機還沒連好：先執行 connect phone，再 apply 一次", flush=True)
+        if a["github"]:
+            signed, name = server.learn_github()
+            new |= name
+            if signed != "yes":
+                print("  GitHub 還沒登入：先執行 connect github，再 apply 一次", flush=True)
+        a = server.prepare(at, new)
+        c = steps.Ctx(at, a, say=lambda text: print(f"  {text}", flush=True))
         worked = steps.apply(c, report=report)
     print(f"完成，這次做了 {worked} 步")
     return 0
@@ -40,6 +52,17 @@ def _apply(at: Layout, given: dict) -> int:
 
 def _connect(at: Layout, vendor: str) -> int:
     os.environ.update(steps.environment(at))
+    if vendor == "phone":
+        exe = phone.program()
+        if not exe:
+            raise steps.SetupError("還沒有 Tailscale：https://tailscale.com/download")
+        return subprocess.call(phone.sign_in(exe))  # noqa: S603
+    if vendor == "github":
+        exe = render.github()
+        if not exe:
+            raise steps.SetupError("還沒有 GitHub CLI：https://cli.github.com")
+        cmd = [exe, "auth", "login", "--web", "--hostname", "github.com", "--git-protocol", "https"]
+        return subprocess.call(cmd)  # noqa: S603
     cmd = list(vendors.resolve()[vendor].login)
     if cmd[0] == "openclaw":  # never a bare one: it would sign in to somebody's own OpenClaw
         cmd[0] = str(at.openclaw)
@@ -52,12 +75,20 @@ def _connect(at: Layout, vendor: str) -> int:
     return code
 
 
+def _stop(at: Layout) -> bool:
+    """The windows first: an open setup page could start the others again."""
+    closed = service.close_windows(at)
+    return service.stop(at) and closed
+
+
 def _remove(at: Layout) -> int:
     os.environ.update(steps.environment(at))
     service.clear_autostart()
-    stopped = service.stop(at)
+    stopped = _stop(at)
     if stopped:
         steps.Ctx(at, {}).forget("running")
+    with contextlib.suppress(steps.SetupError, ValueError, OSError):  # all else is done by now
+        server.learn_phone(server.load(at) | {"phone": False})
     print(f"已經停下來，也不會再自動啟動。你的設定、紀錄和記憶還在：{at.root}")
     return 0 if stopped else 1
 
@@ -76,7 +107,9 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("apply").add_argument("--answers", type=Path)
     sub.add_parser("questions")
     sub.add_parser("wizard").add_argument("--no-browser", action="store_true")
-    sub.add_parser("connect").add_argument("vendor", choices=["chatgpt", "claude"])
+    sub.add_parser("connect").add_argument(
+        "vendor", choices=["chatgpt", "claude", "phone", "github"]
+    )
     sub.add_parser("start")
     sub.add_parser("stop")
     sub.add_parser("remove")
@@ -97,13 +130,14 @@ def main(argv: list[str] | None = None) -> int:
             server.wizard(at, see)
             return 0
         if args.command == "connect":
-            return _connect(at, args.vendor)
+            with service.window(at):
+                return _connect(at, args.vendor)
         if args.command == "start":
             os.environ.update(steps.environment(at))
             keep = service.end_together()  # noqa: F841
             return 0 if service.serve(at, sys.executable) else 1
         if args.command == "stop":
-            return 0 if service.stop(at) else 1
+            return 0 if _stop(at) else RUNNING
         return _remove(at)
     except TimeoutError:
         print("設定程式已經在跑了", file=sys.stderr)

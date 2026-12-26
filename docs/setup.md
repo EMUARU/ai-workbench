@@ -2,17 +2,19 @@
 
 別人裝好、登入自己的帳號、看過客製化，就有完整功能（[ADR 0033](adr/0033-anyone-can-install-it.md)）。這份是設計：盤點、情境、證明。
 
-狀態：核心和設定頁做好了，安裝檔還沒有。設定頁還沒有的題目：手機連線、聽寫、主動準備、GitHub。
+狀態：核心、設定頁和 Windows 安裝檔做好了。設定頁還沒有的題目：聽寫。
 
 ## 現在怎麼用
 
-要有 Python 3.12，`ai-workbench` 裝在自己的 venv 裡（Linux 用 `--copies`，OpenClaw 不接受連結的 Python）。
+**Windows**：執行 `AI-Workbench-<版本>.exe`（CI「Installer」每次都做一份，在該次執行的 Artifacts；放到 Releases 還沒做）。沒有簽章，Windows 會說「不明的發行者」：按「其他資訊」→「仍要執行」。裝好會打開設定頁，之後從開始功能表的「AI Workbench 設定」再打開。更新就是再執行新的安裝檔；移除在 Windows 的「應用程式」。
+
+**其他，或自己動手**：要有 Python 3.12，`ai-workbench` 裝在自己的 venv 裡（Linux 用 `--copies`，OpenClaw 不接受連結的 Python）。
 
 ```
 python -m ai_workbench.setup wizard                     在瀏覽器打開設定頁
 python -m ai_workbench.setup questions                  每一題和預設
 python -m ai_workbench.setup apply --answers 答案.json   裝好，或照新的答案改；例：{"claude": true, "timezone": "Asia/Taipei"}
-python -m ai_workbench.setup connect chatgpt|claude     開官方的登入
+python -m ai_workbench.setup connect chatgpt|claude|phone|github   開官方的登入
 python -m ai_workbench.setup remove                     停掉、不再自動啟動；設定和記憶留著
 ```
 

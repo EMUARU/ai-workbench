@@ -3,7 +3,9 @@
 For a throw-away computer (CI, a container): it downloads Node, OpenClaw and Claude Code and
 registers programs that start by themselves. Nothing is signed in and no model is called.
 
-    python scripts/e2e_setup.py ROOT        (run with the Python that has ai-workbench)
+    python scripts/e2e_setup.py ROOT [--stay]     (run with the Python that has ai-workbench)
+
+--stay leaves it installed and running.
 """
 
 from __future__ import annotations
@@ -24,9 +26,13 @@ GIVEN = {
     "chatgpt": True,
     "claude": True,
     "reports": True,
+    "prep": True,
     "timezone": "Asia/Tokyo",
     "assistant_name": "小光",
 }
+
+
+LESS = {"private": False, "reports": False, "prep": False, "quiet_end": "07:30"}
 
 
 def check(what: str, ok: object) -> None:
@@ -108,7 +114,7 @@ def main() -> None:
     at.secretary_toml.write_text(text, "utf-8")
     rules = at.workspace("main") / "AGENTS.md"
     rules.write_text(rules.read_text("utf-8") + "\n我自己加的一行\n", "utf-8")
-    check("changing an answer has work", apply(private=False, reports=False, quiet_end="07:30") > 0)
+    check("changing an answer has work", apply(**LESS) > 0)
     text = at.secretary_toml.read_text("utf-8")
     check("my own edit is still there", 'quiet_start = "22:15"  # 我改的' in text)
     check("the new answer is there", 'quiet_end = "07:30"' in text)
@@ -125,6 +131,8 @@ def main() -> None:
     check("what we start ends when we are killed", not late.exists())
 
     check("somebody else's OpenClaw is untouched", tree(theirs) == before)
+    if "--stay" in sys.argv:
+        return
     check("remove works", setup(["--root", str(at.root), "remove"]) == 0)
     check("nothing runs any more", not running(at))
     check("the settings stay", at.secretary_toml.is_file())
