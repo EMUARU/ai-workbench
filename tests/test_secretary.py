@@ -487,7 +487,15 @@ def test_a_job_whose_result_reaches_no_chat_does_not_replace_the_old_one(cfg):
     code, out = run(["jobs", "--recreate"], sys, cfg)
     removed = [c[-1] for c in sys.calls if c[1:3] == ["automations", "remove"]]
     assert code == 1 and "舊的保留" in out
-    assert "a1" not in removed and removed.count("new") == 3
+    assert "a1" not in removed and removed.count("new") == 1  # the only one that had an old one
+    assert "聊過一次後" in out
+
+
+@pytest.mark.parametrize("key", ["agent:private:main", "main", 5])
+def test_reports_never_go_into_a_private_conversation(cfg, key):
+    cfg.panel_chat_session = key
+    sys = _added("announce -> creating conversation")
+    assert run(["jobs", "--recreate"], sys, cfg)[0] == 1 and sys.calls == []
 
 
 def test_the_rules_about_cards_come_only_with_cards():

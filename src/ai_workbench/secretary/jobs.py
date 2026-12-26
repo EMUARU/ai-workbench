@@ -15,6 +15,7 @@ import unicodedata
 from ai_workbench.doctor.system import System
 from ai_workbench.secretary.config import SecretaryConfig
 
+PRIVATE = "agent:private:"  # nothing general is written into a private conversation
 OLD_NAMES = ["祕書：白天檢查"]  # trigger-script job from 0.3.x, stalls the Gateway
 
 
@@ -136,6 +137,9 @@ def _nowhere(added: str) -> str | None:
 
 
 def sync(system: System, cfg: SecretaryConfig, recreate: bool = False) -> tuple[int, list[str]]:
+    chat = cfg.panel_chat_session
+    if not isinstance(chat, str) or not chat.startswith("agent:") or chat.startswith(PRIVATE):
+        return 1, ["panel_chat_session 要是一般代理的對話，例如 agent:main:main；什麼都沒建立"]
     jobs = list_jobs(system, cfg)
     if jobs is None:
         return 1, ["讀不到現有排程（openclaw automations list 失敗），什麼都沒建立"]
@@ -179,7 +183,7 @@ def sync(system: System, cfg: SecretaryConfig, recreate: bool = False) -> tuple[
             [
                 cfg.openclaw, "automations", "add", "--name", name,
                 "--cron", cron, "--tz", cfg.timezone, "--session", "isolated",
-                "--session-key", cfg.panel_chat_session, "--announce",
+                "--session-key", chat, "--announce",
                 "--message", message, "--json",
             ],
             180,
@@ -188,7 +192,11 @@ def sync(system: System, cfg: SecretaryConfig, recreate: bool = False) -> tuple[
             code = 1
             log.append(f"建立失敗，舊的保留：{name}")
             continue
-        if (new := _nowhere(res.out)) is not None:
+        new = _nowhere(res.out)
+        if new and not ids:  # nobody chatted yet: a report by push only is better than none
+            log.append(f"已建立：{name}（還沒有聊天可貼，聊過一次後執行 jobs --recreate）")
+            continue
+        if new:
             code = 1
             log.append(f"結果貼不進聊天，舊的保留：{name}")
             remove([new], f"剛建立的 {name}")
