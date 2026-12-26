@@ -265,6 +265,27 @@ async function reader(p) {
 }
 
 const cases = {
+  "#63 every layout: kept, nothing past the edge on a narrow phone with large letters": async (p, l) => {
+    const choose = (name, label) => p.click(`#sheet label:has(input[name="${name}"]):has-text("${label}")`);
+    l.state.quota.items[0].name = "很長很長的廠商名字";
+    l.add("them", "|甲|乙|丙|丁|\n|-|-|-|-|\n|一二三四五六|一二三四五六|一二三四五六|一二三四五六|\n\n`averylongwordwithoutanyspaceatallinitanywhere`");
+    await p.setViewportSize({ width: 320, height: 640 });
+    for (const [layout, shape] of [["圓環", ".hoop"], ["信紙", ".chip"], ["泡泡", ".quota"]]) {
+      if (await p.evaluate(() => document.body.dataset.view === "chat")) await p.click("#switch");
+      await p.click("#open-look");
+      await choose("size", "大");
+      await choose("layout", layout);
+      await p.keyboard.press("Escape");
+      await p.reload();
+      await p.waitForSelector(shape);
+      for (const view of ["home", "chat"]) {
+        if (view === "chat") await p.click("#switch");
+        await wait(200);
+        const past = await p.evaluate(() => [document.documentElement.scrollWidth, ...[...document.querySelectorAll("header, #parts *, #talk > li, #dock, #foot")].filter((e) => !e.closest(".wide, pre")).map((e) => e.getBoundingClientRect().right)].filter((x) => x > 320.5));
+        assert.deepEqual(past, [], `${layout} ${view}`);
+      }
+    }
+  },
   "the empty box is as high as its line, from the start and in every text size": async (p) => {
     const fits = () => p.evaluate(() => {
       const box = document.querySelector("#say");

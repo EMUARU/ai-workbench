@@ -1,5 +1,5 @@
 // What every page draws with: elements, what a model writes, and the chosen colours.
-import { PALETTES, blocks, cells, inline } from "./model.js";
+import { PALETTES, blocks, cells, colours, inline } from "./model.js";
 
 /** An element from data. Text is always text; nothing here turns data into markup. */
 export function h(tag, props, ...kids) {
@@ -20,13 +20,14 @@ export function applyPalette(look, dark) {
   const root = document.documentElement;
   const palette = PALETTES[look.palette];
   if (look.scheme !== "system") dark = look.scheme === "dark";
-  const c = palette[dark ? "dark" : "light"];
-  for (const [name, value] of Object.entries(c)) root.style.setProperty(name === "meInk" ? "--me-ink" : `--${name}`, value);
+  const c = colours(palette[dark ? "dark" : "light"], look.layout);
+  for (const [name, value] of Object.entries(c)) root.style.setProperty(`--${name.replace(/[A-Z]/g, (l) => `-${l.toLowerCase()}`)}`, value);
   if (palette.font) root.style.setProperty("--font", palette.font);
   else root.style.removeProperty("--font");
   root.style.colorScheme = dark ? "dark" : "light";
   root.dataset.size = look.size;
-  document.querySelector('meta[name="theme-color"]').content = c.bg;
+  root.dataset.layout = look.layout;
+  document.querySelector('meta[name="theme-color"]').content = c.paper;
 }
 
 /** What a model wrote, as elements. */

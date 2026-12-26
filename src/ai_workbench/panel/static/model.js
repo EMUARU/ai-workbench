@@ -36,6 +36,8 @@ export const PALETTES = {
   },
 };
 
+/** How things are laid out; any palette goes with any of them. */
+export const LAYOUTS = { bubble: "泡泡", ring: "圓環", letter: "信紙" };
 export const SCHEMES = { system: "跟手機", light: "亮", dark: "暗" };
 export const SIZES = { small: "小", normal: "標準", large: "大" };
 export const QUOTAS = { left: "還剩多少", used: "用了多少" };
@@ -44,6 +46,7 @@ export const READS = { off: "不唸", spoken: "我用說的才唸", all: "都唸
 export const SECTIONS = { needs: "等你", outside: "外面的事", work: "正在做", promises: "之後", quota: "額度" };
 
 export const DEFAULT_LOOK = {
+  layout: "bubble",
   palette: "cream",
   scheme: "system",
   size: "normal",
@@ -56,6 +59,22 @@ export const DEFAULT_LOOK = {
   hidden: [],
 };
 
+const ORDERS = { bubble: DEFAULT_LOOK.order, ring: ["quota", "needs", "outside", "work", "promises"], letter: DEFAULT_LOOK.order };
+
+/** The settings with another layout. The rings belong on top, but an order the owner made stays. */
+export function withLayout(look, layout) {
+  const own = look.order.join() !== ORDERS[look.layout].join();
+  return { ...look, layout, order: own ? look.order : ORDERS[layout] };
+}
+
+const mix = (a, b, share) => `#${[1, 3, 5].map((i) => Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - share) + parseInt(b.slice(i, i + 2), 16) * share).toString(16).padStart(2, "0")).join("")}`;
+
+/** A palette for one layout: ``paper`` lies behind everything, ``soft`` is a light accent. */
+export function colours(c, layout) {
+  const letter = layout === "letter";
+  return { ...c, paper: letter ? c.track : c.bg, paperSub: letter ? c.ink : c.sub, soft: mix(c.card, c.accent, 0.28) };
+}
+
 /** Saved settings, checked one by one: a bad value falls back alone. */
 export function cleanLook(raw) {
   const r = raw && typeof raw === "object" ? raw : {};
@@ -65,6 +84,7 @@ export function cleanLook(raw) {
   // Newer than the owner's order: it goes under what waits for them, not to the far end.
   if (order.includes("needs") && !order.includes("outside")) order.splice(order.indexOf("needs") + 1, 0, "outside");
   return {
+    layout: pick(LAYOUTS, "layout"),
     palette: pick(PALETTES, "palette"),
     scheme: pick(SCHEMES, "scheme"),
     size: pick(SIZES, "size"),
@@ -143,7 +163,7 @@ export function vendorView(vendor, now, mode) {
   if (full) return { ...quotaView(full, now, mode), text: `${name(full)}可能用完了`, note: "" };
   if (!known.length) return { known: false, low: false, width: 0, text: "現在不明", note: "" };
   const v = quotaView(known[0], now, mode);
-  return { ...v, text: name(known[0]) + v.text, note: unknown.length ? `${unknown.map((w) => WINDOWS[w.window]).join("、")}不明` : "" };
+  return { ...v, share: `${Math.round(v.width)}%`, text: name(known[0]) + v.text, note: unknown.length ? `${unknown.map((w) => WINDOWS[w.window]).join("、")}不明` : "" };
 }
 
 /** When the next number (or "may be used up") on the page stops being current, or null. */
