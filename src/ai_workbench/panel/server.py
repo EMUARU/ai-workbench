@@ -182,6 +182,8 @@ class _Handler(BaseHTTPRequestHandler):
             "/api/facts": (facts.listing, MAX_BODY),
             "/api/fact": (facts.change, MAX_BODY),
             "/api/chat/hear": (chat.hear, MAX_SOUND_BODY),
+            "/api/chat/ready": (chat.ready, MAX_BODY),
+            "/api/chat/aloud": (chat.aloud, MAX_BODY),
             "/api/task": (self.server.task, MAX_BODY),
             "/api/pin": (self.server.pin, MAX_BODY),
         }
@@ -230,7 +232,17 @@ class _Handler(BaseHTTPRequestHandler):
                     "",
                     **{
                         k: got[k]
-                        for k in ("text", "id", "facts", "topics", "items", "more", *FOUND, *ROOM)
+                        for k in (
+                            "text",
+                            "sound",
+                            "id",
+                            "facts",
+                            "topics",
+                            "items",
+                            "more",
+                            *FOUND,
+                            *ROOM,
+                        )
                         if k in got
                     },
                 )

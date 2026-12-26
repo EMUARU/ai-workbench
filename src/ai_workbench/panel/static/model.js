@@ -43,6 +43,8 @@ export const SIZES = { small: "小", normal: "標準", large: "大" };
 export const QUOTAS = { left: "還剩多少", used: "用了多少" };
 export const STARTS = { home: "小窗", chat: "聊天" };
 export const READS = { off: "不唸", spoken: "我用說的才唸", all: "都唸" };
+export const PAUSES = { short: "短", normal: "普通", long: "長" }; // in a conversation: this long a silence ends a sentence
+export const VOICES = { "zh-TW-HsiaoChenNeural": "曉臻", "zh-TW-HsiaoYuNeural": "曉雨", "zh-CN-XiaoyiNeural": "曉伊", "zh-TW-YunJheNeural": "雲哲" };
 export const SECTIONS = { needs: "等你", outside: "外面的事", work: "正在做", promises: "之後", quota: "額度" };
 
 export const DEFAULT_LOOK = {
@@ -54,6 +56,8 @@ export const DEFAULT_LOOK = {
   start: "home",
   undo: true,
   read: "off",
+  pause: "normal",
+  voice: "zh-TW-HsiaoChenNeural",
   handsfree: false, // what was said goes out without a look at the words
   order: ["needs", "outside", "work", "promises", "quota"],
   hidden: [],
@@ -92,6 +96,8 @@ export function cleanLook(raw) {
     start: pick(STARTS, "start"),
     undo: typeof r.undo === "boolean" ? r.undo : DEFAULT_LOOK.undo,
     read: pick(READS, "read"),
+    pause: pick(PAUSES, "pause"),
+    voice: pick(VOICES, "voice"),
     handsfree: typeof r.handsfree === "boolean" ? r.handsfree : DEFAULT_LOOK.handsfree,
     order: [...order, ...DEFAULT_LOOK.order.filter((s) => !order.includes(s))],
     hidden: known(r.hidden).filter((s) => s !== "needs"),
@@ -506,6 +512,7 @@ export const UNHEARD = {
   unheard: "沒聽出內容。可以再試一次，或重新說。",
   part: "聽寫沒有完成。錄音還在，可以再試一次。",
   deaf: "筆電還不能聽寫。可以先用鍵盤上的麥克風。",
+  nobody: "沒聽到你說話，對話先停在這裡。",
   later: "筆電還在準備，或正在聽另一段。等一下再試。",
   away: "沒送到筆電，錄音還在，連上再試一次。",
 };
@@ -569,6 +576,37 @@ export function aloud(text) {
     }
   }
   return text.length > 4000 ? [...pieces, "後面在畫面上。"] : pieces;
+}
+
+/** The same pieces while the answer is still being written: only sentences that are over, and
+ *  nothing that may still turn out to be code, a table or bold. More text only adds pieces. */
+export function aloudSoFar(text) {
+  let ready = /^[^]*(?:[。！？；\n]|[!?;](?=\s))/.exec(text)?.[0] ?? ""; // "?" is also in addresses
+  if (ready.split("```").length % 2 === 0) ready = ready.slice(0, ready.lastIndexOf("```"));
+  ready = ready.replace(/(^|\n)([^\n]*\|[^\n]*\n?)+$/, "$1");
+  const line = ready.lastIndexOf("\n", ready.length - 2) + 1;
+  if (ready.slice(line).split("**").length % 2 === 0) ready = ready.slice(0, ready.lastIndexOf("**"));
+  return aloud(ready);
+}
+
+/** Tells from the loudness alone when somebody has finished speaking: "end", or "nobody" when
+ *  no one began. The room's own noise is what it hears between the words. */
+export function makeListener(pause) {
+  const still = { short: 800, normal: 1300, long: 2500 }[pause];
+  let floor = 0.01;
+  let begun = 0;
+  let spoke = 0; // how many times it was loud
+  let last = 0;
+  return (level, now) => {
+    begun ||= now;
+    floor = Math.min(0.04, level, floor * 1.015) || 0.0001;
+    if (level > Math.max(0.01, floor * 2.5)) {
+      spoke++;
+      last = now;
+    }
+    if (spoke >= 3) return now - last >= still ? "end" : "";
+    return now - begun >= 20_000 ? "nobody" : "";
+  };
 }
 
 /** A sentence in pieces of one breath, cut after a comma or a space where there is one. */

@@ -271,7 +271,13 @@ class Room:
 
     def _as(self, visit: _Visit) -> SecretaryConfig:
         """Settings with which ``chat.py`` knows this conversation and no other."""
-        return replace(self.cfg, panel_chat_session=visit.key, panel_cards=False, panel_voice=False)
+        return replace(
+            self.cfg,
+            panel_chat_session=visit.key,
+            panel_cards=False,
+            panel_voice=False,
+            panel_speaker="",
+        )
 
     def send(self, body: object) -> dict:
         # The page repeats this by itself: that is not the owner being there.

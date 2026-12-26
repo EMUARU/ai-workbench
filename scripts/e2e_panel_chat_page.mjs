@@ -150,6 +150,14 @@ class Laptop {
       const got = await this.kept(body);
       return r.writeHead(got.why ? 409 : 200, { "Content-Type": "application/json" }).end(JSON.stringify({ why: "", ...got }));
     }
+    if (url.pathname === "/api/chat/ready") {
+      this.readied = (this.readied ?? 0) + 1;
+      return why("");
+    }
+    if (url.pathname === "/api/chat/aloud") {
+      (this.aloud ??= []).push(body);
+      return this.sound ? r.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ why: "", sound: this.sound })) : why("mute");
+    }
     if (url.pathname === "/api/chat/hear") {
       this.heard.push(Buffer.from(body.sound, "base64"));
       await wait(100);
@@ -170,6 +178,10 @@ class Laptop {
     }
     if (mode === "hang") await new Promise((r) => (this.free = r));
     if (mode === "silent") return why(""); // taken, never shown
+    if (mode === "answers first") {
+      why("");
+      return setTimeout(() => this.add("me", body.text, body.id), 700); // as the real one does
+    }
     if (!this.talk.messages.some((m) => m.sent === body.id)) this.add("me", body.text, body.id, body.photos?.length ?? 0, body.files?.map((f) => f.name));
     if (mode === "no answer") {
       this.mode = "ok";
@@ -264,7 +276,145 @@ async function reader(p) {
   };
 }
 
+/** A tenth of a second of silence, as a sound file. */
+const WAV = (() => {
+  const b = Buffer.alloc(44 + 1600);
+  b.write("RIFF", 0); b.writeUInt32LE(36 + 1600, 4); b.write("WAVEfmt ", 8); b.writeUInt32LE(16, 16);
+  b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22); b.writeUInt32LE(8000, 24); b.writeUInt32LE(16000, 28);
+  b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write("data", 36); b.writeUInt32LE(1600, 40);
+  return b.toString("base64");
+})();
+/** The microphone is loud for ``ms`` each time it is opened, then silent. */
+const speaksFor = (p, ms) => p.evaluate((n) => {
+  navigator.mediaDevices.getUserMedia = async () => {
+    window.opened = (window.opened ?? 0) + 1;
+    const c = new AudioContext();
+    const tone = c.createOscillator();
+    const gain = c.createGain();
+    const out = c.createMediaStreamDestination();
+    tone.connect(gain).connect(out);
+    gain.gain.value = window.silent ? 0 : 0.4;
+    gain.gain.setValueAtTime(0, c.currentTime + n / 1000);
+    tone.start();
+    return out.stream;
+  };
+}, ms);
+
 const cases = {
+  "#63 a conversation by voice: hears the end, sends, reads while it is written, listens again": async (p, l) => {
+    const r = await reader(p);
+    await speaksFor(p, 900);
+    await p.click("#talk-on");
+    await until(() => l.sends.length === 1, "sent by itself", 8000);
+    assert.equal(l.sends[0].text, "改成長條圖");
+    assert.equal(l.readied, 1); // while the owner spoke
+    await until(async () => (await p.innerText("#ear-line")).includes("正在想"), "thinks");
+    l.picture({ busy: true, run: "r1", saying: "好，改好了。還" });
+    await r.is("好，改好了。"); // before the answer is whole
+    assert.match(await p.innerText("#ear-line"), /插話/);
+    l.say("say", { run: "r1", add: "有一件事。" });
+    await r.is("還有一件事。");
+    assert.equal(await p.evaluate(() => window.opened), 1); // it does not hear itself
+    Object.assign(l.talk, { busy: false, run: "", saying: "" });
+    l.add("them", "好，改好了。還有一件事。要匯出嗎");
+    await r.is("要匯出嗎"); // only what is new
+    await until(() => l.sends.length === 2, "listened again", 8000);
+    await p.click("#ear-off");
+    await until(() => p.isHidden("#ear"), "over");
+    l.add("them", "這句不唸。");
+    await wait(900);
+    await r.is();
+    assert.equal(await p.evaluate(() => window.opened), 2);
+  },
+  "#63 a conversation goes on when the laptop answers before the picture; all is read, nothing twice": async (p, l) => {
+    const r = await reader(p);
+    l.mode = "answers first";
+    await speaksFor(p, 900);
+    await p.click("#talk-on");
+    await until(() => l.sends.length === 1, "sent", 8000);
+    await until(() => l.talk.messages.at(-1).sent === l.sends[0].id, "shown");
+    l.add("them", "第一句。第二句。第三句。"); // reading aloud is off: that is for typing
+    await until(() => p.evaluate(() => window.read.length === 1), "begins");
+    await p.evaluate(() => document.querySelector("#refresh").click()); // the page draws itself again
+    await r.is("第一句。", "第二句。", "第三句。");
+    await until(() => l.sends.length === 2, "listened again", 8000);
+    // The owner ends it while the answer is being written: the rest is not read from the start.
+    l.mode = "ok";
+    await until(() => l.talk.messages.at(-1).sent === l.sends[1].id, "shown");
+    l.picture({ busy: true, run: "r2", saying: "開頭。還" });
+    await r.is("開頭。");
+    await p.click("#ear-off");
+    await r.choose("都唸");
+    l.add("them", "開頭。還有。");
+    await wait(900);
+    await r.is();
+    Object.assign(l.talk, { busy: false, run: "", saying: "" });
+    l.picture();
+    l.add("them", "新的一句。");
+    await r.is("新的一句。");
+  },
+  "#63 a call in the middle of a sentence ends the conversation, and sends nothing": async (p, l) => {
+    await reader(p);
+    await speaksFor(p, 60_000);
+    await p.evaluate(() => {
+      const open = navigator.mediaDevices.getUserMedia;
+      navigator.mediaDevices.getUserMedia = async () => (window.line_ = await open());
+    });
+    await p.click("#talk-on");
+    await wait(1200);
+    await p.evaluate(() => window.line_.getAudioTracks()[0].dispatchEvent(new Event("ended")));
+    await until(() => p.evaluate(() => document.querySelector("#say").value === "改成長條圖"), "in the box");
+    await until(() => p.isHidden("#ear"), "over");
+    await wait(300);
+    assert.equal(l.sends.length, 0);
+  },
+  "#63 in a conversation: a tap cuts in, silence and a hidden page end it": async (p, l) => {
+    const r = await reader(p);
+    await speaksFor(p, 900);
+    await p.click("#talk-on");
+    await until(() => l.sends.length === 1, "sent", 8000);
+    l.picture({ busy: true, run: "r1", saying: "第一句。第二句。第三句。" });
+    await until(() => p.evaluate(() => window.read.length > 0), "reads");
+    await p.click("#send");
+    await until(() => p.evaluate(() => window.opened === 2), "listens");
+    assert.equal(l.stops.length, 0); // the work goes on
+    await wait(600);
+    await hidden(p, true);
+    await hidden(p, false);
+    await until(() => p.isHidden("#ear"), "over", 8000);
+    await wait(500);
+    assert.equal(l.sends.length, 1); // what was said is in the box, not sent
+    await until(() => p.evaluate(() => document.querySelector("#say").value === "改成長條圖"), "in the box");
+    await p.fill("#say", "");
+    Object.assign(l.talk, { busy: false, run: "", saying: "" });
+    l.add("them", "第一句。第二句。第三句。");
+    await p.evaluate(() => { window.silent = true; const now = Date.now; let t = 0; Date.now = () => now() + (t += 40); });
+    await wait(700);
+    await p.click("#talk-on");
+    await until(async () => /沒聽到你說話/.test(await p.innerText("#line")), "ends", 20_000);
+    assert.ok(await p.isHidden("#ear"));
+    assert.ok(r);
+  },
+  "#63 the laptop's voice reads, two sentences ahead; when it fails the phone goes on": async (p, l) => {
+    const r = await reader(p);
+    l.state.speaker = true;
+    l.sound = WAV;
+    await p.click("#refresh");
+    await until(() => p.evaluate(() => fetch("api/state").then(() => true)), "state");
+    await wait(300);
+    await r.choose("都唸");
+    await p.click("#open-look");
+    await p.click('#sheet label:has(input[name="voice"]):has-text("雲哲")');
+    await p.keyboard.press("Escape");
+    l.add("them", "一。二。三。");
+    await until(() => l.aloud?.length === 3, "all three");
+    assert.deepEqual(l.aloud[0], { text: "一。", voice: "zh-TW-YunJheNeural" });
+    await until(() => p.isHidden("#quiet"), "read to the end");
+    await r.is();
+    l.sound = "";
+    l.add("them", "四。五。");
+    await r.is("四。", "五。");
+  },
   "#63 every layout: kept, nothing past the edge on a narrow phone with large letters": async (p, l) => {
     const choose = (name, label) => p.click(`#sheet label:has(input[name="${name}"]):has-text("${label}")`);
     l.state.quota.items[0].name = "很長很長的廠商名字";
