@@ -2,10 +2,11 @@
 // Rules without a page are in model.js; what holds and why is in docs/panel.md.
 import { base64, makePhotos, ready } from "./photos.js";
 import { makeReader, makeVoice } from "./voice.js";
-import { cells, saidSince, UNHEARD, HEAR_MAX_S, MAX_ALL, MAX_PHOTOS, MAX_SEND, UNDO_MS, UNSEEN_MS, WHY, afterTry, again, ago, askOld, blocks, cleanOutbox, clock, delivered, gist, inline, missing, nextToSend, openAnswers, paused, sayLine } from "./model.js";
+import { CARD, aimOf, merged, cells, saidSince, UNHEARD, HEAR_MAX_S, MAX_ALL, MAX_PHOTOS, MAX_SEND, UNDO_MS, UNSEEN_MS, WHY, afterTry, again, ago, askOld, blocks, cleanOutbox, clock, delivered, gist, inline, missing, nextToSend, openAnswers, paused, sayLine } from "./model.js";
 
-const KEYS = { outbox: "panel-outbox", draft: "panel-draft", shots: "panel-shots", talk: "panel-talk", answers: "panel-answers", seen: "panel-seen" };
+const KEYS = { outbox: "panel-outbox", draft: "panel-draft", shots: "panel-shots", talk: "panel-talk", answers: "panel-answers", aim: "panel-aim", seen: "panel-seen", space: "panel-space" };
 const KEEP = 40; // messages in the copy for offline
+const KEEP_CARD = 12; // of each card
 const HEAVY = 4; // tries with photos that do not get through before the page asks
 const QUIET_MS = 40_000; // the laptop is heard every 15 s; longer means the line is dead
 const SHOWN = 60;
@@ -13,9 +14,10 @@ const SHOWN_MAX = 500; // as in chat.py
 
 /**
  * ``h``, ``stored``, ``store``: see app.js. ``changed`` is called when something the home
- * view shows may be different, ``look`` opens a photo. ``sample`` is a made-up conversation for the preview.
+ * view shows may be different, ``look`` opens a photo, ``open`` a card, ``choose`` asks what
+ * the next words are about. ``sample`` is a made-up conversation for the preview.
  */
-export function makeChat({ h, stored, store, changed, look, sample }) {
+export function makeChat({ h, stored, store, changed, look, open, choose, sample }) {
   const $ = (id) => document.getElementById(id);
   const box = $("say");
   const photos = makePhotos();
@@ -31,8 +33,8 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
   let reads = null; // which answers are read aloud; null: just opened
   let dictated = false; // the box holds words that were spoken
   let byVoice = false; // the last message was
-  let heardOf = null; // ids of the messages that were read or are old; null: not known yet
-  let hushed = false; // an answer was stopped: what is left of it is not read
+  const heardOf = new Map(); // card -> ids of its messages that were read or are old; none: not known yet
+  const hushed = new Set(); // cards whose answer was stopped: what is left of it is not read
   let held = false; // something may wait to be read until the microphone is off
   let talkAt = 0; // from when on the button opens the microphone
   let chief = "總管";
@@ -43,7 +45,16 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
   let fails = 0;
   let timer = 0; // for the next connection
   let shown = SHOWN;
-  let talk = null;
+  let talk = null; // the everyday conversation
+  const cards = new Map(); // card -> its own conversation, as ``talk``
+  let carded = false; // the laptop offers cards
+  let things = []; // the owner's list, as far as the laptop sends it
+  const known = new Map(); // card -> { text, space }: also those not on that list any more
+  let longer = true; // the list has more than the laptop sends, or was not read yet
+  let spaces = []; // the open projects
+  let read_ = false; // they were read at least once
+  let space = ""; // the one on the screen: a project's id, or "" for everyday
+  let aimed = null; // what the owner chose the next words to be about; null: guess
   let outbox = [];
   let answers = {};
   const lost = new Set();
@@ -51,12 +62,70 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
   let leaving = null; // the page is hidden: the ids it still hands over, and no others
   let sentAt = 0;
   let tries = 0;
+  const slow = new Map(); // card -> { n, at }: its conversation takes nothing before ``at``
   let heavy = { id: "", n: 0 }; // tries in a row in which this message's photos did not get through
   let pumpTimer = 0;
-  let stopping = "";
+  const stopping = new Map(); // card -> the answer that is being stopped
   let tick = 0;
   let told = "";
   const rows = new Map(); // id -> { was, el }: a row that did not change stays the same element
+
+  // --- cards and spaces -----------------------------------------------------------------
+
+  const NONE = { session: "", messages: [], waiting: [], more: false, busy: false, run: "", saying: "" };
+  /** The conversation about ``card``; one that was never opened is empty. */
+  const of = (card) => (card ? cards.get(card) ?? NONE : talk);
+  const every = () => [talk, ...cards.values()].filter(Boolean);
+  /** Which space a card is shown in. One of a closed project is not lost: it is in everyday. */
+  const homeOf = (card) => {
+    const id = !card || card.startsWith("S") ? card : known.get(card)?.space ?? cards.get(card)?.space ?? "";
+    return !read_ || spaces.some((s) => s.id === id) ? id : "";
+  };
+  /** The name of a card or a space. A number says more than a wrong name. */
+  const titleOf = (card) => (card ? spaces.find((s) => s.id === card)?.name ?? known.get(card)?.text ?? cards.get(card)?.title ?? card : "日常");
+  const inSpace = (id) => every().filter((t) => homeOf(t.card ?? "") === id);
+  const lately = (card) => Math.max(0, ...of(card)?.messages.filter((m) => m.who !== "note").slice(-3).map((m) => new Date(m.at).getTime() || 0) ?? []);
+
+  /** The last words in this space, from either side: { card, at }. A short answer is to them. */
+  const lastSaid = () => [...outbox.filter((m) => homeOf(m.card) === space), ...inSpace(space).map((t) => ({ card: t.card ?? "", at: lately(t.card ?? "") }))].reduce((a, b) => (a && a.at > b.at ? a : b), null);
+  let answering = null; // the same, when the owner began to write: it must not move under the finger
+
+  /** What the words in the box are about. In the chat only things of the space on the
+   *  screen are guessed; from the home view all of them. */
+  function aim() {
+    if (!carded) return "";
+    if (aimed !== null) return aimed;
+    const all = matters();
+    const number = longer && box.value.toUpperCase().match(/C\d{4}-\d{1,6}/)?.[0];
+    if (number && !all.some((t) => t.id === number)) return number; // the laptop knows if there is one
+    return aimOf(box.value, inView ? all.filter((t) => homeOf(t.id) === space) : all, answering ?? lastSaid(), Date.now(), all) || (inView ? space : "");
+  }
+
+  /** What can be talked about: the list, and what was talked about, done or not. */
+  const matters = () => [...new Set([...things.map((t) => t.id), ...cards.keys()])].filter((id) => CARD.test(id) && id.startsWith("C")).map((id) => ({ id, title: titleOf(id) }));
+
+  /** Android closes pages in the background: what was chosen comes back with the draft. */
+  const keepAim = () => sample || store(KEYS.aim, aimed !== null || answering ? { aimed, answering } : null);
+
+  function aimAt(card) {
+    if (inView) visit(homeOf(card));
+    aimed = card;
+    keepAim();
+    dock();
+    box.focus();
+  }
+
+  function visit(id) {
+    if (id === space) return;
+    space = id;
+    answering = null;
+    if (aimed !== null && homeOf(aimed) !== id) aimed = null;
+    mix = null;
+    keepAim();
+    if (!sample) store(KEYS.space, id || null);
+    draw(true);
+    if (inView) toEnd();
+  }
 
   // --- what is kept on the phone ------------------------------------------------------
 
@@ -81,9 +150,21 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
     answers = openAnswers(stored(KEYS.answers), outbox, Date.now());
     keep(); // finds out whether the phone stores at all
     const copy = stored(KEYS.talk);
-    if (Array.isArray(copy?.messages) && Array.isArray(copy.waiting)) talk = { ...copy, busy: false, run: "", saying: "" };
+    const whole = (t) => Array.isArray(t?.messages) && Array.isArray(t.waiting);
+    const quiet = { busy: false, run: "", saying: "" };
+    if (whole(copy)) {
+      const { others, ...mine } = copy;
+      talk = { ...mine, ...quiet };
+      for (const t of Array.isArray(others) ? others : []) if (whole(t) && CARD.test(t.card)) cards.set(t.card, { ...t, ...quiet });
+    }
+    const last = stored(KEYS.space);
+    if (typeof last === "string") space = last;
     const draft = stored(KEYS.draft);
     if (typeof draft === "string") box.value = draft;
+    const to = stored(KEYS.aim);
+    if (!box.value && !stored(KEYS.shots)) return;
+    if (CARD.test(to?.aimed) || to?.aimed === "") aimed = to.aimed;
+    if (box.value && typeof to?.answering?.card === "string" && Number.isFinite(to.answering.at)) answering = to.answering;
   }
   /** Not the owner any more: nothing said here stays on this phone. */
   function forget() {
@@ -93,6 +174,10 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
     stopReading();
     on = false;
     talk = null;
+    cards.clear();
+    known.clear();
+    things = [];
+    [space, aimed, answering, mix] = ["", null, null, null];
     outbox = [];
     answers = {};
     box.value = "";
@@ -116,11 +201,11 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
 
   function listen() {
     if (!on || document.visibilityState !== "visible") return;
-    if (sample) return picture(sample);
+    if (sample) return [sample, ...(sample.others ?? [])].forEach((t) => picture(t));
     leaving = null;
     hush();
     heard = Date.now();
-    const mine = (source = new EventSource(`api/chat?shown=${shown}`));
+    const mine = (source = new EventSource(`api/chat?cards=1&shown=${shown}`));
     const hear = (name, act) =>
       mine.addEventListener(name, (e) => {
         if (mine !== source) return;
@@ -141,10 +226,11 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
       picture(t);
     });
     hear("say", (s) => {
-      if (!talk) return;
-      talk.saying = (s.anew ? "" : talk.saying) + s.add;
-      talk.run = s.run;
-      talk.busy = true;
+      const t = s.card ? cards.get(s.card) : talk;
+      if (!t) return;
+      t.saying = (s.anew ? "" : t.saying) + s.add;
+      t.run = s.run;
+      t.busy = true;
       soon();
     });
     hear("lost", ({ id }) => lost.add(id));
@@ -154,29 +240,42 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
   }
 
   function picture(t) {
-    talk = t;
-    if (t.run !== stopping) stopping = "";
+    const card = t.card ?? "";
+    mix = null;
+    if (card) cards.set(card, t);
+    else {
+      talk = t;
+      // Those the laptop does not follow any more would never change again.
+      for (const id of cards.keys()) if (t.cards && !t.cards.includes(id)) cards.delete(id);
+    }
+    if (t.run !== stopping.get(card)) stopping.delete(card);
+    if (slow.has(card)) slow.get(card).at = 0; // something changed there: try again
     sync();
     const waiting = delivered(outbox, t);
     const some = waiting.length < outbox.length;
-    outbox = missing(waiting, t.busy, lost, Date.now());
+    outbox = notSeen(waiting);
     keep();
     if (some) tidy();
-    if (!sample) store(KEYS.talk, { ...t, messages: t.messages.slice(-KEEP).map((m) => (m.text.length > 4000 ? { ...m, text: m.text.slice(0, 4000), cut: true } : m)) });
+    if (!sample && talk) {
+      const small = (x, most) => ({ ...x, more: x.more || x.messages.length > most, messages: x.messages.slice(-most).map((m) => (m.text.length > 4000 ? { ...m, text: m.text.slice(0, 4000), cut: true } : m)) });
+      store(KEYS.talk, { ...small(talk, KEEP), others: [...cards.values()].map((x) => small(x, KEEP_CARD)) });
+    }
     pump();
     draw();
-    readNew();
+    readNew(t);
   }
+
+  /** Each message by what goes on in its own conversation. */
+  const notSeen = (all) => all.flatMap((m) => missing([m], of(m.card)?.busy, lost, Date.now()));
 
   /** Reads what the chief said since the last picture. Nothing old: not when the page opens,
    *  comes back to the front, or loads earlier words. */
-  function readNew() {
-    held = heardOf !== null && ["opening", "on"].includes(voice.state()); // the microphone would hear it
-    if (held) return;
-    const fresh = heardOf ? saidSince(talk.messages, heardOf) : [];
-    heardOf ??= new Set();
-    for (const m of talk.messages) if (m.id) heardOf.add(m.id);
-    if (hushed && fresh.length) return void (hushed = false);
+  function readNew(t) {
+    const known = heardOf.get(t.card ?? "");
+    if (known && ["opening", "on"].includes(voice.state())) return void (held = true); // the microphone would hear it
+    const fresh = known ? saidSince(t.messages, known) : [];
+    heardOf.set(t.card ?? "", new Set([...(known ?? []), ...t.messages.map((m) => m.id).filter(Boolean)]));
+    if (fresh.length && hushed.delete(t.card ?? "")) return;
     if (reads === "all" || (reads === "spoken" && byVoice)) for (const m of fresh) reader.read(m.text);
   }
 
@@ -184,13 +283,13 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
   function moveOn(spoken) {
     reader.quiet();
     byVoice = spoken;
-    hushed = false;
+    hushed.clear();
   }
 
   /** The page is not looked at any more: what comes until it is again counts as old. */
   function stopReading() {
     reader.quiet();
-    heardOf = null;
+    heardOf.clear();
     held = false;
   }
 
@@ -198,9 +297,9 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
 
   const newId = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
 
-  function put(text, hold = 0, id = newId(), count = 0) {
+  function put(text, hold = 0, id = newId(), count = 0, card = "") {
     const now = Date.now();
-    const m = { id, text, photos: count, at: now, state: "wait", hold: hold && now + hold, why: "", session: null, tried: 0, taken: 0, later: 0, twice: false };
+    const m = { id, text, photos: count, at: now, state: "wait", hold: hold && now + hold, why: "", session: null, tried: 0, taken: 0, later: 0, twice: false, card };
     sync();
     outbox = [...outbox, m];
     keep();
@@ -229,17 +328,17 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
     if (sending || !talk) return;
     const held = outbox.filter((m) => m.state === "wait" && m.hold > now);
     const taken = outbox.filter((m) => m.state === "sent");
-    const wake = [...held.map((m) => m.hold), ...taken.map((m) => m.taken + UNSEEN_MS + 100)].filter((t) => t > now);
+    const wake = [...held.map((m) => m.hold), ...[...slow.values()].map((s) => s.at), ...taken.map((m) => m.taken + UNSEEN_MS + 100)].filter((t) => t > now);
     if (wake.length && !leaving) pumpTimer = setTimeout(check, Math.min(...wake) - now + 20);
     if (!live && !leaving) return;
-    if (!talk.session && taken.length) return; // a new conversation keeps only one of several
-    const m = nextToSend(live ? outbox : outbox.filter((x) => leaving.has(x.id)), now);
+    // A new conversation keeps only one of several. The next picture of it comes back here.
+    const blocked = (x) => (!of(x.card).session && taken.some((y) => y.card === x.card)) || slow.get(x.card)?.at > now || photosWait(x);
+    const m = nextToSend(live ? outbox : outbox.filter((x) => leaving.has(x.id)), now, blocked);
     if (!m) return;
-    if (photosWait(m)) return; // the next picture of the conversation comes back here
     sending = m.id;
-    const ready = { ...m, session: m.session ?? talk.session, tried: m.tried || now };
+    const ready = { ...m, session: m.session ?? of(m.card).session, tried: m.tried || now };
     change(m.id, () => [ready]);
-    const body = { id: m.id, text: m.text, session: ready.session };
+    const body = { id: m.id, text: m.text, session: ready.session, ...(m.card && { card: m.card }) };
     // They are gone when the browser cleaned up: better to ask than to send half.
     const all = m.photos ? await photos.get(m.id).then((some) => Promise.all(some.map(async (b) => ({ name: b instanceof File && b.name, data: await base64(b) })))).catch(() => null) : [];
     if (all?.some((f) => f.name === false)) body.photos = all.filter((f) => f.name === false).map((f) => f.data);
@@ -251,8 +350,12 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
     heavy = { id: m.id, n: m.photos && why === "away" ? (heavy.id === m.id ? heavy.n : 0) + 1 : 0 };
     if (heavy.n >= HEAVY) [why, heavy.n] = ["slow", 0];
     change(m.id, (x) => [afterTry(x, why, Date.now())]);
-    const waits = ["away", "later", "busy"].includes(why);
+    const waits = why === "away"; // the line; else only this conversation takes nothing now
     tries = waits ? tries + 1 : 0;
+    if (["later", "busy"].includes(why)) {
+      const n = (slow.get(m.card)?.n ?? 0) + 1;
+      slow.set(m.card, { n, at: Date.now() + Math.min(30_000, 500 * 2 ** n) });
+    } else if (!waits) slow.delete(m.card);
     if (waits && leaving) leaving = null;
     else if (waits) pumpTimer = setTimeout(pump, Math.min(30_000, 500 * 2 ** tries));
     else pump();
@@ -260,12 +363,12 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
   }
 
   /** Photos that arrive during an answer would reach the model as file names only. */
-  const photosWait = (m) => m.photos > 0 && (talk.busy || talk.waiting.length > 0 || outbox.some((x) => x.state === "sent"));
+  const photosWait = (m) => m.photos > 0 && (of(m.card).busy || of(m.card).waiting.length > 0 || outbox.some((x) => x.state === "sent" && x.card === m.card));
 
   /** Something may be overdue, although the laptop said nothing new. */
   function check() {
     sync();
-    if (live && talk) outbox = missing(outbox, talk.busy, lost, Date.now());
+    if (live && talk) outbox = notSeen(outbox);
     keep();
     pump();
     draw();
@@ -313,7 +416,9 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
     failed: (why) => tell(UNHEARD[why] ?? UNHEARD.away),
     changed: () => {
       dock();
-      if (held && talk) readNew();
+      if (!held || ["opening", "on"].includes(voice.state())) return;
+      held = false;
+      for (const t of every()) readNew(t);
     },
   });
 
@@ -331,22 +436,23 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
     pump();
   }
 
-  async function stop() {
+  async function stop(card = aim()) {
     // The button turns into "stop" once the words are gone: a double tap is not a wish.
-    if (!talk?.busy || stopping || Date.now() - sentAt < 700) return;
-    stopping = talk.run || "?";
+    const t = of(card);
+    if (!t?.busy || stopping.has(card) || Date.now() - sentAt < 700) return;
+    stopping.set(card, t.run || "?");
     reader.quiet();
-    hushed = true;
+    hushed.add(card);
     draw();
     if (sample) {
-      talk = { ...talk, busy: false, run: "", saying: "" };
-      stopping = "";
+      Object.assign(t, { busy: false, run: "", saying: "" });
+      stopping.delete(card);
       return draw();
     }
-    const why = await hand("stop", talk.run ? { run: talk.run } : {});
+    const why = await hand("stop", { ...(t.run && { run: t.run }), ...(card && { card }) });
     if (why) {
-      stopping = "";
-      hushed = false;
+      stopping.delete(card);
+      hushed.delete(card);
       tell("沒停下來，再按一次試試。");
     }
     draw();
@@ -453,6 +559,7 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
       if (weight([...back, ...shots]) > MAX_ALL) return tell("加起來超過 18 MB，先送出或拿掉現在選的。");
       if (m.state !== "ask" && !undo(m.id)) return;
       box.value = [m.text, box.value].filter(Boolean).join("\n");
+      if (m.why !== "nocard") aimed = carded ? m.card : null;
       drop(m.id);
       if (back.length) setShots([...back, ...shots]);
       typed();
@@ -472,6 +579,7 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
       });
       moving.delete(id);
       lost.delete(m.id);
+      slow.delete(m.card);
       keep();
       pump();
       draw();
@@ -479,7 +587,7 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
     return h("li", { class: "me" }, h("div", { class: m.state === "ask" ? "bubble held" : "bubble" }, pieces(m), m.text && h("p", null, m.text)),
       h("p", { class: m.state === "ask" ? "small warn" : "small" }, say),
       m.state === "ask" && h("div", { class: "acts" },
-        !["long", "bad", "lostphoto"].includes(m.why) && h("button", { class: "act main", onclick: resend }, "再送一次"),
+        !["long", "bad", "lostphoto", "nocard"].includes(m.why) && h("button", { class: "act main", onclick: resend }, "再送一次"),
         h("button", { class: "act", onclick: edit }, "改一改"),
         h("button", { class: "act", onclick: () => drop(m.id) }, "不送了")),
       m.state === "wait" && !m.tried && h("button", { class: "act plain", onclick: edit }, "收回來改"));
@@ -488,10 +596,13 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
   const atEnd = () => innerHeight + scrollY >= document.documentElement.scrollHeight - 90;
   const toEnd = () => scrollTo(0, document.documentElement.scrollHeight);
 
+  let cutOff = false; // older words than those on the screen exist
+  let mix = null; // the rows of the space on the screen; null: something changed, make them again
+
   /** Draws the conversation. The reader's place stays, unless they are at the newest words. */
   function draw(follow = false) {
     dock();
-    const news_ = JSON.stringify([news()?.text, talk?.busy, live, outbox.map((m) => [m.id, m.state, m.tried > 0, m.hold > Date.now()])]);
+    const news_ = JSON.stringify([news()?.text, busy(), live, outbox.map((m) => [m.id, m.state, m.tried > 0, m.hold > Date.now()])]);
     if (news_ !== told) {
       told = news_;
       changed(); // only then: a card must not be replaced under the owner's finger
@@ -513,17 +624,43 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
       }
       out.push(kept.el);
     };
-    if (talk?.more) row("more", String(shown), () => h("li", { class: "break" }, shown < SHOWN_MAX ? h("button", { class: "act", onclick: older }, "看更早的") : "更早的在 OpenClaw 裡看"));
-    (talk?.messages ?? []).forEach((m, i) => {
-      if (m.at && paused(before, m.at)) row(`at ${m.id || i}`, clock(m.at, now), () => h("li", { class: "break" }, clock(m.at, now)));
+    const here = inSpace(space);
+    let about = null; // the card of the row before
+    /** Where the talk turns to another matter, its name stands above; tapping it opens it. */
+    const turn = (id, card) => {
+      if (card === about) return;
+      if (about !== null || card !== space) {
+        const name = titleOf(card);
+        row(`of ${id}`, name, () => h("li", { class: "matter" }, card.startsWith("C") ? h("button", { onclick: () => open(card, titleOf(card)) }, name) : h("span", null, name)));
+      }
+      about = card;
+    };
+    // All of a space together are one chat: as many rows as one conversation would have.
+    const all = mix ? [] : merged(here);
+    if (!mix) cutOff = all.length > shown || here.some((t) => t.more);
+    if (cutOff) row("more", String(shown), () => h("li", { class: "break" }, shown < SHOWN_MAX ? h("button", { class: "act", onclick: older }, "看更早的") : "更早的在 OpenClaw 裡看"));
+    mix ??= all.slice(-shown).map((m, i) => {
+      const pause = m.at && paused(before, m.at);
       before = m.at || before;
-      row(m.id || `n${i}`, JSON.stringify(m), () => rowOf(m));
+      return { m, pause, id: `${m.card}${m.id || `n${i}`}`, was: JSON.stringify(m) };
     });
-    if (talk?.saying) {
-      row("saying", talk.saying, () => h("li", { class: "them", "aria-live": "off" }, h("div", { class: "bubble" }, rich(talk.saying))));
-    } else if (talk?.busy) row("saying", "", () => h("li", { class: "them" }, h("div", { class: "bubble dots", role: "status", "aria-label": `${chief}正在想` }, h("i"), h("i"), h("i"))));
-    for (const m of talk?.waiting ?? []) if (!outbox.some((o) => o.id === m.sent)) row(`w${m.sent}`, m.text, () => h("li", { class: "me" }, h("div", { class: "bubble" }, pictures(m.sent, m.photos), (m.names ?? []).map(chip), m.text && h("p", null, m.text)), h("p", { class: "small" }, "排隊中，等這次回完")));
-    for (const m of outbox) row(`o${m.id}`, `${m.state}${m.why}${live}${m.tried > 0}${m.hold > now}${live && talk && photosWait(m)}`, () => outRow(m));
+    for (const { m, pause, id, was } of mix) {
+      if (pause) row(`at ${id}`, clock(m.at, now), () => h("li", { class: "break" }, clock(m.at, now)));
+      turn(id, m.card);
+      if (m.gap && shown < SHOWN_MAX) row(`gap ${id}`, "", () => h("li", { class: "break" }, h("button", { class: "act plain", onclick: older }, "這裡更早的還沒顯示")));
+      row(id, was, () => rowOf(m));
+    }
+    const mine = aim();
+    for (const { card = "", saying, busy: on_, waiting } of here.toSorted((a, b) => (a.card === about) - (b.card === about))) {
+      if (on_ || saying) turn(`saying${card}`, card);
+      const other = card !== mine; // the big button stops only what is being talked about
+      const halt = () => other && h("button", { class: "act plain", onclick: () => stop(card) }, "停止這個回覆");
+      if (saying) {
+        row(`saying${card}`, `${other}${saying}`, () => h("li", { class: "them", "aria-live": "off" }, h("div", { class: "bubble" }, rich(saying)), halt()));
+      } else if (on_) row(`saying${card}`, `${other}`, () => h("li", { class: "them" }, h("div", { class: "bubble dots", role: "status", "aria-label": `${chief}正在想` }, h("i"), h("i"), h("i")), halt()));
+      for (const m of waiting) if (!outbox.some((o) => o.id === m.sent)) turn(`w${m.sent}`, card), row(`w${m.sent}`, m.text, () => h("li", { class: "me" }, h("div", { class: "bubble" }, pictures(m.sent, m.photos), (m.names ?? []).map(chip), m.text && h("p", null, m.text)), h("p", { class: "small" }, "排隊中，等這次回完")));
+    }
+    for (const m of outbox) if (homeOf(m.card) === space) turn(`o${m.id}`, m.card), row(`o${m.id}`, `${m.state}${m.why}${live}${m.tried > 0}${m.hold > now}${live && talk && photosWait(m)}`, () => outRow(m));
     if (!out.length) row("empty", String(live), () => h("li", { class: "break" }, talk ? "說點什麼吧，跟在電腦上是同一段對話。" : "正在打開對話…"));
     const now_ = new Set(out);
     for (const [id, r] of rows) if (!now_.has(r.el)) rows.delete(id);
@@ -545,21 +682,70 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
 
   function older() {
     shown = Math.min(SHOWN_MAX, shown + 120);
+    mix = null;
     listen();
   }
 
-  const lastWord = () => talk?.messages.findLast((m) => m.who === "them" && m.text.trim());
+  const when = (m) => new Date(m.at).getTime() || 0;
+  const busy = () => every().some((t) => t.busy);
+  const wordOf = (t) => t.messages.findLast((m) => m.who === "them" && m.text.trim());
+  const newest = (all) => all.filter(Boolean).reduce((a, b) => (a && when(a) > when(b) ? a : b), null);
+  /** card -> the last word about it that the owner saw: { id, at }. By conversation, so that
+   *  a card that moves to a project brings no old words as new ones. An older version kept
+   *  the id of one. */
+  const seenIn = () => {
+    const seen = stored(KEYS.seen);
+    return typeof seen === "string" ? { "": { id: seen, at: 0 } } : seen;
+  };
+  const START = "*"; // when this phone began to keep them: what is older is not news
+  function sawIn(ids, shows = () => true) {
+    const seen = seenIn() ?? { [START]: { id: "", at: Date.now() } };
+    const more = {};
+    for (const t of ids.flatMap(inSpace)) {
+      const m = wordOf(t);
+      if (m && shows(t, m) && seen[t.card ?? ""]?.id !== m.id) more[t.card ?? ""] = { id: m.id, at: when(m) };
+    }
+    if (Object.keys(more).length) store(KEYS.seen, { ...Object.fromEntries(Object.entries({ ...seen, ...more }).slice(-200)), ...(seen[START] && { [START]: seen[START] }) });
+  }
   function read() {
-    const m = lastWord();
-    if (inView && m && document.visibilityState === "visible" && stored(KEYS.seen) !== m.id) store(KEYS.seen, m.id);
+    if (!inView || !mix || document.visibilityState !== "visible") return;
+    const there = new Set(mix.map(({ m }) => JSON.stringify([m.card, m.id, m.at])));
+    sawIn([space], (t, m) => there.has(JSON.stringify([t.card ?? "", m.id, m.at])));
+  }
+  /** The newest word in a space that the owner did not see, or null. */
+  function unseen(id) {
+    const seen = seenIn() ?? {};
+    return newest(inSpace(id).map((t) => {
+      const [m, was] = [wordOf(t), seen[t.card ?? ""] ?? seen[START]];
+      return m && was?.id !== m.id && !(when(m) && when(m) <= was?.at) ? m : null;
+    }));
   }
   /** What the chief said since the owner last looked, in a line, or null. */
   function news() {
-    const m = lastWord();
-    if (!on || !m) return null;
-    const seen = stored(KEYS.seen);
-    if (seen === null && !sample) store(KEYS.seen, m.id); // the first time, old words are not news
-    return seen !== m.id && (seen !== null || sample) ? { text: gist(m.text), when: m.at && ago(m.at, Date.now()) } : null;
+    if (!on || !talk) return null;
+    const all = ["", ...spaces.map((s) => s.id)];
+    if (seenIn() === null && !sample) {
+      // The first time, old words are not news.
+      sawIn(all);
+      return null;
+    }
+    const last = all.map((id) => ({ id, m: unseen(id) })).filter((x) => x.m).sort((a, b) => when(b.m) - when(a.m))[0];
+    return last ? { text: gist(last.m.text), when: last.m.at && ago(last.m.at, Date.now()), space: last.id } : null;
+  }
+
+  /** The spaces, once there is a project. A dot: something new, or words that did not go out. */
+  let spacesWere = "";
+  function showSpaces() {
+    const list = $("spaces");
+    const here = space && !spaces.some((s) => s.id === space) ? [{ id: space, name: titleOf(space) }] : []; // not readable now
+    const all = carded && (spaces.length || here.length) ? [{ id: "", name: "日常" }, ...spaces, ...here] : [];
+    const dots = all.map(({ id }) => id !== space && Boolean(unseen(id) || outbox.some((m) => m.state === "ask" && homeOf(m.card) === id)));
+    list.hidden = !all.length;
+    const is = JSON.stringify([all, dots, space]);
+    if (is === spacesWere) return;
+    spacesWere = is;
+    list.replaceChildren(...all.map((s, i) => h("button", { class: dots[i] ? "news" : "", "aria-pressed": String(s.id === space), "aria-label": dots[i] ? `${s.name}，有新的` : null, onclick: () => visit(s.id) }, s.name)));
+    list.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
 
   let said = "";
@@ -575,7 +761,14 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
   function dock() {
     $("dock").hidden = !on;
     const empty = !box.value.trim() && !shots.length;
-    const stops = inView && Boolean(talk?.busy) && empty && !adding;
+    const about = aim();
+    const now_ = of(about);
+    const stops = inView && Boolean(now_?.busy) && empty && !adding;
+    $("aim").hidden = !carded || !(inView || !empty);
+    $("aim-off").hidden = !about.startsWith("C");
+    const where = `歸到：${titleOf(about)}`;
+    if ($("aim-to").textContent !== where) $("aim-to").textContent = where;
+    if (inView) showSpaces();
     const send = $("send");
     const ear = voice.state();
     const act = { opening: "heard", on: "heard", hearing: "heard", kept: "again" }[ear] ?? (stops ? "stop" : empty && mouth && !adding ? "talk" : "send");
@@ -593,7 +786,7 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
     $("ear-level").hidden = ear !== "on";
     $("ear-level").style.setProperty("--level", Math.min(1, voice.level() * 6).toFixed(2));
     // Without the answer's name, stopping would also throw away what waits behind it.
-    send.disabled = ear ? ear === "opening" || ear === "hearing" : act === "talk" ? !live || Date.now() < talkAt : stops ? Boolean(stopping) || (!live && !sample) || (!talk.run && talk.waiting.length > 0) : empty || adding > 0;
+    send.disabled = ear ? ear === "opening" || ear === "hearing" : act === "talk" ? !live || Date.now() < talkAt : stops ? stopping.has(about) || (!live && !sample) || (!now_.run && now_.waiting.length > 0) : empty || adding > 0;
     const long = box.value.length > MAX_SEND * 0.9 && `${box.value.length} / ${MAX_SEND} 字`;
     const line = said || (adding && "正在準備附件…") || long || (inView && !live && !sample ? (wasLive || fails ? "連不到筆電。話可以先打，連上就送。" : "正在連筆電…") : "");
     $("line").hidden = !line;
@@ -608,6 +801,9 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
 
   function typed() {
     if (!box.value) dictated = false;
+    if (!box.value && answering && !shots.length) aimed = null; // emptied by hand: a new start
+    answering = box.value ? answering ?? lastSaid() ?? { card: "", at: 0 } : null;
+    keepAim();
     if (!sample) store(KEYS.draft, box.value || null);
     dock(); // first: a hidden box has no height to measure
     fit();
@@ -710,7 +906,10 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
     adds(false);
     const id = count && shotsId === stored(KEYS.shots) ? shotsId : newId();
     if (count && id !== shotsId) photos.put(id, shots);
-    put(text, 0, id, count);
+    const card = aim();
+    aimed = answering = null; // the next words follow this matter by themselves
+    visit(homeOf(card));
+    put(text, 0, id, count, card);
     if (count) {
       if (id === shotsId) store(KEYS.shots, null);
       shots = [];
@@ -731,19 +930,20 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
     const held = outbox.find((m) => m.hold > now);
     if (held) pumpTimer = setTimeout(check, held.hold - now + 20);
     const m = nextToSend(outbox, now);
-    if (!m || talk.busy) return;
+    if (!m || of(m.card)?.busy) return;
     const at = () => new Date().toISOString();
     outbox = outbox.filter((x) => x !== m);
-    talk = { ...talk, busy: true, saying: "", messages: [...talk.messages, { id: m.id, sent: m.id, who: "me", text: m.text, photos: m.photos - named.length, files: named.length, names: named, at: at() }] };
+    const set = (to) => (mix = null, m.card ? cards.set(m.card, { ...of(m.card), ...to, card: m.card }) : (talk = { ...talk, ...to }));
+    set({ busy: true, saying: "", messages: [...of(m.card).messages, { id: m.id, sent: m.id, who: "me", text: m.text, photos: m.photos - named.length, files: named.length, names: named, at: at() }] });
     const whole = "這是示範，所以我只會說這句。\n\n裝在筆電上以後，這裡就是**你和總管的同一段對話**，在電腦上說到一半，手機接著說就好。";
     let n = 0;
     const step = () => {
-      if (!talk.busy) return; // stopped
+      if (!of(m.card).busy) return; // stopped
       n += 3;
-      talk.saying = whole.slice(0, n);
+      set({ saying: whole.slice(0, n) });
       if (n >= whole.length) {
-        talk = { ...talk, busy: false, saying: "", messages: [...talk.messages, { id: `a${m.id}`, sent: "", who: "them", text: whole, files: 0, at: at() }] };
-        readNew();
+        set({ busy: false, saying: "", messages: [...of(m.card).messages, { id: `a${m.id}`, sent: "", who: "them", text: whole, files: 0, at: at() }] });
+        readNew(of(m.card));
         pump();
         changed();
       } else setTimeout(step, 60);
@@ -784,7 +984,7 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
     if (yes) $("add-photo").focus();
     dock();
   };
-  const choose = (kinds) => () => {
+  const pick = (kinds) => () => {
     adds(false);
     $("add").focus();
     $("pick").accept = kinds; // with "image/*" phones offer the camera and the photos
@@ -796,8 +996,8 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
     adds(false);
     $("add").focus();
   });
-  $("add-photo").addEventListener("click", choose("image/*"));
-  $("add-file").addEventListener("click", choose(""));
+  $("add-photo").addEventListener("click", pick("image/*"));
+  $("add-file").addEventListener("click", pick(""));
   $("pick").addEventListener("change", () => {
     const files = [...$("pick").files];
     $("pick").value = ""; // the same photo can be chosen again
@@ -813,6 +1013,12 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
     chosen(files);
   });
   $("down").addEventListener("click", toEnd);
+  $("aim-to").addEventListener("click", () => {
+    const at = inView ? space : homeOf(aim());
+    const some = matters().filter((t) => homeOf(t.id) === at).map((t) => ({ text: t.title, now: things.find((x) => x.id === t.id)?.now, id: t.id })).sort((a, b) => lately(b.id) - lately(a.id));
+    choose({ now: aim(), space: at, name: titleOf(at), things: some, words: box.value.trim(), aim: aimAt });
+  });
+  $("aim-off").addEventListener("click", () => aimAt(inView ? space : homeOf(aim())));
   addEventListener("scroll", () => inView && ($("down").hidden = atEnd()), { passive: true });
   const view = window.visualViewport;
   const lift = () => {
@@ -844,10 +1050,35 @@ export function makeChat({ h, stored, store, changed, look, sample }) {
       if (act === "talk") reader.quiet();
       ({ talk: voice.start, heard: voice.finish, again: voice.again })[act]?.();
     },
-    busy: () => Boolean(talk?.busy),
+    busy,
+    /** Goes to where something new was said. */
+    toNews: () => visit(news()?.space ?? space),
+    /** Turns to one matter: what is written next is about it. */
+    about(card) {
+      visit(homeOf(card));
+      aimed = card;
+      keepAim();
+      dock();
+      box.focus();
+    },
     speaking: () => Boolean(voice.state()) || reader.reading(),
     /** From the laptop's records: is there chat, and how the chief is called. */
-    state({ chat: offered, voice: hears, undo: undo_, handsfree: free, read, chief: name }) {
+    state({ chat: offered, voice: hears, undo: undo_, handsfree: free, read, chief: name, cards: cards_, things: list, more, spaces: projects }) {
+      const was = JSON.stringify([carded, things, spaces]);
+      // null: could not be read now. What the owner is writing must not move for that, nor
+      // because its card was finished: the laptop still takes words about it.
+      [carded, things, spaces] = [cards_, list ?? things, cards_ ? projects ?? spaces : []];
+      if (list) longer = more;
+      read_ ||= offered && (!cards_ || Boolean(projects));
+      for (const { id, text, space: at } of things) known.set(id, { text, space: at });
+      for (const { id, name: text } of spaces) known.set(id, { text, space: id });
+      const closed = (id) => Boolean(id) && id.startsWith("S") && read_ && !spaces.some((s) => s.id === id);
+      if (offered && (!carded || (aimed && closed(aimed)))) aimed = null;
+      if (offered && closed(space)) space = ""; // or cards are off
+      if (was !== JSON.stringify([carded, things, spaces])) {
+        mix = null;
+        if (on && inView) soon(); // names and places may differ
+      }
       chief = name;
       handsfree = free;
       if (read === "off") reader.quiet();

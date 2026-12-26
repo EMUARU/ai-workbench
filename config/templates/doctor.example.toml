@@ -13,7 +13,7 @@ incident_dir = 'D:\AI_Workbench\ai-workbench-data\incidents'
 gh_login_script = 'D:\AI_Workbench\scripts\gh-login.ps1'
 # 祕書背景程序自己死掉時重新啟動；留空或不寫就不管
 secretary_config = 'D:\AI_Workbench\ai-workbench-data\config\secretary.toml'
-# 沒讀過或被改過的技能移到待讀區（docs/skills.md，要列出每個位置）；兩個都寫才檢查
+# 沒讀過或被改過的技能移到待讀區（docs/skills.md，要列出每個位置）；兩個都要寫
 # skill_dirs = ['D:\AI_Workbench\openclaw-workspace\skills']
 # skills_home = 'D:\AI_Workbench\skill-reviews'
 

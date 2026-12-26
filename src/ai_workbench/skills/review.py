@@ -22,6 +22,7 @@ from .scan import (
     OPENCLAWS,
     STOP,
     Finding,
+    caches,
     digest,
     files,
     has_skill_file,
@@ -108,12 +109,22 @@ class Reviews:
         """Take a skill nobody read out of OpenClaw's sight; nothing is thrown away."""
         _copyable(folder)
         name = folder.name if re.fullmatch(NAME, folder.name) else "skill"
-        target = self.set_aside(name, folder, digest(folder))
-        target.with_name(f"{target.name}.from.txt").write_text(str(folder), encoding="utf-8")
-        for file in folder.iterdir():  # first what OpenClaw looks for: it fails before any harm
-            if has_skill_file([file.name]):
-                file.unlink()
-        shutil.rmtree(folder, ignore_errors=True)
+        # OpenClaw passes over dot folders. On Windows this fails when a file is in use, and
+        # then nothing has happened yet.
+        hidden = folder.rename(folder.with_name(f".moving-{name}-{os.getpid()}"))
+        try:
+            target = self.set_aside(name, hidden, digest(hidden))
+            for rel in OPENCLAWS:  # not part of the fingerprint, so an equal copy may lack them
+                if (hidden / rel).is_file() and not (target / rel).exists():
+                    (target / rel).parent.mkdir(exist_ok=True)
+                    shutil.copy2(hidden / rel, target / rel)
+            note = target.with_name(f"{target.name}.from.txt")
+            with note.open("a", encoding="utf-8", errors="backslashreplace") as fh:
+                fh.write(f"{folder}\n")
+        except (OSError, ValueError):
+            hidden.rename(folder)
+            raise
+        shutil.rmtree(hidden, ignore_errors=True)
         return target
 
     def approve(
@@ -192,13 +203,23 @@ class Reviews:
         for state, folder in (f for root in roots for f in installed(root)):
             if state == "skill":
                 try:
-                    if (folder.name, digest(folder)) in read:
+                    if (folder.name, digest(folder)) in read or self._used(folder, read):
                         continue
                     state = "changed" if folder.name in known else "unread"
                 except OSError:
                     state = "unreadable"
             out.append((state, folder))
         return out
+
+    def _used(self, folder: Path, read: set) -> bool:
+        """A read skill whose programs ran: only Python's caches are new. They are removed, so
+        one that was planted there does not stay either."""
+        new = caches(folder)
+        if not new or (folder.name, digest(folder, new)) not in read:
+            return False
+        for path in new:
+            path.unlink()
+        return True
 
     def approve_bundled(self, root: Path) -> int:
         """Record what an OpenClaw release ships. Run again after every OpenClaw update."""

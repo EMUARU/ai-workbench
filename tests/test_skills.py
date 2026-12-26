@@ -314,14 +314,36 @@ def test_moving_out_loses_nothing(reviews, skill, tmp_path):
     assert reviews.move_out(root / "rain") == target
     assert (target / "extra.md").is_file() and not (root / "rain").exists()
     assert (target.with_name(target.name + "-changed-1") / "SKILL.md").read_text() == "half"
-    assert target.with_name(target.name + ".from.txt").read_text() == str(root / "rain")
+    assert target.with_name(target.name + ".from.txt").read_text() == f"{root / 'rain'}\n"
+
+
+def test_a_failed_move_puts_the_skill_back(reviews, skill, monkeypatch):
+    def full(*_, **__):
+        raise OSError(28, "disk full")
+
+    monkeypatch.setattr("shutil.copytree", full)
+    with pytest.raises(OSError):
+        reviews.move_out(skill)
+    assert (skill / "SKILL.md").is_file() and len(list(skill.parent.iterdir())) == 1
+
+
+def test_a_skill_that_ran_is_still_the_one_that_was_read(reviews, skill):
+    (skill / "run.py").write_text("print(1)\n", encoding="utf-8")
+    reviews.approve("weather", folder=skill, risk="medium", why=WHY, owner="", sha=digest(skill))
+    cache = skill / "__pycache__" / "run.cpython-312.pyc"
+    cache.parent.mkdir()
+    cache.write_bytes(b"\xcb\r\r\n\x00")
+    assert reviews.check([skill.parent]) == [] and not cache.exists()
+    cache.write_bytes(b"\xcb\r\r\n\x00")
+    (skill / "run.py").write_text("print(2)\n", encoding="utf-8")
+    assert [s for s, _ in reviews.check([skill.parent])] == ["changed"] and cache.exists()
 
 
 def test_a_skill_in_use_stays_whole(reviews, skill, monkeypatch):
     def locked(self, *_, **__):
         raise PermissionError(13, "in use", str(self))
 
-    monkeypatch.setattr("pathlib.Path.unlink", locked)
+    monkeypatch.setattr("pathlib.Path.rename", locked)
     with pytest.raises(PermissionError):
         reviews.move_out(skill)
     assert (skill / "SKILL.md").is_file()

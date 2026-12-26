@@ -13,7 +13,13 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from ai_workbench.doctor.checks import check_gateway, check_secretary, skill_reviews
+from ai_workbench.doctor.checks import (
+    SKILL_ERRORS,
+    check_gateway,
+    check_secretary,
+    plain,
+    skill_reviews,
+)
 from ai_workbench.doctor.config import DoctorConfig
 from ai_workbench.doctor.model import Status
 from ai_workbench.doctor.state import DoctorState, save_state
@@ -224,14 +230,14 @@ def _move_out_skills(ctx: Ctx) -> tuple[bool, str]:
             fixed = bool(bundled(root))  # taking away what OpenClaw ships would break it
             for state, folder in reviews.check([root]):
                 if fixed or state not in ("unread", "changed"):
-                    left.append(folder.name)
+                    left.append(plain(folder.name))
                     continue
                 try:
                     reviews.move_out(folder)
-                    moved.append(folder.name)
+                    moved.append(plain(folder.name))
                 except (OSError, ValueError):  # one that is in use does not protect the others
-                    left.append(folder.name)
-    except (OSError, ValueError) as exc:
+                    left.append(plain(folder.name))
+    except SKILL_ERRORS as exc:
         return False, f"移不走（{type(exc).__name__}）"
     text = f"移到待讀區：{'、'.join(moved)}" if moved else "沒有移動"
     return not left, text + (f"；要人看：{'、'.join(left)}" if left else "")

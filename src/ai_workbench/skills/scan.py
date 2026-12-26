@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import re
+from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -157,11 +158,16 @@ def _openclaws(rel: str, path: Path) -> bool:
         return False
 
 
-def digest(folder: Path) -> str:
+def caches(folder: Path) -> list[Path]:
+    """What Python writes beside a skill's programs when they run. It can always be remade."""
+    return [p for r, p in files(folder) if re.search(r"(^|/)__pycache__/[^/]+\.pyc$", r)]
+
+
+def digest(folder: Path, without: Collection[Path] = ()) -> str:
     """One fingerprint for all names and contents, the same on Windows and Linux."""
     total = hashlib.sha256()
     for rel, path in files(folder):
-        if _openclaws(rel, path):
+        if path in without or _openclaws(rel, path):
             continue
         kind = "link" if is_link(path) else "file"
         body = str(path.readlink()).encode("utf-8", "surrogatepass") if kind == "link" else None

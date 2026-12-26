@@ -458,3 +458,14 @@ def test_jobs_recreate_replaces(cfg):
     run(["jobs", "--recreate"], sys, cfg)
     removed = [c[-1] for c in sys.calls if c[1:3] == ["automations", "remove"]]
     assert sorted(removed) == ["a1", "a2", "b1"]
+
+
+def test_the_rules_about_cards_come_only_with_cards():
+    """#63: with cards off the rules are what they were, so nothing has to be learned."""
+    off, on = (orders.render(SecretaryConfig(panel_cards=yes)) for yes in (False, True))
+    assert "每件事的紀錄和專案" not in off
+    at = on.index("\n### 每件事的紀錄和專案")
+    added = on[at : at + len(on) - len(off)]
+    assert on.replace(added, "") == off  # one block more, the rest untouched
+    for line in ("commit page <ID> --decided", "commit move <ID> --space", "space open"):
+        assert line in added

@@ -218,6 +218,14 @@ def check_secretary(sys: System, cfg: DoctorConfig, _: datetime | None) -> Check
     return CheckResult(name, Status.FAIL, "secretary_down", "祕書背景程序沒有在跑")
 
 
+SKILL_ERRORS = (OSError, ValueError, TypeError, RuntimeError)  # wrong settings or record
+
+
+def plain(name: str) -> str:
+    """A file name that can always be written to the incident log."""
+    return name.encode("utf-8", "replace").decode()
+
+
 def skill_reviews(cfg: DoctorConfig) -> tuple[Reviews, list[Path]]:
     """The record and the folders, or an error when moving skills could do harm."""
     if not isinstance(cfg.skill_dirs, list) or not all(isinstance(d, str) for d in cfg.skill_dirs):
@@ -241,7 +249,7 @@ def check_skills(sys: System, cfg: DoctorConfig, _: datetime | None) -> CheckRes
     try:
         reviews, dirs = skill_reviews(cfg)
         bad = reviews.check(dirs)
-    except (OSError, ValueError) as exc:  # ReviewError is a ValueError
+    except SKILL_ERRORS as exc:
         detail = str(exc) if isinstance(exc, ReviewError) else type(exc).__name__
         detail = f"讀不到技能或審查紀錄（{detail}）"
         return CheckResult(name, Status.FAIL, "skills_unreadable", detail)
@@ -249,7 +257,7 @@ def check_skills(sys: System, cfg: DoctorConfig, _: datetime | None) -> CheckRes
         return CheckResult(name, Status.OK)
     words = {"unread": "沒讀過", "changed": "被改過", "link": "是連結"}
     words |= {"loose": "SKILL.md 放錯層", "unreadable": "打不開"}
-    shown = "、".join(f"{folder.name}（{words[state]}）" for state, folder in bad[:5])
+    shown = "、".join(f"{plain(folder.name)}（{words[state]}）" for state, folder in bad[:5])
     return CheckResult(name, Status.FAIL, "skills_unread", f"{len(bad)} 個技能要檢查：{shown}")
 
 
@@ -261,7 +269,7 @@ def enabled_checks(cfg: DoctorConfig) -> list[Check]:
         checks.append(check_gh)
     if cfg.secretary_config:
         checks.append(check_secretary)
-    if cfg.skill_dirs and cfg.skills_home:
+    if cfg.skill_dirs or cfg.skills_home:
         checks.append(check_skills)
     checks.append(check_disk)
     return checks

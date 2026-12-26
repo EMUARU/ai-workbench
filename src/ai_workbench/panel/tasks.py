@@ -53,7 +53,13 @@ def change(cfg: SecretaryConfig, body: object, now: datetime) -> dict:
             raise ChatError("bad")
         if len(text) > MAX_TEXT:
             raise ChatError("long")
-        return {"id": store.add(text, now, _due(body.get("due", ""), now), "me", "小窗", key).id}
+        due, space = _due(body.get("due", ""), now), body.get("space", "")
+        if not isinstance(space, str):
+            raise ChatError("bad")
+        try:
+            return {"id": store.add(text, now, due, "me", "小窗", key, space).id}
+        except KeyError:
+            raise ChatError("gone") from None  # the project was closed meanwhile
     if not isinstance(cid, str) or not _ID.fullmatch(cid):
         raise ChatError("bad")
     try:

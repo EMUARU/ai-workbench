@@ -3,6 +3,8 @@
 import sys
 from pathlib import Path
 
+import pytest
+
 from ai_workbench.doctor.checks import check_skills, enabled_checks
 from ai_workbench.doctor.config import DoctorConfig, load_config
 from ai_workbench.doctor.model import Status
@@ -59,10 +61,25 @@ def test_settings_that_could_do_harm_move_nothing(tmp_path):
         {"skill_dirs": [Path(tmp_path).anchor]},
         {"skill_dirs": ["skills"]},
         {"skill_dirs": [str(tmp_path)]},
+        {"skill_dirs": ["~nobody-here/skills"]},
+        {"skills_home": 5},
+        {"skills_home": ""},
     ):
         cfg = DoctorConfig(**(ok | wrong))
         assert check_skills(None, cfg, None).symptom == "skills_unreadable", wrong
         assert not MOVE_OUT_SKILLS.run(Ctx(None, cfg, None))[0]
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="only Linux allows such names")
+def test_a_folder_name_that_is_not_text_is_moved_and_can_be_logged(tmp_path):
+    start(tmp_path / "home")
+    folder = tmp_path / "skills" / "\udcff"
+    folder.mkdir(parents=True)
+    (folder / "SKILL.md").write_text("x", encoding="utf-8")
+    cfg = DoctorConfig(skill_dirs=[str(folder.parent)], skills_home=str(tmp_path / "home"))
+    check_skills(None, cfg, None).detail.encode()
+    done, said = MOVE_OUT_SKILLS.run(Ctx(None, cfg, None))
+    assert done and said.encode() and not folder.exists()
 
 
 def test_only_when_configured_and_the_owner_gets_one_step(tmp_path):

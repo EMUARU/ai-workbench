@@ -30,7 +30,8 @@ python -m ai_workbench.skills --home <紀錄資料夾> approve-bundled <openclaw
 
 - `check` 找出沒讀過的、讀過後被改的、連到別處的，包含不經安裝直接放進資料夾的和平台自己學的。
 - 自己寫的技能用 `approve --folder <技能資料夾>` 登記。OpenClaw 自帶的用 `approve-bundled` 整批登記，每次更新 OpenClaw 後再跑一次。
-- 在 `doctor.toml` 設 `skill_dirs` 和 `skills_home`，doctor 每 5 分鐘做同樣的檢查，把沒讀過或被改過的**移到待讀區變成草稿**，讀過登記再放回去；不刪任何東西，也不用主人處理。`.from.txt` 記著原本在哪。連結、OpenClaw 自帶的、放錯層的 `SKILL.md`、正在使用搬不走的不動，改成通知。
+- 在 `doctor.toml` 同時設 `skill_dirs` 和 `skills_home`，doctor 每 5 分鐘做同樣的檢查，把沒讀過或被改過的**移到待讀區變成草稿**，讀過登記再放回去；不刪任何東西，也不用主人處理。`.from.txt` 記著原本在哪。連結、OpenClaw 自帶的、放錯層的 `SKILL.md`、正在使用搬不走的不動，改成通知。
+- 技能的 Python 程式跑過會留下 `__pycache__`，檢查時直接刪掉（會自己再產生），不算改過。其他寫進技能資料夾的檔案都算改過，所以技能的資料要存在別處。
 - `skill_dirs` 要列出 OpenClaw 會讀的每個位置：`<工作區>/skills`、`<工作區>/.agents/skills`、`~/.agents/skills`、`<狀態資料夾>/skills`、每個代理的 `<狀態資料夾>/agents/<代理>/agent/workshop-skills`（自學的，應該一直是空的）、套件裡的 `skills`。不存在的位置當成空的，所以要先看有沒有打錯字。
 - **開 doctor 檢查的順序**：先用 `approve-bundled` 和 `approve` 登記現有的，手動跑 `check` 到 0 個、`not there` 都是真的沒有，才寫進 `doctor.toml`。還沒有任何紀錄時 doctor 不搬，只通知。
 

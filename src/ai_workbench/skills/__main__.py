@@ -23,7 +23,7 @@ def _print_scan(folder: Path) -> None:
 def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
-            stream.reconfigure(encoding="utf-8")
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
     parser = argparse.ArgumentParser(prog="python -m ai_workbench.skills")
     home = os.environ.get("AI_WORKBENCH_SKILLS") or DEFAULT_HOME
     parser.add_argument("--home", type=Path, default=Path(home), help="where the reviews are kept")
