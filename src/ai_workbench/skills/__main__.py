@@ -83,7 +83,7 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"  moved to {reviews.move_out(folder)}")
         print(f"{len(bad)} skill(s) to read")
         return 1 if bad else 0
-    except (ReviewError, OSError) as error:
+    except (ValueError, OSError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
 
