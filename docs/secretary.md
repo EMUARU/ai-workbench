@@ -185,7 +185,7 @@ secretary reply <批次> --file <檔案>  存好代理的回覆、推播、記�
 secretary ack <批次>            同上但不附回覆（舊的提示文字還在用）
 secretary outbox [--last N]     最近的通知走到哪一步、內容是什麼
 secretary push "<標題>"         推一則短標題到手機（ntfy），也可用來測試
-secretary jobs [--recreate]     建立三個 OpenClaw 排程（重複的會刪掉）
+secretary jobs [--recreate]     建立三個 OpenClaw 排程，在旁邊跑、只貼結果（重複的會刪掉）
 secretary orders --write AGENTS.md
 ```
 

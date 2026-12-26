@@ -4,7 +4,7 @@
 
 | 用途 | 用到的 OpenClaw 公開介面 |
 | --- | --- |
-| 晨報、晚間收尾、週回顧 | `openclaw automations add --session main --message ...` |
+| 晨報、晚間收尾、週回顧 | `openclaw automations add --session isolated --message ...` |
 | 白天檢查有新事時叫代理 | `openclaw system event --mode now --text ...`（只在有新事時呼叫） |
 | 祕書規則 | workspace 的 `AGENTS.md`（standing orders），由 `secretary orders --write` 產生 |
 
