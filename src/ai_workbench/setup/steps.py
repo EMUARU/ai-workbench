@@ -628,5 +628,6 @@ STEPS += [
     Step(
         "reports", "設定固定回報",
         lambda c: c.applied().get("jobs") == _jobs_wanted(c), _jobs,
+        lambda c: c.a["reports"] or c.applied().get("jobs"),
     ),
 ]  # fmt: skip

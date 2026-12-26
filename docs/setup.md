@@ -2,18 +2,21 @@
 
 別人裝好、登入自己的帳號、看過客製化，就有完整功能（[ADR 0033](adr/0033-anyone-can-install-it.md)）。這份是設計：盤點、情境、證明。
 
-狀態：核心做好了（指令列），設定頁和安裝檔還沒有。
+狀態：核心和設定頁做好了，安裝檔還沒有。設定頁還沒有的題目：手機連線、聽寫、主動準備、GitHub。
 
 ## 現在怎麼用
 
 要有 Python 3.12，`ai-workbench` 裝在自己的 venv 裡（Linux 用 `--copies`，OpenClaw 不接受連結的 Python）。
 
 ```
+python -m ai_workbench.setup wizard                     在瀏覽器打開設定頁
 python -m ai_workbench.setup questions                  每一題和預設
 python -m ai_workbench.setup apply --answers 答案.json   裝好，或照新的答案改；例：{"claude": true, "timezone": "Asia/Taipei"}
 python -m ai_workbench.setup connect chatgpt|claude     開官方的登入
 python -m ai_workbench.setup remove                     停掉、不再自動啟動；設定和記憶留著
 ```
+
+背景程式（Gateway、祕書、doctor、小窗）由同一個程式看著，登入時自動啟動，死了會重開。不用 OpenClaw 自己的 Windows 服務：資料夾名稱有主控台字碼頁沒有的字（例如英文 Windows 上的中文使用者名稱）時它裝不起來（CI 實測，2026.12.10）。
 
 在乾淨的電腦上從頭跑一次的測試是 `scripts/e2e_setup.py`（CI：Installer，Linux 和 Windows）。Linux 雲端容器量到：第一次 77 秒，再跑一次 0 步。
 

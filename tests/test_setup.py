@@ -503,3 +503,11 @@ def test_an_error_is_shown_and_can_be_tried_again(tmp_path):
     assert work.error == "沒有網路"
     run()
     assert work.error == "" and work.state == {"space": "done"}
+
+
+def test_the_program_ends_after_the_page_is_closed(tmp_path, monkeypatch):
+    monkeypatch.setattr(steps, "STEPS", [])
+    monkeypatch.setattr(server.os, "environ", dict(server.os.environ))
+    start, opened = time.monotonic(), []
+    server.wizard(Layout(tmp_path), opened.append, idle_s=0.3)
+    assert opened[0].startswith("http://127.0.0.1:") and time.monotonic() - start < 10

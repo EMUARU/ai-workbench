@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
@@ -53,6 +54,7 @@ class Work:
         self.busy = False
         self.again: list[steps.Step] | None = None  # asked for while busy
         self.signed: dict[str, str] = {}
+        self.seen = time.monotonic()  # when the page last asked something
         self._looking = False
 
     def begin(self, todo: list[steps.Step]) -> None:
@@ -195,6 +197,7 @@ def make(at: Layout, port: int = 0, work: Work | None = None) -> tuple[Threading
             return self.headers.get("Host") in (f"127.0.0.1:{at_port}", f"localhost:{at_port}")
 
         def _ours(self) -> bool:
+            work.seen = time.monotonic()
             sent = self.headers.get("X-Setup") or ""
             return self._here() and hmac.compare_digest(sent.encode(), word.encode())
 
@@ -306,7 +309,15 @@ def _changing(work: Work) -> bool:
     return work.busy and any(ids.index(i) <= ids.index(CONNECT_AFTER) for i in doing)
 
 
-def wizard(at: Layout, open_page) -> None:
+def _leave_when_closed(srv: ThreadingHTTPServer, work: Work, idle_s: float) -> None:
+    """The page asks every second. When it stopped, its tab is closed and so are we; a browser
+    slows a tab in the background to about once a minute."""
+    while work.busy or time.monotonic() - work.seen < idle_s:
+        time.sleep(min(idle_s, 5))
+    srv.shutdown()
+
+
+def wizard(at: Layout, open_page, idle_s: float = 600.0) -> None:
     os.environ.update(steps.environment(at))
     work = Work(at)
     srv, word = make(at, work=work)
@@ -314,6 +325,7 @@ def wizard(at: Layout, open_page) -> None:
         work.look()
     work.begin([s for s in steps.STEPS if s.id in EARLY])
     open_page(f"http://127.0.0.1:{srv.server_port}/#{word}")
+    threading.Thread(target=_leave_when_closed, args=(srv, work, idle_s), daemon=True).start()
     with contextlib.suppress(KeyboardInterrupt):
         srv.serve_forever()
     srv.server_close()
