@@ -169,11 +169,20 @@ def load(at: Layout) -> dict:
     return answers.load(answers_file(at))
 
 
+def choose_ports() -> dict[str, int]:
+    """What nobody uses. Another installation may run here, or be stopped for the moment."""
+    taken = phone.spoken_for(steps.RealSystem(), phone.program())
+    return {
+        "port": steps.free_port(steps.FIRST_PORT, steps.PORT_STEP, taken),
+        "panel_port": steps.free_port(steps.PANEL_PORT, but=taken | {steps.PAGE_PORT}),
+    }
+
+
 def prepare(at: Layout, given: dict) -> dict:
     """The saved answers with ``given`` over them, complete, checked and saved again."""
     a = answers.complete(load(at) | given)
-    a["port"] = a["port"] or steps.free_port(steps.FIRST_PORT, steps.PORT_STEP)
-    a["panel_port"] = a["panel_port"] or steps.free_port(steps.PANEL_PORT)
+    if not (a["port"] and a["panel_port"]):
+        a |= {k: v for k, v in choose_ports().items() if not a[k]}
     answers.save(answers_file(at), a)
     return a
 
@@ -397,6 +406,8 @@ def wizard(at: Layout, open_page, idle_s: float = 600.0, port: int = 0) -> None:
 
 
 def _wizard(at: Layout, open_page, idle_s: float, asked, port: int) -> None:
+    if answers_file(at).is_file() and not load(at)["panel_port"]:
+        prepare(at, {})  # from a version in which it was always the same
     work = Work(at)
     try:
         srv, ticket = make(at, port, work)

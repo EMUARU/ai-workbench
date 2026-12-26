@@ -20,6 +20,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import webbrowser
 from functools import partial
 from pathlib import Path
@@ -33,9 +34,6 @@ from ai_workbench.voice import ear
 RUNNING = 3  # the Windows installer waits for the owner then; any other failure it repairs
 
 
-PAGE_PORT = 8766  # for a computer without a screen, so that the ssh line can be typed ahead
-
-
 def _after_logout() -> None:
     if service.stops_at_logout():
         print(
@@ -45,7 +43,7 @@ def _after_logout() -> None:
 
 
 def _elsewhere(at: Layout, url: str) -> None:
-    panel = server.load(at)["panel_port"] or steps.PANEL_PORT
+    panel = server.load(at)["panel_port"] or server.choose_ports()["panel_port"]
     port = url.rsplit(":", 1)[1].split("/")[0]
     print(
         f"設定頁：{url}\n\n這台電腦沒有螢幕的話，在你自己的電腦上執行下面這行，"
@@ -161,7 +159,9 @@ def main(argv: list[str] | None = None) -> int:
                 server.wizard(at, webbrowser.open, port=args.port)
                 return 0
             # it takes a while to get there from another computer
-            server.wizard(at, partial(_elsewhere, at), idle_s=3600, port=args.port or PAGE_PORT)
+            server.wizard(
+                at, partial(_elsewhere, at), idle_s=3600, port=args.port or steps.PAGE_PORT
+            )
             print("設定頁關了。要再打開，就再執行一次", flush=True)
             _after_logout()
             return 0
@@ -171,6 +171,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "open":
             port = server.load(at)["panel_port"]
             if port and service.running(at):
+                system, end = steps.RealSystem(), time.monotonic() + 30
+                url = f"http://127.0.0.1:{port}/"
+                while not system.http_get(url, 5).status and time.monotonic() < end:
+                    time.sleep(1)  # right after signing in to Windows it is still starting
                 webbrowser.open(f"http://localhost:{port}/")
             else:  # not set up yet, or stopped: the setup page does both
                 server.wizard(at, webbrowser.open)

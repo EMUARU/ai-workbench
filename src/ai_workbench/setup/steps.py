@@ -19,7 +19,7 @@ import time
 import urllib.error
 import urllib.request
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from importlib import resources
 from pathlib import Path
@@ -39,6 +39,7 @@ VOICE_GB = 4.0
 FIRST_PORT = 18789
 PORT_STEP = 200  # OpenClaw also uses ports up to ~110 above its own; another one may run here
 PANEL_PORT = 8765
+PAGE_PORT = 8766  # the setup page without a screen, so that the ssh line can be typed ahead
 START_S = 600.0  # a slow disk, the first time
 PLUGINS = ("card-page", "facts", "per-turn-router")
 RULES = (
@@ -588,8 +589,10 @@ def _write_rules(c: Ctx) -> None:
 # --- running ------------------------------------------------------------------------------
 
 
-def free_port(first: int, step: int = 1) -> int:
+def free_port(first: int, step: int = 1, but: Collection[int] = ()) -> int:
     for port in range(first, first + 100 * step, step):
+        if port in but:
+            continue
         with socket.socket() as s:
             try:
                 s.bind(("127.0.0.1", port))

@@ -57,6 +57,19 @@ def _served(config: dict, name: str) -> dict[int, str]:
     return out
 
 
+def spoken_for(system: System, exe: str | None) -> set[int]:
+    """Ports on this computer that Tailscale already leads to. What listens there may just be
+    stopped, and somebody opens it from their phone."""
+    config = _json(system, exe, "serve", "status", "--json") if exe else None
+    ways = [
+        way
+        for site in ((config or {}).get("Web") or {}).values()
+        for way in ((site or {}).get("Handlers") or {}).values()
+    ]
+    found = (re.search(r":(\d+)(?:/|$)", str((way or {}).get("Proxy") or "")) for way in ways)
+    return {int(port[1]) for port in found if port}
+
+
 def _serve(exe: str, port: int, panel: str, wait_s: float) -> str:
     """Bring ``port`` to the panel. Returns what it said; it waits for ever when the owner
     has to agree first."""

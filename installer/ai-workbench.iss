@@ -75,6 +75,8 @@ Source: "{#Stage}\{#Marker}"; DestDir: "{app}"; Flags: ignoreversion uninsneveru
 [InstallDelete]
 ; an older version's files that the new one no longer has
 Type: filesandordirs; Name: "{app}\app\python\Lib\site-packages"
+; it was a link to a fixed address
+Type: files; Name: "{autoprograms}\{#Name}.url"
 
 [Icons]
 Name: "{autoprograms}\{#Page}"; Filename: "{app}\app\python\pythonw.exe"; Parameters: "-m ai_workbench.setup --root ""{app}"" wizard"; WorkingDir: "{app}"; IconFilename: "{app}\app\app.ico"
