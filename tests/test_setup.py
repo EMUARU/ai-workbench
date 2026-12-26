@@ -5,6 +5,7 @@ import hashlib
 import http.client
 import http.server
 import json
+import subprocess
 import sys
 import threading
 import time
@@ -28,6 +29,7 @@ from ai_workbench.secretary.config import load_config as load_secretary
 from ai_workbench.setup import __main__ as cli
 from ai_workbench.setup import answers, phone, qr, render, server, service, steps, tomledit
 from ai_workbench.setup.layout import Layout
+from ai_workbench.voice import ear
 
 BOTH = {"chatgpt": True, "claude": True, "timezone": "Asia/Taipei"}
 
@@ -768,3 +770,116 @@ def test_a_github_sign_in_is_noticed(page, monkeypatch):
         work._look_at_github(server.load(work.at))
     assert work.signed["github"] == "yes" and began == [steps.STEPS] * 2
     assert render.secretary(server.load(work.at), work.at)["github"]["github_login"] == "octo"
+
+
+# --- dictation ----------------------------------------------------------------------------
+
+
+def test_a_broken_download_goes_on_where_it_was(tmp_path):
+    data, asked = bytes(range(256)) * 4000, []
+
+    class Breaks(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            asked.append(self.headers.get("Range"))
+            start = int((asked[-1] or "bytes=0-")[6:-1])
+            self.send_response(206 if start else 200)
+            self.send_header("Content-Length", str(len(data) - start))
+            self.end_headers()
+            self.wfile.write(data[start : None if start else 600_000])
+
+        def log_message(self, *args):
+            pass
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Breaks)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    url, right = f"http://127.0.0.1:{srv.server_port}/", hashlib.sha256(data).hexdigest()
+    with pytest.raises(steps.SetupError, match="接著下載"):
+        steps.download(url, tmp_path / "model", right, print)
+    assert not (tmp_path / "model").exists()
+    steps.download(url, tmp_path / "model", right, print)
+    srv.shutdown()
+    assert (tmp_path / "model").read_bytes() == data
+    assert asked == [None, "bytes=600000-"] and len(list(tmp_path.iterdir())) == 1
+
+
+def test_a_busy_server_does_not_cost_what_was_downloaded(tmp_path):
+    answer = [503]
+
+    class Busy(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_error(answer[0])
+
+        def log_message(self, *args):
+            pass
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Busy)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    url, part = f"http://127.0.0.1:{srv.server_port}/", tmp_path / "m.part"
+    part.write_bytes(b"half")
+    right = hashlib.sha256(b"half and the rest").hexdigest()
+    for code, kept in ((503, True), (416, False)):
+        answer[0] = code
+        with pytest.raises(steps.SetupError, match="網路"):
+            steps.download(url, tmp_path / "m", right, print)
+        assert part.exists() is kept
+    part.write_bytes(b"half and the rest")  # stopped just before it got its name
+    steps.download(url, tmp_path / "m", right, print)
+    srv.shutdown()
+    assert (tmp_path / "m").read_bytes() == b"half and the rest"
+
+
+def test_a_retry_of_dictation_only_does_what_is_missing(tmp_path, monkeypatch):
+    c = ctx(tmp_path, voice=True)
+    ran, broken = [], [True]
+
+    class Machine:
+        def run(self, cmd, timeout_s, cwd=None):
+            ran.append(cmd[-2] if "pip" in cmd else cmd[-1])
+            if cmd[1:3] == ["-m", "venv"]:
+                Path(cmd[3]).mkdir(parents=True)
+            return CmdResult(0, "")
+
+    def download(url, to, sha256, say):
+        if broken[0] and to.name == "model.bin":
+            raise steps.SetupError("網路")
+        answers.write(to, to.name)
+
+    c.system = Machine()
+    monkeypatch.setattr(steps, "download", download)
+    with pytest.raises(steps.SetupError):
+        steps._voice(c)
+    assert not steps._voice_done(c) and "-r" in ran
+    broken[0] = False
+    ran.clear()
+    steps._voice(c)
+    assert steps._voice_done(c) and "-r" not in ran
+    monkeypatch.setattr(steps.sys, "version_info", (3, 99, 0))  # an update brought a new Python
+    assert not steps._voice_done(c)
+    steps._voice(c)
+    assert steps._voice_done(c) and "-r" in ran
+
+
+def test_dictation_is_our_own_program_or_nothing(tmp_path):
+    c = ctx(tmp_path, voice=True)
+    tools = render.openclaw(c.a, c.at, "p")["tools"]
+    [model] = tools["media"]["models"]
+    assert model["type"] == "cli" and Path(model["args"][1]).is_file()
+    assert render.secretary(c.a, c.at)["panel"]["panel_voice"] is True
+    c.a["voice"] = False
+    assert "media" not in render.openclaw(c.a, c.at, "p")["tools"]
+    assert render.secretary(c.a, c.at)["panel"]["panel_voice"] is False
+
+
+def test_one_ear_that_leaves_when_asked(tmp_path):
+    """An update cannot replace the Python that is running."""
+    assert ear.stop(tmp_path) and not list(tmp_path.iterdir())  # never used
+    cmd = [sys.executable, "-I", ear.__file__, str(tmp_path)]
+    first = subprocess.Popen(cmd)
+    end = time.monotonic() + 20
+    while ear.call(tmp_path, {"ping": True}) is None and time.monotonic() < end:
+        time.sleep(0.05)
+    assert subprocess.run(cmd, timeout=20).returncode == 0  # a second one goes away
+    (tmp_path / "bad.wav").write_bytes(b"no sound")
+    assert "error" in ear.call(tmp_path, {"path": str(tmp_path / "bad.wav")})
+    assert first.poll() is None
+    assert ear.stop(tmp_path) and first.wait(20) == 0

@@ -188,6 +188,7 @@ panel_voice = true   # 要先有 panel_chat，而且 OpenClaw 要有能用的聽
 
 聽寫是 OpenClaw 做的，小窗只轉交聲音，不另外接服務。**用哪一種辨識決定聲音會不會離開筆電，也決定花不花錢。** 建議在 `openclaw.json` 的 `tools.media.models` 指定筆電上的辨識程式：不花錢，聲音不出筆電。
 
+- 用安裝程式裝的，在設定頁打開「用說的（聽寫）」就會裝好一個（`ai_workbench/voice/`，Breeze-ASR-25，在這台電腦上跑）。有 NVIDIA 顯示卡和 CUDA 12 就用，沒有就用處理器，比較慢。
 - 小窗只用 `tools.media.models` 列出的辨識程式。沒列時，OpenClaw 會自己挑有金鑰的即時聽寫服務，可能要付費，小窗一律不用。`talk.transcription.provider` 指定的即時服務也不用，因為它們可能只聽到一半就當成聽完（用 2026.12.10 測到）。
 - 訂閱的 ChatGPT 登入不能聽寫：2026-12-26 在筆電上試，回的是「API 額度不足」，那條路要另外付費。
 

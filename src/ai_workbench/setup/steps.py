@@ -21,6 +21,7 @@ import urllib.request
 import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from importlib import resources
 from pathlib import Path
 
 from ai_workbench import __version__
@@ -31,8 +32,10 @@ from ai_workbench.secretary.config import load_config
 from ai_workbench.setup import answers, render, service, tomledit
 from ai_workbench.setup.layout import PROFILE, WINDOWS, Layout, console_python
 from ai_workbench.skills.review import Reviews
+from ai_workbench.voice import ear
 
 NEED_GB = 3.0
+VOICE_GB = 4.0
 FIRST_PORT = 18789
 START_S = 600.0  # a slow disk, the first time
 PLUGINS = ("card-page", "facts", "per-turn-router")
@@ -142,27 +145,45 @@ def _platform() -> str:
 
 
 def download(url: str, to: Path, sha256: str, say: Callable[[str], None]) -> None:
-    """The file with exactly this content, or an error and no file."""
+    """The file with exactly this content, or an error. What came before the network broke is
+    kept as ``.part`` and goes on from there; anything with other content is deleted."""
     to.parent.mkdir(parents=True, exist_ok=True)
     part = to.with_name(to.name + ".part")
-    digest = hashlib.sha256()
+    digest, got = hashlib.sha256(), 0
+    if part.is_file() and (got := part.stat().st_size):
+        with part.open("rb") as old:
+            digest = hashlib.file_digest(old, "sha256")
+        if digest.hexdigest() == sha256:
+            part.replace(to)
+            return
+    ask = urllib.request.Request(url, headers={"Range": f"bytes={got}-"} if got else {})  # noqa: S310
     try:
-        with urllib.request.urlopen(url, timeout=60) as src, part.open("wb") as out:  # noqa: S310
-            total, got, last = int(src.headers.get("Content-Length") or 0), 0, 0.0
-            while chunk := src.read(1 << 18):
-                out.write(chunk)
-                digest.update(chunk)
-                got += len(chunk)
-                if total and time.monotonic() - last > 1:
-                    last = time.monotonic()
-                    say(f"下載中 {got * 100 // total}%")
-        if digest.hexdigest() != sha256:
-            raise SetupError("下載到的檔案不對，已經刪掉。請再按一次；一直這樣就換個網路")
-        part.replace(to)
+        with urllib.request.urlopen(ask, timeout=60) as src:  # noqa: S310
+            if got and src.status != http.client.PARTIAL_CONTENT:
+                digest, got = hashlib.sha256(), 0  # it sends everything again
+            size = src.headers.get("Content-Length")
+            total, last = got + int(size) if size else 0, 0.0
+            with part.open("ab" if got else "wb") as out:
+                while chunk := src.read(1 << 18):
+                    out.write(chunk)
+                    digest.update(chunk)
+                    got += len(chunk)
+                    if total and time.monotonic() - last > 1:
+                        last = time.monotonic()
+                        say(f"下載中 {got * 100 // total}%")
+        if got < total:
+            raise ConnectionError("斷線了")
+    except urllib.error.HTTPError as exc:
+        if exc.code == http.client.REQUESTED_RANGE_NOT_SATISFIABLE:
+            part.unlink(missing_ok=True)  # longer than the real one
+        raise SetupError(f"下載不了，請看看網路：{exc.reason}") from None
     except (urllib.error.URLError, http.client.HTTPException, OSError) as exc:
-        raise SetupError(f"下載不了，請看看網路：{getattr(exc, 'reason', exc)}") from None
-    finally:
-        part.unlink(missing_ok=True)
+        why = getattr(exc, "reason", exc)
+        raise SetupError(f"下載不了，請看看網路，再按一次會接著下載：{why}") from None
+    if digest.hexdigest() != sha256:
+        part.unlink()
+        raise SetupError("下載到的檔案不對，已經刪掉。請再按一次；一直這樣就換個網路")
+    part.replace(to)
 
 
 def _node_version(c: Ctx) -> str:
@@ -250,6 +271,73 @@ def claude(at: Layout) -> str | None:
 def _claude_done(c: Ctx) -> bool:
     found = claude(c.at)
     return found is not None and c.system.run([found, "--version"], 60).rc == 0
+
+
+# --- dictation ----------------------------------------------------------------------------
+
+
+def _voice_wanted() -> str:
+    """Changes when Python, the packages or the model do."""
+    model = json.dumps(render.VERSIONS["voice"], sort_keys=True).encode()
+    return f"{_voice_packages()} {hashlib.sha256(model).hexdigest()}"
+
+
+def _voice_packages() -> str:
+    """Compiled for one version of Python, so they go with it."""
+    wanted = resources.files("ai_workbench.voice").joinpath("requirements.txt").read_bytes()
+    return "{}.{} {}".format(*sys.version_info[:2], hashlib.sha256(wanted).hexdigest())
+
+
+def _voice_done(c: Ctx) -> bool:
+    return (
+        c.applied().get("voice") == _voice_wanted()
+        and all((c.at.voice / "model" / name).is_file() for name in _voice_files())
+        and c.system.run([str(c.at.voice_python), "--version"], 60).rc == 0
+    )
+
+
+def _voice_files() -> dict[str, str]:
+    """Name -> SHA-256."""
+    rows = render.VERSIONS["voice"]["files"].split("\n")
+    return {name: sha256 for sha256, _, name in (r.partition("  ") for r in rows if r)}
+
+
+def _voice(c: Ctx) -> None:
+    if not ear.stop(c.at.voice):
+        raise SetupError("聽寫還在執行，請稍後再試")
+    c.forget("voice")
+    venv = c.at.voice / "venv"
+    ready = venv / "packages.txt"  # written last: a retry only does what is missing
+    if not _is(ready, _voice_packages()):
+        _discard(venv)
+    there = sum(p.stat().st_size for p in c.at.voice.rglob("*") if p.is_file())
+    if shutil.disk_usage(c.at.root).free + there < VOICE_GB * 1e9:
+        raise SetupError(f"聽寫一共要 {VOICE_GB:.0f} GB 的硬碟空間（{c.at.root}）")
+    if not ready.is_file():
+        c.run([c.python, "-m", "venv", venv], 600, "準備聽寫的 Python ")
+        c.say("安裝辨識程式，通常幾分鐘")
+        with resources.as_file(resources.files("ai_workbench.voice") / "requirements.txt") as file:
+            pip = [c.at.voice_python, "-I", "-m", "pip", "install", "--no-cache-dir"]
+            c.run([*pip, "--only-binary", ":all:", "-r", file], 1800, "安裝辨識程式")
+        res = c.system.run([str(c.at.voice_python), "-I", "-c", "import faster_whisper"], 300)
+        if res.rc and WINDOWS:  # the usual reason on a new computer
+            raise SetupError(
+                "這台電腦少了微軟的 Visual C++ 執行元件。請從微軟下載、裝好，再按一次："
+                f"https://aka.ms/vs/17/release/vc_redist.x64.exe（{_tail(res)}）"
+            )
+        if res.rc:
+            raise SetupError(f"辨識程式打不開：{_tail(res)}")
+        answers.write(ready, _voice_packages())
+    for name, sha256 in _voice_files().items():
+        to = c.at.voice / "model" / name
+        if not to.is_file() or _sha256(to) != sha256:
+            download(render.VERSIONS["voice"]["url"] + name, to, sha256, c.say)
+    c.remember("voice", _voice_wanted())
+
+
+def _sha256(file: Path) -> str:
+    with file.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
 
 
 # --- files --------------------------------------------------------------------------------
@@ -637,4 +725,6 @@ STEPS += [
         lambda c: c.applied().get("jobs") == _jobs_wanted(c), _jobs,
         lambda c: c.a["reports"] or c.applied().get("jobs"),
     ),
+    # last, because it is the longest: everything else can be used while it downloads
+    Step("voice", "安裝聽寫", _voice_done, _voice, lambda c: c.a["voice"]),
 ]  # fmt: skip
