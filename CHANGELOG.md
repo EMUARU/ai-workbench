@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-27
+
+第一個有安裝檔的版本。Windows 下載 `AI-Workbench.exe`，Linux 下載 `install.sh`，步驟在 [docs/setup.md](https://github.com/EMUARU/ai-workbench/blob/main/docs/setup.md)。
+
+- 用你自己的 ChatGPT 或 Claude 訂閱，在你自己的電腦上跑。設定頁目前只有繁體中文。
+- 安裝檔沒有簽章，Windows 會警告「不明的發行者」。檔案的雜湊在 `SHA256SUMS`。
+- 還沒在真機上驗過：重新開機後自動啟動、從頭登入 ChatGPT 或 Claude、手機、ARM。
+
 ### Added
 
 - 小窗三種版面：泡泡、圓環、信紙，和 6 組配色隨意搭（#63）
@@ -82,7 +90,7 @@
 - 分派規則顧好強模型額度：帳號改成設定檔裡的 `[accounts.<id>]`（廠商不寫死，訂閱與 API 分開），強模型配速（`pace`）＋保留給主人（`reserve_pct`），API 帳號必須有月上限，非強模型返工率高的工作類型直接給強模型（`router.outcomes`）。主人直接要的事（`--direct`）與「這個重要，現在就做」（`--override`，記在 `overrides.csv`）不受平台自己的限制；被擋時列出一行一個的精簡選項。私密任務改為預設用雲端訂閱、不走付費通道（`private_local_only` 可改回只用本機）。模擬腳本 `scripts/simulate_router.py`。
 - `AGENTS.md`（所有 AI 代理共用的指示正本，含停止規則與改動前必查的費用邏輯）與只引用它的 `CLAUDE.md`；測試檢查 200 行以內與必要段落（#71，指南 §2.1）。
 - 「記憶是記憶，對話不是記憶」寫進一般／私密設計：對話紀錄不進記憶搜尋，`scopes audit` 新增 `transcripts` 規則，任一代理把對話紀錄索引進記憶就報錯。
-- 工作方式 `docs/process.md`：草是產品負責人（決定做什麼、先後、花費並驗收），模型團隊決定怎麼做；新增「使用者故事」issue 範本與 `story`／`po-decision`／`po-accept`／`needs-laptop`／P1–P3 標籤。
+- 工作方式 `docs/process.md`：主人是產品負責人（決定做什麼、先後、花費並驗收），模型團隊決定怎麼做；新增「使用者故事」issue 範本與 `story`／`po-decision`／`po-accept`／`needs-laptop`／P1–P3 標籤。
 - 代理權限由工具強制：`.claude/settings.json`（拒絕讀密鑰、強制 push、開付費通道；合併 PR 要先問；關掉 bypass 模式；可用時開沙箱）、執行前檢查的 hook `.claude/hooks/guard_bash.py`（含測試）、`.codex/config.toml`（workspace-write、on-request、不開網路）、MCP 新增前 12 項檢查。說明見 `docs/agent-permissions.md`（#71，指南 §2.3.1–2.3.3）。
 - 分清「你自己用」和「平台用」：`python -m ai_workbench.router.attribution`。付費 API 依平台專用 workspace／project 匯入官方帳單（精確）；ChatGPT 用 OpenAI 自己的分 App 數字（精確）；Claude、Muse 用平台活動紀錄估上下界。祕書背景程式自動記錄 OpenClaw 對話的活動，團隊模式的外部工作用 `attribution run` 包裝。用量總表多一段「誰用的」。說明見 `docs/attribution.md`。
 - 付費備用通道開關 `python -m ai_workbench.router.lane on|off|status`：預設關，只有主人能開；第一次打開預設月上限 US$5、可用 `--cap` 改，到上限本月就停（只算平台的花費，主人自己的 `--personal` 不算）。只改設定檔那一節、保留註解；改完先驗證再原子替換，看不懂的寫法一律不動檔案。設定值可疑時（字串 "false"、訂閱模型當通道、無限大上限）一律視為關或已達上限。主人在對話裡說「打開／關掉付費通道」即可。
