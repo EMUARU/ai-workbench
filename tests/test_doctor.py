@@ -441,7 +441,9 @@ def test_a_broken_sign_in_is_asked_about_until_it_is_fine(cfg):  # 63
     sys = FakeSystem()
     sys.models = {"auth": {"oauth": {"profiles": [{"provider": "openai", "status": "expired"}]}}}
     state = DoctorState()
-    for _ in range(3):
+    fails = sys.models
+    for answer in (fails, "timeout", fails):  # a slow answer in between says nothing
+        sys.models = answer
         make(cfg, sys, state)[2].run_once()
         sys.t += 300
     assert asked(sys) == 3
@@ -450,9 +452,12 @@ def test_a_broken_sign_in_is_asked_about_until_it_is_fine(cfg):  # 63
     assert [i.outcome for i in rep.incidents] == ["resolved"]  # 5 minutes later, not two hours
 
 
-def test_a_clock_set_back_does_not_switch_the_check_off(cfg):  # 63
+@pytest.mark.parametrize(
+    "at", [(T0 + timedelta(days=30)).isoformat(), "None", T0.replace(tzinfo=None).isoformat()]
+)
+def test_a_clock_set_back_or_a_damaged_time_does_not_switch_the_check_off(cfg, at):  # 63
     sys = FakeSystem()
-    state = DoctorState(model_auth_at=(T0 + timedelta(days=30)).isoformat())
+    state = DoctorState(model_auth_at=at)
     make(cfg, sys, state)[2].run_once()
     assert asked(sys) == 1
 

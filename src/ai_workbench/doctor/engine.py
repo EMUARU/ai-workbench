@@ -72,9 +72,13 @@ class Doctor:
         return CHECKS_BY_NAME[check_name](self.sys, self.cfg, self.state.last_restart())
 
     def _model_auth_due(self) -> bool:
-        if not self.state.model_auth_at:
+        told = any(s.startswith(_prefixes("model_auth")) for s in self.state.escalations)
+        if told or not self.state.model_auth_at:
+            return True  # the owner hears that it is fine again as soon as it is
+        try:
+            ago = self.sys.now() - datetime.fromisoformat(self.state.model_auth_at)
+        except (ValueError, TypeError):  # a damaged state file must not stop every round
             return True
-        ago = self.sys.now() - datetime.fromisoformat(self.state.model_auth_at)
         # A clock that was set back must not switch the check off.
         return not timedelta(0) <= ago < timedelta(minutes=self.cfg.model_auth_every_min)
 
