@@ -79,7 +79,9 @@ BUILTIN: dict[str, dict] = {
     "chatgpt": {
         "name": "ChatGPT（OpenClaw）",
         "plan_name": "ChatGPT Plus（OpenClaw 主力）",
-        "login": ["openclaw", "models", "auth", "login", "--provider", "openai"],
+        # With more than one agent OpenClaw refuses to guess whose sign-in this is. "main" is
+        # the shared one: the other agents read it (OpenClaw auth-credential-semantics.md).
+        "login": ["openclaw", "models", "auth", "login", "--provider", "openai", "--agent", "main"],
         "openclaw": "openai",
     },
     "codex": {

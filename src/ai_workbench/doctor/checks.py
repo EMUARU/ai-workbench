@@ -262,7 +262,9 @@ def check_skills(sys: System, cfg: DoctorConfig, _: datetime | None) -> CheckRes
 
 
 def enabled_checks(cfg: DoctorConfig) -> list[Check]:
-    checks: list[Check] = [check_gateway, check_tailscale]
+    checks: list[Check] = [check_gateway]
+    if cfg.check_tailscale:
+        checks.append(check_tailscale)
     if cfg.check_model_auth:
         checks.append(check_model_auth)
     if cfg.check_gh:

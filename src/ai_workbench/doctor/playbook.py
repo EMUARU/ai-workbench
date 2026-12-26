@@ -258,8 +258,17 @@ def _reboot(cfg: DoctorConfig) -> str:
     return "把筆電重新開機。開機後平台會自己啟動，並在 5 分鐘內再檢查一次。"
 
 
+def _setup_app(cfg: DoctorConfig) -> str:
+    """The step for someone who installed with the setup program; "" for the others."""
+    return f"打開「{cfg.setup_app}」，按「檢查並修好」。" if cfg.setup_app else ""
+
+
+def _ask_claude_openclaw(cfg: DoctorConfig) -> str:
+    return _setup_app(cfg) or "在對話裡跟 Claude 說「OpenClaw 指令壞了，幫我在筆電上修」。"
+
+
 def _ask_claude_secretary(cfg: DoctorConfig) -> str:
-    return "在對話裡跟 Claude 說「祕書背景程序起不來，幫我在筆電上修」。"
+    return _setup_app(cfg) or "在對話裡跟 Claude 說「祕書背景程序起不來，幫我在筆電上修」。"
 
 
 def _ask_about_skills(cfg: DoctorConfig) -> str:
@@ -284,17 +293,17 @@ PLAYBOOK: dict[str, Plan] = {
     "model_auth_failed": Plan(
         [],
         lambda cfg: (
-            f"在筆電開「終端機」，貼上 `{cfg.openclaw} models auth login --provider openai`"
-            "，照畫面用 ChatGPT 帳號登入一次。"
+            f"打開「{cfg.setup_app}」，按 ChatGPT 旁邊的「登入」。"
+            if cfg.setup_app
+            else f"在筆電開「終端機」，貼上 `{cfg.openclaw} models auth login --provider openai"
+            " --agent main`，照畫面用 ChatGPT 帳號登入一次。"
         ),
     ),
     "model_auth_expiring": Plan(act_when_degraded=False),
     "model_auth_unknown": Plan(act_when_degraded=False),
     "model_runtime_unavailable": Plan(act_when_degraded=False),
     "openclaw_cli_slow": Plan(act_when_degraded=False),
-    "openclaw_cli_broken": Plan(
-        [], lambda cfg: "在對話裡跟 Claude 說「OpenClaw 指令壞了，幫我在筆電上修」。"
-    ),
+    "openclaw_cli_broken": Plan([], _ask_claude_openclaw),
     "gh_missing": Plan(
         [INSTALL_GH], lambda cfg: "在筆電開「終端機」，貼上 `winget install GitHub.cli`。"
     ),
@@ -302,6 +311,8 @@ PLAYBOOK: dict[str, Plan] = {
         [],
         lambda cfg: (
             f"在筆電對 {cfg.gh_login_script} 按右鍵 →「用 PowerShell 執行」，瀏覽器跳出來後按授權。"
+            if cfg.gh_login_script
+            else f"在筆電開「終端機」，貼上 `{cfg.gh} auth login --web`，瀏覽器跳出來後按授權。"
         ),
     ),
     "gh_offline": Plan(act_when_degraded=False),

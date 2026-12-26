@@ -15,7 +15,7 @@ class DoctorConfig:
     winget: str = "winget"
     state_dir: str = "doctor-state"
     incident_dir: str = "incidents"
-    gh_login_script: str = r"D:\AI_Workbench\scripts\gh-login.ps1"
+    gh_login_script: str = ""  # a script that opens GitHub's sign-in; empty: name the command
 
     # secretary.toml: keep the secretary's background watcher running. Empty: do not check.
     secretary_config: str = ""
@@ -41,11 +41,12 @@ class DoctorConfig:
     # Gateway down 20 min). Off by default: escalate to the owner instead.
     allow_doctor_fix: bool = False
 
+    check_tailscale: bool = True  # False: used on this computer only, no phone
     check_tailscale_serve: bool = True
     check_gh: bool = True
     check_model_auth: bool = True
 
-    disk_paths: list[str] = field(default_factory=lambda: ["C:\\", "D:\\"])
+    disk_paths: list[str] = field(default_factory=lambda: [Path.home().anchor])
     disk_warn_gb: float = 10.0
     disk_fail_gb: float = 3.0
     cleanup_dirs: list[str] = field(default_factory=list)
@@ -62,6 +63,10 @@ class DoctorConfig:
 
     interval_s: float = 300.0
 
+    # Name of the setup program, when this was installed with it (docs/setup.md). What
+    # doctor cannot repair is then sent there. Empty: ask in the chat.
+    setup_app: str = ""
+
 
 _SECTIONS = {
     "paths": {
@@ -76,6 +81,7 @@ _SECTIONS = {
         "secretary_config",
         "skill_dirs",
         "skills_home",
+        "setup_app",
     },
     "gateway": {
         "gateway_url",
@@ -89,7 +95,12 @@ _SECTIONS = {
         "degraded_before_restart",
         "allow_doctor_fix",
     },
-    "checks": {"check_tailscale_serve", "check_gh", "check_model_auth"},
+    "checks": {
+        "check_tailscale",
+        "check_tailscale_serve",
+        "check_gh",
+        "check_model_auth",
+    },
     "disk": {"disk_paths", "disk_warn_gb", "disk_fail_gb", "cleanup_dirs", "cleanup_min_age_days"},
     "notify": {"notify_openclaw", "notify_toast", "notify_session_key", "renotify_hours"},
     "incidents": {"incident_git_commit", "incident_git_push"},
