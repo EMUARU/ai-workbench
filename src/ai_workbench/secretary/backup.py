@@ -39,7 +39,8 @@ from ai_workbench.secretary.prep import locked
 from ai_workbench.secretary.work import APP_ID, FORMAT, WorkStore
 
 HELPERS = (".part", ".tmp", ".lock")  # left by a program that is writing, not a record
-AT_HOME = ("pins.json",)  # words of the chat, which are not uploaded without encryption
+# Words of the chat, and the hash of a PIN, are not uploaded without encryption.
+AT_HOME = ("pins.json", "private-lock.json")
 FOLDERS = ("config", "ledger", "incidents", "secretary")
 BRANCH = "laptop"
 _EXPORT = "work-export.jsonl"

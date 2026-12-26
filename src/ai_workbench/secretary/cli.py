@@ -46,6 +46,7 @@ from zoneinfo import ZoneInfo
 from ai_workbench import vendors
 from ai_workbench.doctor.system import RealSystem, System
 from ai_workbench.panel import chat as panel_chat
+from ai_workbench.panel import private as panel_private
 from ai_workbench.panel.gateway import STOP, GatewayError
 from ai_workbench.router import hints, usage
 from ai_workbench.secretary import (
@@ -86,7 +87,7 @@ def _parser() -> argparse.ArgumentParser:
     ck.add_argument("--notify", action="store_true")
     sub.add_parser("watch")
     pc = sub.add_parser("private")
-    pc.add_argument("action", choices=["list", "expire", "forget"])
+    pc.add_argument("action", choices=["list", "expire", "forget", "reset-pin"])
     pc.add_argument("key", nargs="?", default="")
     pc.add_argument("--all", action="store_true", help="forget every private conversation")
     bk = sub.add_parser("backup")
@@ -490,6 +491,9 @@ def _private(args: argparse.Namespace, cfg: SecretaryConfig, now: datetime) -> t
     """Only keys and times are printed, never words."""
     if args.action == "forget" and bool(args.key) == args.all:
         return 1, "要寫哪一段（secretary private list 看得到），或 --all 全部刪"
+    if args.action == "reset-pin":
+        gone = panel_private.reset(cfg)
+        return 0, "PIN 和指紋都清掉了，下次在小窗重新設定" if gone else "還沒有設 PIN"
     lines, ok = [], True
     try:
         limit = private_chats.keep_days(cfg)

@@ -67,7 +67,7 @@ QUESTIONS = (
              help="這段時間只有最緊急的事會通知你"),
     Question("quiet_end", "look", "安靜時段結束", "08:00", kind="time"),
     Question("private", "memory", "私密對話分開", True,
-             "多一個「私密」對話，一般對話讀不到它的記憶"),
+             "多一個「私密」對話，一般對話讀不到它的記憶。裝好後先在小窗打開它，選一個 PIN"),
     Question("private_fallback", "memory", "私密對話也可以換另一家接手", False,
              "關著的話，平常那家的額度用完時私密對話要等", needs="private", advanced=True),
     Question("private_expire", "memory", "私密對話 30 天沒用就刪掉", False,
