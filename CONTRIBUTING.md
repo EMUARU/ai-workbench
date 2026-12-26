@@ -1,6 +1,6 @@
 # 開發流程
 
-> **English summary.** Open an issue with goal, checkable acceptance criteria and out-of-scope. Branch from `main`, one issue per branch. Open a PR from the template, listing what was verified (test name or command) and what was not. CI must pass (lint, test, secrets, skills/privacy). A model other than the author reviews it. PRs are squash-merged after review and CI, with the owner's approval (per PR or standing); versions follow SemVer and every PR adds a CHANGELOG line. Never commit secrets or personal data ([data boundary](docs/data-boundary.md)). Be kind: see the [Code of Conduct](CODE_OF_CONDUCT.md).
+> **English summary.** Open an issue with goal, checkable acceptance criteria and out-of-scope. Branch from `main`, one issue per branch. Open a PR from the template, listing what was verified (test name or command) and what was not. CI must pass (lint, test, secrets, skills/privacy). A model other than the author reviews it (a second, independent Claude when GPT's allowance is short). PRs are squash-merged after review and CI, with the owner's approval (per PR or standing); versions follow SemVer and every PR adds a CHANGELOG line. Never commit secrets or personal data ([data boundary](docs/data-boundary.md)). Be kind: see the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 本 repo 照正式團隊流程開發。寫程式的通常是 AI（Claude、Codex、Muse），但流程和人類團隊一樣。
 
@@ -42,13 +42,15 @@ CI 裡**不放任何登入憑證**。需要真實模型的測試只在本機跑�
 
 ## 5. 跨模型審查
 
-審查者**必須是和作者不同的模型**：
+審查者**是和作者不同的模型**：
 
 | 作者 | 審查者 |
 | --- | --- |
 | Claude | Codex 或 GPT |
 | Codex / GPT | Claude |
 | Muse | Codex 或 Claude |
+
+例外（主人 2026-12-25 同意）：GPT 額度不夠時，Claude 的工作可以由**另開的一個 Claude** 獨立審查，只給它改動和驗收條件，不給作者的推理。PR 要寫明是「另一個 Claude 審查」，不能寫成跨模型審查（[ADR 0005](docs/adr/0005-cross-model-review.md)）。
 
 審查結果以 PR 留言記錄，開頭註明審查的模型，並逐項回答 [docs/testing.md](docs/testing.md) 的 9 項必查。測試先行、期望值來自驗收條件的分工也見同一份文件。最多退回兩次；兩次都不過，就把分歧寫進 PR，由平台選出較好的版本並說明原因。
 

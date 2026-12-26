@@ -7,6 +7,8 @@
 ### Added
 
 - 小窗可以找以前聊過的（#63，ADR 0027）：右上角放大鏡，可以說時間（「上個月 民宿」），點了回到原位；還沒打字時列出決定過的事和最近聊的段落。用 OpenClaw 自己的全文索引，不呼叫模型。
+- 讓別人也能裝的設計（ADR 0033，`docs/setup.md`）：盤點 24 個手動步驟、情境、證明。設定預設值不再寫死第一台筆電的磁碟和腳本（`doctor.toml` 沒寫 `disk_paths` 的話，現在只看家目錄所在的磁碟；要看別的磁碟請寫明）；doctor 可以不檢查 Tailscale（`check_tailscale`），修不好時可以指向安裝程式（`setup_app`）。
+- 修正「重新登入 AI」登入 ChatGPT：有兩個以上代理時 OpenClaw 要求指定是哪一個，現在固定是共用的 `main`。
 - 小窗點開一件事（#63，ADR 0027）：等你選的問題一次一題，選了會寫進那件事的紀錄；看得到每一步的時間、回答幾次、平均幾秒、用多少 token。新增 `secretary decide add --card <ID>` 和 `GET /api/card`。
 - 外來技能要先整份讀過、登記，才裝得進去（`python -m ai_workbench.skills`，`docs/skills.md`）：接 OpenClaw 的 `security.installPolicy`，沒讀過或內容變了就擋下；doctor 會把繞過安裝放進來的、裝好後被改過的移到待讀區，不刪。要設定才會用。
 - 小窗的聊天分成「日常」和各個專案，每件事在同一段聊天裡有自己的名字（#63，ADR 0027，`panel_cards` 預設關）：送出前看得到「歸到：…」，按一下就能換或開成新的一件事；猜是哪件事在手機上算，不花額度；點名字看目前、下一步和已決定的事。專案也有自己的對話。打開後總管的規則多一段「每件事的紀錄和專案」。
@@ -42,6 +44,7 @@
 - AI 登入失效提醒：Claude 到期前每天推播一次；ChatGPT、Codex、Muse 連續 3 次檢查失敗就推播。桌面捷徑 `scripts/windows/ai-relogin.ps1` 可重新登入四種工具。說明見 `docs/usage.md`。
 - 祕書每小時從官方 `muse usage --json` 讀 Muse 的 5 小時與每週額度（#65）。視窗還沒用過、讀數過舊或已過重設時間時記為不明，不當成 0%。
 - 一月雲端主機試用的安裝腳本與操作手冊（#64、#81、ADR 0023）：貼一段文字就裝好 OpenClaw、祕書、Tailscale、健康檢查、每日備份與還原。雲端是另一個獨立窗口，不和筆電同步，只談非私密的事。CI 會在容器裡從頭裝一次。真的主機還沒開。說明見 `docs/cloud-trial.md`。
+- 重審全部 ADR（`docs/meetings/2026-12-26-adr-review.md`）：對照筆電上實際在跑的東西更新 24 份，新增 ADR 0032（對主人只有一個總管，一家額度用完由另一家接）；GPT 額度不夠時可以由另一個 Claude 審查寫進流程；README、架構同步。
 - 每輪聊天自動選模型（#88，預設關閉）：`router.hints` 在每次讀完額度後寫 `route-hints.json`，OpenClaw 外掛 `plugins/per-turn-router` 依它換這一輪的模型。讀數不明不換、主人在對話裡選過的模型不動、到停派門檻就不再自動選、選到的模型掛掉會退回原本的並冷卻 15 分鐘。`scripts/e2e_per_turn.py` 用真的 OpenClaw 加假模型測整條路徑。說明見 `docs/router-per-turn.md`。另外修正：帳本裡時間不對的讀數（例如在未來）不再被當成新鮮讀數，那個額度視窗會停止自動派到下一筆正常讀數為止，背景派工也適用；`router.toml` 可以是帶 BOM 的 UTF-8。
 - `scripts/e2e_per_turn.py` 等測試 Gateway 的時間從 120 秒改成 300 秒，可用 `--start-wait` 調整；Gateway 中途停掉會馬上說，不再等到時間到（#88）。
 - `docs/router-per-turn.md`（#88）：每輪對話經 OpenClaw `before_model_resolve` 走分派規則的研究。結論是自己寫薄外掛、讀 `router` 先寫好的檔案；證明不用過期讀數、延遲有上限（要設 hook 逾時，預設沒有）、出錯回到原模型、不進付費通道；列出筆電要確認的四件事。
