@@ -91,6 +91,7 @@ def secretary(a: dict, at: Layout) -> dict:
             "ntfy_message": "點開看",
         },
         "prep": {"prep_enabled": prep(a), "prep_agent": "prep" if prep(a) else ""},
+        "private": {"private_keep_days": 30 if a["private"] else 0},
         "persona": {"theme": a["theme"], "owner_title": a["owner_title"]},
         "persona.names": {"chief_of_staff": a["assistant_name"]} if a["assistant_name"] else {},
         "panel": {

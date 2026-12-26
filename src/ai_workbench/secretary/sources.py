@@ -14,7 +14,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from ai_workbench.doctor.system import System
-from ai_workbench.secretary import backup, memory_backup, prep_agent
+from ai_workbench.secretary import backup, memory_backup, prep_agent, private_chats
 from ai_workbench.secretary.commitments import CommitmentStore
 from ai_workbench.secretary.config import SecretaryConfig
 from ai_workbench.secretary.model import Item, Urgency
@@ -493,6 +493,11 @@ def backups(system: System, cfg: SecretaryConfig, now: datetime) -> list[Item]:
     return [Item("platform", "backup", title, Urgency.INFO)]
 
 
+def private_kept(system: System, cfg: SecretaryConfig, now: datetime) -> list[Item]:
+    title = private_chats.trouble(cfg, now)
+    return [Item("secretary", "private-chats", title, Urgency.INFO)] if title else []
+
+
 COLLECTORS: dict[str, Collector] = {
     "budget": budget_notice,
     "github": github,
@@ -505,6 +510,7 @@ COLLECTORS: dict[str, Collector] = {
     "prep": preparations,
     "work": delegated_work,
     "backup": backups,
+    "private": private_kept,
 }
 
 

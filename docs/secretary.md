@@ -206,6 +206,7 @@ secretary work list | show <ID>
 secretary observe [--json]      現在看到的所有事項
 secretary checkin [--notify]    有新事才 fire；--notify 交給 OpenClaw 代理
 secretary watch                 背景常駐，每 30 分鐘 checkin --notify
+secretary private list|forget <哪一段>|forget --all  私密對話：列出、馬上刪（docs/private-general.md）
 secretary brief --kind morning  晨報素材（evening / weekly）
 secretary reply <批次> --file <檔案>  存好代理的回覆、推播、記為已告知（可重複執行）
 secretary ack <批次>            同上但不附回覆（舊的提示文字還在用）

@@ -88,8 +88,10 @@ def audit(
     general: str = "main",
     private: str = "private",
     local_only: bool = False,
+    keep_days: float | None = None,
 ) -> list[Finding]:
-    """Return findings for an OpenClaw config dict (``openclaw config get`` output)."""
+    """Return findings for an OpenClaw config dict (``openclaw config get`` output).
+    ``keep_days``: the secretary's ``private_keep_days``, when it is known."""
     out: list[Finding] = []
     agents = _get(cfg, "agents", "entries", default={}) or {}
     defaults = _get(cfg, "agents", "defaults", default={}) or {}
@@ -207,6 +209,17 @@ def audit(
             parts = resolve(reads[0], "")
             if parts is None or not _inside(parts, p_root):
                 out.append(Finding("error", "facts", f"private facts are saved at {reads[0]}"))
+
+    # Private conversations are deleted after a limit (ADR 0008); see private_chats.py.
+    if keep_days is not None and not keep_days:
+        detail = "private conversations are kept for good: set private_keep_days (secretary.toml)"
+        out.append(Finding("warn", "retention", detail))
+    if not _get(cfg, "session", "maintenance", "resetArchiveRetention"):
+        detail = (
+            "OpenClaw keeps a copy of every deleted conversation: "
+            'set session.maintenance.resetArchiveRetention, e.g. "10m"'
+        )
+        out.append(Finding("warn", "retention", detail))
 
     if local_only:
         model = p.get("model") or {}

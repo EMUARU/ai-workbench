@@ -118,6 +118,10 @@ class SecretaryConfig:
     # scope -> facts file, sealed every day (ADR 0031); empty: off
     memory_files: dict[str, str] = field(default_factory=dict)
 
+    # [private]  private conversations (ADR 0008)
+    private_keep_days: float = 0  # deleted this long after their last use; 0: kept
+    private_agent: str = "private"
+
     # [quota]
     claude_login_renew: bool = False  # renew the Claude Code sign-in before it expires
 
@@ -212,6 +216,7 @@ _SECTIONS = {
     "rules": {"auto", "ask", "never"},
     "prep": {"prep_enabled", "prep_hours", "brief_times", "prep_routines", "prep_agent"},
     "backup": {"backup_keep_days", "backup_push", "memory_files"},
+    "private": {"private_keep_days", "private_agent"},
     "persona": {"theme", "owner_title", "names"},
     "panel": {
         "panel_port",

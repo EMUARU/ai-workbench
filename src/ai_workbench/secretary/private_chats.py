@@ -1,0 +1,190 @@
+"""Private conversations go after ``private_keep_days`` days, or at once (ADR 0008, #154).
+
+OpenClaw cannot do this by a setting: ``session.maintenance`` is for all agents together,
+and ``pruneAfter`` only archives. So the watcher asks the Gateway once a day which private
+conversations were last used before the limit, and deletes those. Seen on 2026.12.10
+(``scripts/e2e_private_chats.py``):
+
+- ``sessions.delete`` removes the words and their search rows, and leaves a compressed copy
+  that goes after ``session.maintenance.resetArchiveRetention``; ``scopes audit`` checks it.
+- An agent's main conversation cannot be deleted. It is emptied instead.
+- What was there before a ``/new`` or ``/reset`` is out of reach of both.
+
+No text of a conversation is read, logged or written here: only keys and times.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from collections.abc import Callable
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from ai_workbench.panel.gateway import GatewayError
+from ai_workbench.secretary.config import SecretaryConfig
+
+FILE = "private-chats.json"
+CLEARED = "（以前的對話已刪除）"
+STALE_DAYS = 3
+PAGE = 200
+Call = Callable[[str, dict[str, Any]], dict]
+
+
+class PrivateChatsError(Exception):
+    """Nothing was deleted, or not all of it; the text can be shown."""
+
+
+def _agent(cfg: SecretaryConfig) -> str:
+    """The private agent, never the one of the owner's everyday chat."""
+    name = cfg.private_agent
+    if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", name):
+        raise PrivateChatsError("private_agent 只能用小寫英文、數字、- 和 _")
+    if name == "main" or cfg.panel_chat_session.startswith(f"agent:{name}:"):
+        raise PrivateChatsError("private_agent 是一般對話的代理，不刪")
+    return name
+
+
+def keep_days(cfg: SecretaryConfig) -> float:
+    days = cfg.private_keep_days
+    if isinstance(days, bool) or not isinstance(days, int | float) or not 0 <= days <= 3650:
+        raise PrivateChatsError("private_keep_days 要是 0（不刪）到 3650 之間的數字")
+    return days
+
+
+def _used(row: dict) -> float | None:
+    """When it was last used, in ms. None: it cannot be told, so it is not called old."""
+    times = [row.get(k) for k in ("lastInteractionAt", "lastActivityAt", "createdAt")]
+    times = [t for t in times if type(t) in (int, float) and t > 0]
+    return max(times) if times else None
+
+
+def rows(call: Call, agent: str) -> list[dict]:
+    """The agent's conversations, archived ones too, the longest unused first."""
+    found: dict[str, dict] = {}
+    for archived in (False, True):
+        offset = 0
+        while True:
+            ask = {"agentId": agent, "archived": archived, "limit": PAGE, "offset": offset}
+            got = call("sessions.list", ask)
+            page = got.get("sessions")
+            if not isinstance(page, list):
+                raise PrivateChatsError("OpenClaw 的對話清單看不懂，什麼都沒刪")
+            for r in page:
+                key = r.get("key") if isinstance(r, dict) else None
+                if isinstance(key, str) and key.startswith(f"agent:{agent}:"):
+                    found[key] = r
+            if len(page) < PAGE:
+                break
+            offset += PAGE
+    return sorted(found.values(), key=lambda r: _used(r) or float("inf"))
+
+
+def forget(call: Call, agent: str, row: dict) -> None:
+    """Deletes one conversation; the main one is emptied."""
+    key = row["key"]
+    if key == f"agent:{agent}:main":
+        call("chat.inject", {"sessionKey": key, "message": CLEARED})
+        call("sessions.compact", {"key": key, "maxLines": 1})
+        return
+    ask = {"key": key, "agentId": agent, "deleteTranscript": True}
+    if isinstance(row.get("sessionId"), str):  # not one that was started anew meanwhile
+        ask["expectedSessionId"] = row["sessionId"]
+    call("sessions.delete", ask)
+
+
+def old(found: list[dict], agent: str, now: datetime, days: float) -> list[dict]:
+    limit = (now - timedelta(days=days)).timestamp() * 1000
+    return [r for r in found if (used := _used(r)) is not None and used < limit]
+
+
+def _empty(row: dict) -> bool:
+    return row.get("hasMessages") is False
+
+
+def expire(call: Call, cfg: SecretaryConfig, now: datetime) -> tuple[int, int]:
+    """(how many went, how many could not)."""
+    agent, days = _agent(cfg), keep_days(cfg)
+    if not days:
+        return 0, 0
+    gone = failed = 0
+    for row in old(rows(call, agent), agent, now, days):
+        if _empty(row):
+            continue
+        try:
+            forget(call, agent, row)
+            gone += 1
+        except GatewayError:  # in use, or changed meanwhile: the next day tries again
+            failed += 1
+    return gone, failed
+
+
+def forget_now(call: Call, cfg: SecretaryConfig, key: str = "") -> int:
+    """``key``, or every private conversation when it is empty. How many went."""
+    agent = _agent(cfg)
+    found = [r for r in rows(call, agent) if key in ("", r["key"])]
+    if key and not found:
+        raise PrivateChatsError("沒有這段私密對話")
+    for n, row in enumerate(found):
+        try:
+            forget(call, agent, row)
+        except GatewayError as exc:
+            left = len(found) - n
+            raise PrivateChatsError(f"刪了 {n} 段，還有 {left} 段沒刪掉（{exc}）") from None
+    return len(found)
+
+
+# --- once a day --------------------------------------------------------------------------
+
+
+def _file(cfg: SecretaryConfig) -> Path:
+    return Path(cfg.state_dir) / FILE
+
+
+def last(cfg: SecretaryConfig) -> dict:
+    """{"at", "ok", "good"}: the last try, and when it last went well."""
+    try:
+        data = json.loads(_file(cfg).read_text(encoding="utf-8"))
+        for key in ("at", "good"):
+            if data[key] and datetime.fromisoformat(data[key]).tzinfo is None:
+                return {}
+        return data
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+
+
+def due(cfg: SecretaryConfig, now: datetime) -> bool:
+    if not cfg.private_keep_days:
+        return False
+    seen, tz = last(cfg), ZoneInfo(cfg.timezone)
+    if not seen.get("ok"):
+        return True
+    return datetime.fromisoformat(seen["at"]).astimezone(tz).date() != now.astimezone(tz).date()
+
+
+def note(cfg: SecretaryConfig, ok: bool, now: datetime) -> None:
+    at = now.isoformat(timespec="seconds")
+    data = {"at": at, "ok": ok, "good": at if ok else last(cfg).get("good") or ""}
+    # The first try counts from itself, so a Gateway that never answered is told too.
+    data["since"] = last(cfg).get("since") or at
+    path = _file(cfg)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{FILE}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(data), encoding="utf-8")
+    tmp.replace(path)
+
+
+def trouble(cfg: SecretaryConfig, now: datetime) -> str:
+    """What to tell the owner, or "". A laptop without OpenClaw for a day is no trouble."""
+    if not cfg.private_keep_days:
+        return ""
+    seen = last(cfg)
+    if not seen or seen.get("ok"):
+        return ""
+    since = datetime.fromisoformat(seen["good"] or seen["since"])
+    if now - since < timedelta(days=STALE_DAYS):
+        return ""
+    return f"超過 {STALE_DAYS} 天沒有清掉過期的私密對話（secretary private expire 看原因）"
