@@ -2,7 +2,7 @@
 // sleeps. The server puts a digest of all files in the name below: any change makes a new
 // complete set, and the page (app.js, keepPage) switches to it in one step.
 const CACHE = "panel-shell-__VERSION__";
-const SHELL = ["./", "app.css", "app.js", "chat.js", "photos.js", "voice.js", "model.js", "manifest.webmanifest", "icon.svg", "icon-192.png"];
+const SHELL = ["./", "app.css", "app.js", "chat.js", "photos.js", "voice.js", "find.js", "model.js", "manifest.webmanifest", "icon.svg", "icon-192.png"];
 
 self.addEventListener("install", (e) => {
   const fresh = SHELL.map((name) => new Request(name, { cache: "reload" }));

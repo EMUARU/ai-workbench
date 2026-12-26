@@ -36,6 +36,7 @@ class Laptop {
     this.about = {}; // card -> its conversation
     this.tasks = [];
     this.stops = [];
+    this.finds = [];
     this.heard = [];
     this.words = "改成長條圖";
     this.state.voice = true;
@@ -122,6 +123,11 @@ class Laptop {
       }
       this.picture({ busy: false, run: "", saying: "" });
       return why("");
+    }
+    if (["/api/chat/find", "/api/chat/around"].includes(url.pathname)) {
+      const what = url.pathname.slice(10);
+      this.finds.push([what, body]);
+      return this.found?.[what] ? r.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ why: "", ...this.found[what] })) : this.quiet || r.socket.destroy();
     }
     if (url.pathname === "/api/chat/hear") {
       this.heard.push(Buffer.from(body.sound, "base64"));
@@ -1479,6 +1485,64 @@ const carded = {
     await p.evaluate(() => document.querySelector("#refresh").click());
     await p.waitForSelector("#card-story:has-text('回答 4 次')");
     assert.ok((await p.innerText("#sheet")).includes("已經不在清單上"));
+  },
+  "find: what was decided and talked about is there before anything is asked, and leads back": async (p, l) => {
+    l.addTo("C1226-2", "me", "印表機又卡紙", "", new Date(Date.now() - 86400_000));
+    for (let i = 0; i < 30; i++) l.addTo("C1226-2", i % 2 ? "me" : "them", `第 ${i} 句`);
+    await p.waitForSelector("#talk :text('第 29 句')");
+    await p.click("#open-find");
+    await p.waitForSelector("#found :text('先換墨水')");
+    await p.click('#found button:has-text("印表機又卡紙")');
+    await p.waitForSelector("#talk .hit:has-text('印表機又卡紙')");
+    assert.equal(await p.locator("#sheet[open]").count(), 0);
+    const box = await p.locator("#talk .hit").boundingBox();
+    assert.ok(box.y > 0 && box.y < 844, "on the screen");
+  },
+  "find: the laptop is asked, and a place not on this phone opens with what stood around it": async (p, l) => {
+    const at = "2026-11-03T02:00:00Z";
+    const say = (id, who, text) => ({ id, who, text, sent: "", photos: 0, files: 0, names: [], at });
+    l.found = {
+      find: { found: [{ card: "C1226-3", space: "S1", title: "訂民宿", id: "old1", session: "s9", who: "me", at, text: "河邊那間 <b>可以</b>帶貓嗎" }], things: [{ id: "C1226-3", title: "訂民宿", space: "S1", line: "11-03 要能帶貓" }], near: true, when: "上個月", full: false },
+      around: { messages: [say("old0", "them", "有兩間"), say("old1", "me", "河邊那間 <b>可以</b>帶貓嗎")], older: "history-page:a", newer: "" },
+    };
+    await p.click("#open-find");
+    await p.fill("#find-words", "上個月河邊民宿帶貓");
+    await p.press("#find-words", "Enter");
+    await p.waitForSelector("#found :text('河邊那間 <b>可以</b>帶貓嗎')"); // as text, never as a page
+    const seen = await p.innerText("#found");
+    for (const x of ["只看上個月的", "要能帶貓", "這些最接近", "你說的"]) assert.ok(seen.includes(x), x);
+    assert.deepEqual(l.finds[0], ["find", { text: "上個月河邊民宿帶貓" }]);
+    await p.click('#found button:has-text("河邊那間")');
+    await p.waitForSelector("#sheet .hit:has-text('河邊那間')");
+    assert.deepEqual(l.finds[1], ["around", { card: "C1226-3", id: "old1", session: "s9" }]);
+    l.found.around = { messages: [say("older", "me", "先找住的")], older: "", newer: "" };
+    await p.click('#sheet button:has-text("更早的")');
+    await p.waitForSelector("#sheet .talk > li:first-child:has-text('先找住的')");
+    assert.deepEqual(l.finds[2][1], { card: "C1226-3", page: "history-page:a" });
+    assert.equal(await p.locator('#sheet button:has-text("更早的"):visible').count(), 0);
+    await p.click('#sheet button:has-text("回到找到的")');
+    await p.waitForSelector("#found :text('要能帶貓')");
+    await p.click('#found button:has-text("河邊那間")');
+    await p.click('#sheet button:has-text("接著聊這件事")');
+    await p.waitForSelector("#aim-to:has-text('訂民宿')");
+  },
+  "find: without the laptop, what is on the phone": async (p, l) => {
+    l.addTo("C1226-2", "them", "師傅星期一來");
+    await p.waitForSelector("#talk :text('師傅星期一來')");
+    await p.click("#open-find");
+    await p.fill("#find-words", "師傅");
+    await p.press("#find-words", "Enter");
+    await p.waitForSelector("#found :text('師傅星期一來')");
+    await p.waitForSelector("#found:has-text('連不到筆電')");
+    l.quiet = true; // asleep: no answer at all, but what is here is shown at once
+    await p.fill("#find-words", "星期一");
+    await p.press("#find-words", "Enter");
+    await p.waitForSelector("#found:has-text('正在找')");
+    assert.ok((await p.innerText("#found")).includes("師傅星期一來"));
+    l.quiet = false;
+    await p.fill("#find-words", "火星");
+    await p.press("#find-words", "Enter");
+    await p.waitForSelector("#found :text('找不到')");
   },
   "a sentence can start a new thing": async (p, l) => {
     await p.fill("#say", "幫我查一下日本的簽證");

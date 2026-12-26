@@ -220,7 +220,8 @@ def page(now: datetime) -> str:
     in place of the server, moving its times so that they stay near the viewer's now."""
     icon = base64.b64encode((STATIC / "icon.svg").read_bytes()).decode()
     model = re.sub(r"^export ", "", _read("model.js"), flags=re.M)
-    code = _read("photos.js") + _read("voice.js") + _read("chat.js") + _read("app.js")
+    parts = ("photos.js", "voice.js", "find.js", "chat.js", "app.js")
+    code = "".join(_read(name) for name in parts)
     code = re.sub(r"^export ", "", re.sub(r"^import [^;]*;\n", "", code, flags=re.M), flags=re.M)
     talk = json.dumps(sample_talk(now), ensure_ascii=False).replace("<", "\\u003c")
     data = json.dumps(sample(now), ensure_ascii=False).replace("<", "\\u003c")

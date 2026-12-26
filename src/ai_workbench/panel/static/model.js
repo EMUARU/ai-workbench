@@ -314,6 +314,21 @@ export function merged(talks) {
   }
 }
 
+/** The parts of a chat, newest first: one begins where the talk turns to another matter or
+ *  goes on after a pause. Its title is the first thing the owner said in it. */
+export function sections(rows) {
+  const out = [];
+  let last = null;
+  let at = "";
+  for (const m of rows) {
+    if (m.who === "line" || m.who === "note") continue;
+    if (!last || last.card !== m.card || paused(at, m.at)) out.push((last = { card: m.card, id: m.id, at: m.at, title: "", first: m.text }));
+    at = m.at || at;
+    if (m.who === "me" && !last.title) last.title = gist(m.text, 60);
+  }
+  return out.map(({ first, ...s }) => ({ ...s, title: s.title || gist(first, 60) })).filter((s) => s.title && s.id).reverse();
+}
+
 // Words that are in many titles and say nothing about which one is meant.
 const VAGUE = new Set("整理 回覆 檢查 準備 處理 安排 確認 完成 更新 提醒 今天 明天 後天 下週 這週 時間 東西 資料 一下 一件 什麼 怎麼 可以 需要 老闆 總管 我們 the and for with".split(" "));
 

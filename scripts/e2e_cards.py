@@ -24,7 +24,7 @@ from zoneinfo import ZoneInfo
 from e2e_panel_chat import FULL, Phone, Slow, message
 from e2e_per_turn import Lab, seconds
 
-from ai_workbench.panel import chat, server
+from ai_workbench.panel import chat, find, server
 from ai_workbench.secretary import cards
 from ai_workbench.secretary.commitments import CommitmentStore
 from ai_workbench.secretary.config import SecretaryConfig
@@ -135,6 +135,12 @@ def checks(port: int, cfg: SecretaryConfig):
     ends = [p.pictures[card]["messages"][-1]["text"] for card in (a, b)]  # or the question
     used = chat.spent(cfg, a)
     yield "OpenClaw counts what a card used", bool(used and used["answers"] >= 2), str(used)
+    hits = find.find(cfg, {"text": "上次看到合適的那間"})
+    ours = [x for x in hits["found"] if x["card"] == a and "合適" in x["text"]]
+    yield "what was said is found again, also in other words", bool(ours), str(hits)[:300]
+    x = ours[0] if ours else {"card": a, "id": "x", "session": "x"}
+    near = find.around(cfg, {k: x[k] for k in ("card", "id", "session")})
+    yield "and opened where it was said", x["id"] in [m["id"] for m in near["messages"]], ""
     yield "stopping one leaves the other", ends[0] != FULL and ends[1] == FULL, str(ends)
     p.leave()
 

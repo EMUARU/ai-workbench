@@ -1,3 +1,4 @@
+import { makeFind } from "./find.js";
 import { makeChat } from "./chat.js";
 import { STORY, spentWords, DEFAULT_LOOK, PALETTES, QUOTAS, SCHEMES, SECTIONS, SIZES, READS, STARTS, UNCHANGED, VERSION, WINDOWS, WORK_STATES, ago, cleanAdds, cleanLook, clock, dueWords, gist, headline, laterTimes, nextExpiry, quotaView, sayLine, shiftTimes, summary, tasksOf, vendorView, webLink, withAdds, withTask } from "./model.js";
 
@@ -198,6 +199,8 @@ function render() {
   $("notice").textContent = why && state ? `${why}下面是 ${clock(state.at, now)} 的樣子。` : why;
   chat.state({ chat: state?.chat === true, voice: state?.voice === true, undo: look.undo, handsfree: look.handsfree, read: look.read, chief: state?.chief ?? "總管", cards: state?.cards === true, things: listed(state?.promises), more: state?.promises.more > 0, spaces: listed(state?.spaces) });
   if (view === "chat" && !state?.chat) show("home");
+  $("open-find").hidden = !state?.chat;
+  if (!state?.chat && sheet.dataset.kind === "find") sheet.close(); // it shows what was said
   $("parts").setAttribute("aria-busy", String(loading && !state));
   clearTimeout(expiry);
   if (!state) {
@@ -307,13 +310,7 @@ function whenButtons(pick) {
     h("div", { class: "acts" }, own, h("button", { class: "act main", id: "task-own", hidden: true, onclick: () => pick(new Date(own.value).toISOString()) }, "就這個時間"))];
 }
 
-/** What the chief wrote down about it: where it stands first, then what was decided. */
-function cardPage(t) {
-  if (!state.cards) return pageOf(t);
-  setTimeout(() => showCard(t.id));
-  return cardParts();
-}
-
+// What the chief wrote down about a card: its questions, where it stands, how it went.
 const cardParts = () => h("div", null, h("div", { id: "card-ask" }), h("div", { id: "card-page" }), h("div", { id: "card-story" }));
 let asks = ""; // the card on the sheet
 let asked = ""; // what its questions looked like when drawn
@@ -435,7 +432,7 @@ function taskSheet(t) {
   const now = Date.now();
   openSheet("task", "這件事",
     h("p", { class: "say" }, t.text), h("p", { class: "small" }, [spaceOf(t), dueWords(t.due, now).text || "沒有期限"].filter(Boolean).join(" · ")),
-    cardPage(t),
+    state.cards ? cardParts() : pageOf(t),
     h("div", { class: "acts" }, h("button", { class: "act main", onclick: () => changeTask({ op: "done", id: t.id }, t) }, "完成"),
       state.chat && state.cards ? h("button", { class: "act", id: "talk-about", onclick: () => { sheet.close(); goTo("chat"); chat.about(t.id); } }, "聊這件事")
         : state.chat && !t.platform && h("button", { class: "act", onclick: () => { sheet.close(); goTo("chat"); chat.write(`幫我處理 ${t.id}：${t.text}`); } }, `交給${state.chief}`),
@@ -443,6 +440,7 @@ function taskSheet(t) {
     h("h3", null, t.due ? "延到" : "什麼時候前"),
     whenButtons((due) => changeTask({ op: "due", id: t.id, due }, t)),
     t.due && h("div", { class: "acts" }, h("button", { class: "act plain", onclick: () => changeTask({ op: "due", id: t.id, due: "" }, t) }, "不要期限")));
+  if (state.cards) showCard(t.id);
 }
 
 function addSheet() {
@@ -717,6 +715,8 @@ function start() {
   applyLook();
   const talk = $("sample-talk");
   chat = makeChat({ h, stored, store, open: openCard, choose: aimSheet, look: (src) => openSheet("photo", "照片", h("img", { class: "photo", src, alt: "你送的照片" })), sample: talk && JSON.parse(talk.textContent), changed: (why) => (why === "owner" ? load() : render()) });
+  const find = makeFind({ h, openSheet, closeSheet: () => sheet.close(), openCard, chat, goTo, sample: Boolean(sampleNode) });
+  $("open-find").addEventListener("click", () => find.open());
   show("home");
   if (!sampleNode) {
     const copy = stored(COPY_KEY);
