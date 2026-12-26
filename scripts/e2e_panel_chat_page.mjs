@@ -178,6 +178,10 @@ class Laptop {
     }
     if (mode === "hang") await new Promise((r) => (this.free = r));
     if (mode === "silent") return why(""); // taken, never shown
+    if (mode === "answers first") {
+      why("");
+      return setTimeout(() => this.add("me", body.text, body.id), 700); // as the real one does
+    }
     if (!this.talk.messages.some((m) => m.sent === body.id)) this.add("me", body.text, body.id, body.photos?.length ?? 0, body.files?.map((f) => f.name));
     if (mode === "no answer") {
       this.mode = "ok";
@@ -321,6 +325,48 @@ const cases = {
     await wait(900);
     await r.is();
     assert.equal(await p.evaluate(() => window.opened), 2);
+  },
+  "#63 a conversation goes on when the laptop answers before the picture; all is read, nothing twice": async (p, l) => {
+    const r = await reader(p);
+    l.mode = "answers first";
+    await speaksFor(p, 900);
+    await p.click("#talk-on");
+    await until(() => l.sends.length === 1, "sent", 8000);
+    await until(() => l.talk.messages.at(-1).sent === l.sends[0].id, "shown");
+    l.add("them", "第一句。第二句。第三句。"); // reading aloud is off: that is for typing
+    await until(() => p.evaluate(() => window.read.length === 1), "begins");
+    await p.evaluate(() => document.querySelector("#refresh").click()); // the page draws itself again
+    await r.is("第一句。", "第二句。", "第三句。");
+    await until(() => l.sends.length === 2, "listened again", 8000);
+    // The owner ends it while the answer is being written: the rest is not read from the start.
+    l.mode = "ok";
+    await until(() => l.talk.messages.at(-1).sent === l.sends[1].id, "shown");
+    l.picture({ busy: true, run: "r2", saying: "開頭。還" });
+    await r.is("開頭。");
+    await p.click("#ear-off");
+    await r.choose("都唸");
+    l.add("them", "開頭。還有。");
+    await wait(900);
+    await r.is();
+    Object.assign(l.talk, { busy: false, run: "", saying: "" });
+    l.picture();
+    l.add("them", "新的一句。");
+    await r.is("新的一句。");
+  },
+  "#63 a call in the middle of a sentence ends the conversation, and sends nothing": async (p, l) => {
+    await reader(p);
+    await speaksFor(p, 60_000);
+    await p.evaluate(() => {
+      const open = navigator.mediaDevices.getUserMedia;
+      navigator.mediaDevices.getUserMedia = async () => (window.line_ = await open());
+    });
+    await p.click("#talk-on");
+    await wait(1200);
+    await p.evaluate(() => window.line_.getAudioTracks()[0].dispatchEvent(new Event("ended")));
+    await until(() => p.evaluate(() => document.querySelector("#say").value === "改成長條圖"), "in the box");
+    await until(() => p.isHidden("#ear"), "over");
+    await wait(300);
+    assert.equal(l.sends.length, 0);
   },
   "#63 in a conversation: a tap cuts in, silence and a hidden page end it": async (p, l) => {
     const r = await reader(p);

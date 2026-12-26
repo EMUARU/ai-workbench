@@ -278,7 +278,13 @@ def checks(port: int, cfg: SecretaryConfig, reset, home: Path):
     yield "40 seconds of sound arrive whole and come back as words, no model asked", ok, str(got)
 
     start = time.monotonic()
-    chat.ready(cfg)
+    warm = threading.Thread(target=chat.ready, args=(cfg,))
+    warm.start()
+    time.sleep(0.5)
+    got = chat.hear(cfg, {"sound": base64.b64encode(tone).decode()})
+    ok = got["text"] == f"聽到 {len(tone)}" and warm.is_alive()
+    yield "words are heard while the recognizer is still loading", ok, str(got)
+    warm.join()
     ready_s, start = time.monotonic() - start, time.monotonic()
     made = base64.b64decode(chat.aloud(cfg, {"text": "唸這一句。"})["sound"])
     ok = made[:4] == b"RIFF" and len(made) > 5 * 1600 and Slow.calls == before
@@ -313,8 +319,10 @@ def give_ears(config: Path, folder: Path) -> None:
     """A recognizer that only says how many samples it was given."""
     script = folder / "listen.py"
     script.write_text(
-        "import sys, wave\nsys.stdout.reconfigure(encoding='utf-8')\n"
-        "print('聽到', wave.open(sys.argv[1]).getnframes())\n",
+        "import sys, time, wave\nsys.stdout.reconfigure(encoding='utf-8')\n"
+        "n = wave.open(sys.argv[1]).getnframes()\n"
+        "time.sleep(2 * (n <= 16000))\n"  # one second of silence finds it still loading
+        "print('聽到', n)\n",
         encoding="utf-8",
     )
     data = json.loads(config.read_text(encoding="utf-8"))

@@ -6,7 +6,7 @@ import { HEAR_MAX_S, HEAR_RATE, ulaw, voiceOf } from "./model.js";
 const QUIET = 0.01; // the loudest moment of a recording in which nobody spoke
 
 /** ``hear(sound)`` gives { why, text }. ``done(text, tapped)`` gets the words, and whether
- *  the owner ended the recording, not a call, the limit or a hidden page; ``failed(why)`` the
+ *  the owner ended the recording (true) or was heard to stop ("auto"), not a call, the limit or a hidden page; ``failed(why)`` the
  *  reason when there are none, ``changed`` is called when something to show is different.
  *  ``warm`` lets the laptop get ready while the owner speaks. While ``stays()``, the sound
  *  system of the phone stays open: an iPhone opens it only in a tap. */
@@ -72,7 +72,7 @@ export function makeVoice({ hear, warm, done, failed, changed, stays }) {
           cancel();
           return failed("nobody");
         }
-        if (heard) finish(true);
+        if (heard) finish("auto");
         else if (Date.now() - begun >= HEAR_MAX_S * 1000) finish();
         else changed();
       }, 100);
@@ -177,7 +177,7 @@ export function makeReader({ changed, failed, fetched }) {
   let rests = 0; // until when it is not asked, because it failed: one voice for the whole answer
   let context = null;
 
-  const own = () => laptop && Date.now() >= rests;
+  const own = () => laptop && context && Date.now() >= rests; // its sound system opens in a tap
 
   function hush() {
     clearTimeout(timer);
@@ -264,14 +264,17 @@ export function makeReader({ changed, failed, fetched }) {
     waits: () => todo.length > 0 && !allowed,
     able: () => laptop || Boolean(mouth && voiceOf(mouth.getVoices())),
     /** Whether the laptop has a voice. */
-    voiced: (yes) => (laptop = yes),
+    voiced(yes) {
+      laptop = yes;
+      if (yes && !context && !mouth) allowed = false; // the next tap opens it
+    },
     read(pieces) {
       const first = !todo.length;
       todo.push(...pieces.map((text) => ({ text, sound: null })));
       if (!first) return void ahead();
       if (!todo.length) return;
       looked = 0;
-      if (!mouth && !own()) return fail("none");
+      if (!mouth && !laptop) return fail("none");
       if (allowed) next();
       else failed(UNREAD.tap);
       changed();

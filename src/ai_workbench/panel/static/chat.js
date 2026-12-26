@@ -40,6 +40,7 @@ export function makeChat({ h, stored, store, changed, look, open, choose, pins, 
   let byVoice = false; // the last message was
   const heardOf = new Map(); // card -> ids of its messages that were read or are old; none: not known yet
   const hushed = new Set(); // cards whose answer was stopped: what is left of it is not read
+  const skipped = new Set(); // of these, those of which some has come
   let held = false; // something may wait to be read until the microphone is off
   let talkAt = 0; // from when on the button opens the microphone
   let chief = "總管";
@@ -281,7 +282,10 @@ export function makeChat({ h, stored, store, changed, look, open, choose, pins, 
     const fresh = known ? saidSince(t.messages, known) : [];
     heardOf.set(t.card ?? "", new Set([...(known ?? []), ...t.messages.map((m) => m.id).filter(Boolean)]));
     if (talking) return; // converse() reads, while the answer is still being written
-    if (fresh.length && hushed.delete(t.card ?? "")) return;
+    const quiet = hushed.has(t.card ?? "");
+    if (quiet && fresh.length) skipped.add(t.card ?? "");
+    if (quiet && !t.busy && skipped.delete(t.card ?? "")) hushed.delete(t.card ?? ""); // all of that answer has come
+    if (quiet) return;
     if (reads === "all" || (reads === "spoken" && byVoice)) for (const m of fresh) reader.read(aloud(m.text));
   }
 
@@ -290,6 +294,7 @@ export function makeChat({ h, stored, store, changed, look, open, choose, pins, 
     reader.quiet();
     byVoice = spoken;
     hushed.clear();
+    skipped.clear();
   }
 
   /** The page is not looked at any more: what comes until it is again counts as old. */
@@ -437,13 +442,13 @@ export function makeChat({ h, stored, store, changed, look, open, choose, pins, 
       dictated = true;
       typed();
       if (talking) {
-        if (!alone) return endTalk();
+        if (!alone || !tapped) return endTalk(); // a call or the time limit ended it: not meant yet
         talking.missed = 0;
         const id = submit();
         if (id) Object.assign(talking, { id, card: sentTo, said: 0, since: Date.now() });
         else endTalk();
         if (id) went();
-      } else if (handsfree && tapped && alone) submit();
+      } else if (handsfree && tapped === true && alone) submit(); // "auto" was for a conversation
     },
     failed(why) {
       if (talking && ["quiet", "unheard"].includes(why) && ++talking.missed < 3) {
@@ -487,6 +492,9 @@ export function makeChat({ h, stored, store, changed, look, open, choose, pins, 
   /** What was said until now stays; an answer that is on its way still comes, unread. */
   function endTalk() {
     if (!talking) return;
+    const { id, card } = talking;
+    const t = id && of(card);
+    if (id && (!t || t.busy || t.messages.at(-1)?.who !== "them")) hushed.add(card); // else it is read again from the start
     talking = null;
     clearInterval(talkTimer);
     awake?.release().catch(() => {});
@@ -501,7 +509,7 @@ export function makeChat({ h, stored, store, changed, look, open, choose, pins, 
     if (!talking?.id || voice.state()) return;
     const { id, card } = talking;
     const waits = outbox.find((m) => m.id === id);
-    if (waits && waits.state !== "wait") {
+    if (waits?.state === "ask") {
       endTalk();
       return tell("這句沒送到，對話先停在這裡。");
     }
@@ -1264,7 +1272,7 @@ export function makeChat({ h, stored, store, changed, look, open, choose, pins, 
       pause = still;
       voiceName = who;
       reader.voiced(speaker);
-      if (read === "off") reader.quiet();
+      if (read === "off" && !talking) reader.quiet();
       else if (reads !== null && reads !== read) reader.wake(); // chosen just now, which is a tap
       reads = read;
       mouth = hears && Boolean(navigator.mediaDevices && window.MediaRecorder);
