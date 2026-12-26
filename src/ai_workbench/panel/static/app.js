@@ -343,7 +343,7 @@ function askCard() {
     if (at) (buttons.find((b) => at.dataset.pick && b.dataset.pick === at.dataset.pick) ?? buttons.find((b) => !b.dataset.pick) ?? sheet.querySelector("button"))?.focus({ preventScroll: true });
   }
   const t = state.promises.items.find((x) => x.id === asks);
-  const page = JSON.stringify([t?.now, t?.next, t?.turn, t?.decided]);
+  const page = JSON.stringify([t?.now, t?.next, t?.turn, t?.decided, all.map((n) => n.id)]);
   if (page === written) return;
   written = page;
   $("card-page").replaceChildren(...[t && pageOf(t)].filter(Boolean));
@@ -364,7 +364,10 @@ async function tellCard(id) {
   const c = sampleNode ? sampleCard(id) : await ask("api/card");
   const box = $("card-story");
   if (!box || asks !== id || written !== look) return;
-  if (!c) return void box.replaceChildren(h("p", { class: "small" }, "經過現在讀不到。"));
+  if (!c) {
+    written = ""; // the next look asks again
+    return void box.replaceChildren(h("p", { class: "small" }, "經過現在讀不到。"));
+  }
   const now = Date.now();
   const spent = h("span", { class: "small" });
   box.replaceChildren(h("details", { class: "card page", open: box.querySelector("details")?.open }, h("summary", null, "經過", spent),

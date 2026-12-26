@@ -300,6 +300,11 @@ def test_an_answer_that_missed_the_page_gets_there_the_next_time(
     for _ in range(2):  # and twice the same is one line
         assert run("answer", did, "2") == 0
         assert [d.partition(" ")[2] for d in store.all()[cid].decided] == ["選哪間？：河邊"]
+    for choice in "12":  # asked again, and he changed his mind twice
+        assert run("add", "選哪間？", "--option", "山腳", "--option", "河邊", "--card", cid) == 0
+        assert run("answer", DecisionStore(where["decisions_file"]).open()[0].id, choice) == 0
+    said = [d.partition("：")[2] for d in store.all()[cid].decided]
+    assert said == ["河邊", "山腳", "河邊"]
 
 
 def test_a_card_tells_how_it_went(cfg, store):

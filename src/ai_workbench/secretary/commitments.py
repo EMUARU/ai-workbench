@@ -344,8 +344,10 @@ class CommitmentStore:
         next: str | None = None,  # noqa: A002
         turn: str | None = None,
         decided: str = "",
+        ref: str = "",
     ) -> Commitment:
-        """Change what is given and leave the rest. The same decision twice is one line."""
+        """Change what is given and leave the rest. The same decision twice is one line.
+        ``ref`` is the question it answers: written once, whatever its words are."""
         if turn not in (None, "", "me", "platform"):
             raise ValueError("輪到誰只能是 me 或 platform")
         event: dict = {
@@ -358,8 +360,14 @@ class CommitmentStore:
         decided = one_line(decided)
         with filelock.locked(self.path, self.wait_s):
             c = self._require(cid)
-            if decided and decided not in (d.split(" ", 1)[1] for d in c.decided[-1:]):
+            if ref:
+                new = all(e.get("id") != cid or e.get("ref") != ref for e in self._events())
+            else:
+                new = decided not in (d.partition(" ")[2] for d in c.decided[-1:])
+            if decided and new:
                 event["decided"] = [f"{now:%m-%d} {decided}"]
+                if ref:
+                    event["ref"] = ref
             if event:
                 at = now.isoformat(timespec="minutes")
                 self._append({"op": "page", "id": cid, "at": at, **event})

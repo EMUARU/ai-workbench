@@ -89,6 +89,7 @@ class Laptop {
     if (url.pathname === "/api/state") return r.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(this.state));
     if (url.pathname === "/api/card/spent") return r.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ answers: 4, seconds: 6, tokens: 52000, again: 37000 }));
     if (url.pathname === "/api/card") {
+      if (this.noCard) return r.writeHead(500).end();
       const id = url.searchParams.get("id");
       const story = [{ at: new Date(Date.now() - 86400_000).toISOString(), kind: "new", text: "" }, { at: new Date().toISOString(), kind: "now", text: `還是卡紙 ${id}` }];
       return r.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ id, story}));
@@ -730,7 +731,7 @@ Object.assign(cases, {
     await until(async () => (await p.locator("#shots li").count()) === 4, "all");
     assert.equal(await p.locator("#shots img").count(), 2);
     assert.deepEqual(await p.locator("#shots .file").allInnerTexts(), ["a.tiff", "_gpj.exe"]);
-    assert.match(await p.innerText("#line"), /原樣送，連同拍攝時間和位置/);
+    await p.waitForSelector("#line:has-text('原樣送，連同拍攝時間和位置')"); // said once all are in
   },
   "files: the menu works from a keyboard": async (p) => {
     const at = () => p.evaluate(() => document.activeElement.id);
@@ -1469,9 +1470,13 @@ const carded = {
     l.addTo("C1226-2", "them", "修好了");
     l.state.promises.items = l.state.promises.items.filter((t) => t.id !== "C1226-2");
     l.state.needs.items.push({ kind: "decision", id: "D7-1", text: "舊的那台要丟嗎？", options: ["丟", "留"], recommend: 1, untrusted: false, card: "C1226-2" });
+    l.noCard = true;
     await p.click("#refresh");
     await p.click('.matter button:has-text("修好印表機")');
     await p.waitForSelector("#card-ask:has-text('舊的那台要丟嗎？')");
+    await p.waitForSelector("#card-story:has-text('現在讀不到')");
+    l.noCard = false;
+    await p.evaluate(() => document.querySelector("#refresh").click());
     await p.waitForSelector("#card-story:has-text('回答 4 次')");
     assert.ok((await p.innerText("#sheet")).includes("已經不在清單上"));
   },

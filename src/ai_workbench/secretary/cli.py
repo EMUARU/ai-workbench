@@ -543,9 +543,7 @@ def _decided(cfg: SecretaryConfig, d: prep.Decision, chosen: str, now: datetime)
     """Put an answer on its card's page, once: the card's conversation has to know it."""
     asked = " ".join(d.question.split())[: MAX_LINE // 2]
     words = f"{asked}：{' '.join(chosen.split())}"[:MAX_LINE]
-    store = CommitmentStore(cfg.commitments_file)
-    if not any(line.endswith(f" {words}") for line in store.all()[d.card].decided):
-        store.write_page(d.card, now, decided=words)
+    CommitmentStore(cfg.commitments_file).write_page(d.card, now, decided=words, ref=d.id)
     cards.refresh(cfg)
 
 
