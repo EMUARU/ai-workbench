@@ -1519,7 +1519,7 @@ const carded = {
     const made = l.about["C1226-3"].messages.at(-1);
     Object.assign(made, { files: 1, photos: 1, given: [sheet, picture, { file: "", name: "頁面.html", size: 0, image: false }], text: "做好了\nMEDIA:/home/x/民宿.xlsx" });
     l.say("talk", l.about["C1226-3"]);
-    await p.click('#spaces button:has-text("春天的旅行")');
+    await p.click('#spaces button:has-text("旅行")');
     await p.waitForSelector("#talk a.file:has-text('打開 民宿 <b>比較</b>.xlsx，19 KB')");
     assert.ok(!(await p.innerText("#talk")).includes("這裡打不開"));
     assert.ok(!(await p.innerText("#talk")).includes("MEDIA"));
@@ -1537,7 +1537,7 @@ const carded = {
     await p.click("#open-find");
     await p.click("#sheet button:text-is('檔案')");
     await p.waitForSelector("#files :text('合約.pdf')");
-    await p.click("#files .act:text-is('春天的旅行')");
+    await p.click("#files .act:text-is('旅行')");
     assert.equal(await p.locator("#files li").count(), 1);
     assert.equal(await p.locator("#files a.file").count(), 1);
     await p.click("#files .what");
