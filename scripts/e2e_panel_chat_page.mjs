@@ -38,6 +38,8 @@ class Laptop {
     this.stops = [];
     this.finds = [];
     this.facts = [];
+    this.opened = [];
+    this.listed = { items: [], more: false };
     this.heard = [];
     this.words = "改成長條圖";
     this.state.voice = true;
@@ -89,6 +91,11 @@ class Laptop {
     if (this.mode === "gone") return q.socket.destroy();
     if (this.mode === "owner") return r.writeHead(403).end("x");
     if (url.pathname === "/api/state") return r.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(this.state));
+    if (url.pathname === "/api/file") {
+      this.opened.push(url.search);
+      if (!url.searchParams.get("id").includes("image")) return r.writeHead(200, { "Content-Disposition": "attachment; filename*=UTF-8''a.xlsx" }).end("rows");
+      return r.writeHead(200, { "Content-Type": "image/png", "Content-Disposition": "attachment" }).end(readFileSync(`${root}src/ai_workbench/panel/static/icon-192.png`));
+    }
     if (url.pathname === "/api/card/spent") return r.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ answers: 4, seconds: 6, tokens: 52000, again: 37000 }));
     if (url.pathname === "/api/card") {
       if (this.noCard) return r.writeHead(500).end();
@@ -130,6 +137,7 @@ class Laptop {
       this.finds.push([what, body]);
       return this.found?.[what] ? r.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ why: "", ...this.found[what] })) : this.quiet || r.socket.destroy();
     }
+    if (url.pathname === "/api/files") return r.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ why: "", ...this.listed }));
     if (["/api/facts", "/api/fact"].includes(url.pathname)) {
       this.facts.push(body);
       const got = await this.kept(body);
@@ -764,7 +772,7 @@ Object.assign(cases, {
     await chat(p);
     l.add("them", "做好了", "", 0, ["報告.docx"]);
     await p.waitForSelector("#talk .them .file");
-    assert.match(await talk(p), /報告\.docx[^]*還打不開/);
+    assert.match(await talk(p), /報告\.docx[^]*這裡打不開/);
   },
   "photos that the browser threw away are asked for, never sent as half a message": async (p, l) => {
     await chat(p);
@@ -1503,6 +1511,43 @@ const carded = {
     assert.equal(await p.locator("#sheet[open]").count(), 0);
     const box = await p.locator("#talk .hit").boundingBox();
     assert.ok(box.y > 0 && box.y < 844, "on the screen");
+  },
+  "find: what the chief made opens in the chat and from the list, by space": async (p, l) => {
+    const sheet = { file: "artifact_managed_media_1", name: "民宿 <b>比較</b>.xlsx", size: 18400, image: false };
+    const picture = { file: "artifact_managed_image_1", name: "圖.png", size: 900, image: true };
+    l.addTo("C1226-3", "them", "做好了");
+    const made = l.about["C1226-3"].messages.at(-1);
+    Object.assign(made, { files: 1, photos: 1, given: [sheet, picture, { file: "", name: "頁面.html", size: 0, image: false }], text: "做好了\nMEDIA:/home/x/民宿.xlsx" });
+    l.say("talk", l.about["C1226-3"]);
+    await p.click('#spaces button:has-text("旅行")');
+    await p.waitForSelector("#talk a.file:has-text('打開 民宿 <b>比較</b>.xlsx，19 KB')");
+    assert.ok(!(await p.innerText("#talk")).includes("這裡打不開"));
+    assert.ok(!(await p.innerText("#talk")).includes("MEDIA"));
+    await p.waitForSelector("#talk .file:has-text('頁面.html（送不過來')");
+    const [got] = await Promise.all([p.waitForEvent("download"), p.click("#talk a.file")]);
+    assert.ok(got.suggestedFilename().endsWith("xlsx"));
+    await until(() => l.opened.includes("?card=C1226-3&id=artifact_managed_image_1"), "the picture is asked for");
+    await p.click("#talk .picture");
+    await p.waitForSelector("#sheet .photo");
+    await p.waitForSelector("#sheet a.file:has-text('圖.png')");
+    await p.click("#close-sheet");
+    const at = made.at;
+    const place = { card: "C1226-3", space: "S1", title: "訂民宿", id: made.id, session: "s9", at };
+    l.listed = { items: [{ ...place, who: "them", file: sheet }, { ...place, card: "", space: "", title: "", id: "u1", who: "me", file: { name: "合約.pdf" } }], more: false };
+    await p.click("#open-find");
+    await p.click("#sheet button:text-is('檔案')");
+    await p.waitForSelector("#files :text('合約.pdf')");
+    await p.click("#files .act:text-is('旅行')");
+    assert.equal(await p.locator("#files li").count(), 1);
+    assert.equal(await p.locator("#files a.file").count(), 1);
+    await p.click("#files .what");
+    await p.waitForSelector("#talk .hit:has-text('做好了')");
+    l.listed.items = [{ ...place, who: "them", file: picture }, { ...place, id: "", at: "", who: "them", file: { ...sheet, name: "片.mp4" } }];
+    await p.click("#open-find");
+    await p.click("#sheet button:text-is('檔案')");
+    await p.click("#files .picture");
+    await p.click("#sheet button:text-is('回到檔案')");
+    await p.waitForSelector("#files a.file:has-text('片.mp4')");
   },
   "kept: what the chief remembers is looked at by space, moved, removed and brought back": async (p, l) => {
     const topics = ["家裡", "專案：春天的旅行"];

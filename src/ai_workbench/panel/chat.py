@@ -63,8 +63,9 @@ _SWITCHED = re.compile(
 # Not in a file's name: what paths and Windows use, control characters, and marks that make
 # "gpj.exe" look like "exe.jpg".
 _NOT_IN_NAME = re.compile(
-    r'[\\/:*?"<>|\x00-\x1f\x7f-\x9f\u061c\u200b\u200e\u200f\u2028-\u202e\u2066-\u2069\ufeff]'
+    r'[\\/:*?"<>|\x00-\x1f\x7f-\x9f\u061c\u200b\u200e\u200f\u2028-\u202e\u2066-\u2069\ufeff\ud800-\udfff]'
 )
+GIVEN = re.compile(r"artifact_managed_(?:media|image)_[0-9a-f-]{36}")  # a file in an answer
 _ID = re.compile(r"[0-9a-f]{32}")
 _SESSION = re.compile(r"[A-Za-z0-9_-]{1,80}")
 
@@ -152,8 +153,37 @@ def _files(message: dict, meta: dict) -> tuple[int, int, list[str]]:
     return (
         photos,
         len(kinds) - photos,
-        [_NOT_IN_NAME.sub("_", n)[:120] for n in names if isinstance(n, str) and n],
+        [name for n in names if (name := plain_name(n))],
     )
+
+
+def plain_name(name: object) -> str:
+    """Without a path or signs that hide what kind of file it is."""
+    return _NOT_IN_NAME.sub("_", name)[:120] if isinstance(name, str) else ""
+
+
+def _given(message: dict) -> list[dict]:
+    """The files the chief attached to an answer, which the phone can open (files.py).
+    Without ``file``: one that OpenClaw would not attach."""
+    out = []
+    for c in message["content"] if isinstance(message.get("content"), list) else []:
+        a = c.get("attachment", c) if isinstance(c, dict) else None
+        fid = str(a.get("artifactId") or "") if isinstance(a, dict) else ""
+        if refused := isinstance(a, dict) and c.get("type") == "attachment_error":
+            fid = ""  # OpenClaw does not hand out this kind of file
+        if not refused and not GIVEN.fullmatch(fid):
+            continue
+        size, kind = a.get("sizeBytes"), a.get("mimeType")
+        out.append(
+            {
+                "file": fid,
+                "large": refused and a.get("code") != "unsupported-format",
+                "name": plain_name(a.get("label") or a.get("alt") or a.get("fileName")) or "檔案",
+                "size": size if type(size) is int and size > 0 else 0,
+                "image": kind in ("image/png", "image/jpeg", "image/gif", "image/webp"),
+            }
+        )
+    return out
 
 
 def _switched(m: dict) -> bool:
@@ -198,6 +228,7 @@ def _row(m: object) -> dict | None:
         "photos": photos,
         "files": files,
         "names": names,
+        "given": _given(m) if who == "them" else [],
         "failed": failed,
         "at": datetime.fromtimestamp(at / 1000, UTC).isoformat()
         if isinstance(at, int | float) and 0 < at < 4e12

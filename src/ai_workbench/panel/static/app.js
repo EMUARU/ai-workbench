@@ -1,3 +1,4 @@
+import { makeFiles } from "./files.js";
 import { makeFind } from "./find.js";
 import { makeKept } from "./kept.js";
 import { makeChat } from "./chat.js";
@@ -715,9 +716,10 @@ async function fetchState() {
 function start() {
   applyLook();
   const talk = $("sample-talk");
-  chat = makeChat({ h, stored, store, open: openCard, choose: aimSheet, look: (src) => openSheet("photo", "照片", h("img", { class: "photo", src, alt: "你送的照片" })), sample: talk && JSON.parse(talk.textContent), changed: (why) => (why === "owner" ? load() : render()) });
+  chat = makeChat({ h, stored, store, open: openCard, choose: aimSheet, look: (src, link, back) => openSheet("photo", "照片", h("img", { class: "photo", src, alt: link ? "總管給的圖" : "你送的照片" }), link && h("div", { class: "acts" }, link, back && h("button", { class: "act", onclick: back }, "回到檔案"))), sample: talk && JSON.parse(talk.textContent), changed: (why) => (why === "owner" ? load() : render()) });
   const kept = makeKept({ h, openSheet, closeSheet: () => sheet.close(), goTo, write: (text) => chat.write(text), everyday: () => state.cards && chat.about(""), lost: load, projects: () => listed(state?.spaces)?.map((s) => s.name) ?? [], sample: Boolean(sampleNode) });
-  const find = makeFind({ h, openSheet, closeSheet: () => sheet.close(), openCard, chat, goTo, lost: load, kept: { open: kept.open, offered: () => state?.facts === true }, sample: Boolean(sampleNode) });
+  const find = makeFind({ files: () => files, h, openSheet, closeSheet: () => sheet.close(), openCard, chat, goTo, lost: load, kept: { open: kept.open, offered: () => state?.facts === true }, sample: Boolean(sampleNode) });
+  const files = makeFiles({ h, openSheet, chat, clock, jump: find.jump, lost: load, sample: talk && JSON.parse(talk.textContent) });
   $("open-find").addEventListener("click", () => find.open());
   show("home");
   if (!sampleNode) {

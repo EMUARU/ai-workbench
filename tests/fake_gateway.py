@@ -27,6 +27,7 @@ class FakeGateway:
     def __init__(self) -> None:
         self.calls: list[tuple[str, dict]] = []
         self.answers: dict = {}
+        self.files: dict[str, bytes] = {}  # path -> what a plain GET of it answers
         self.accept = True  # False: a wrong proof in the upgrade
         self.conns: list[socket.socket] = []
         self.sent = 0  # events so far; each carries its number, as the Gateway's do
@@ -71,9 +72,17 @@ class FakeGateway:
         fh = conn.makefile("rb")
         try:
             key = b""
+            path = fh.readline().split(b" ")[1].decode()
             while (line := fh.readline().strip()) != b"":
                 if line.lower().startswith(b"sec-websocket-key:"):
                     key = line.split(b":", 1)[1].strip()
+            if not key:
+                body = self.files.get(path)
+                line = b"404 Not Found" if body is None else b"200 OK"
+                size = str(len(body or b"")).encode()
+                conn.sendall(b"HTTP/1.1 %s\r\nContent-Length: %s\r\n\r\n" % (line, size))
+                conn.sendall(body or b"")
+                return
             guid = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11" if self.accept else b"x"
             proof = base64.b64encode(hashlib.sha1(key + guid).digest())
             conn.sendall(
