@@ -2,7 +2,7 @@
 // Rules without a page are in model.js; what holds and why is in docs/panel.md.
 import { base64, makePhotos, ready } from "./photos.js";
 import { makeReader, makeVoice } from "./voice.js";
-import { CARD, sections, aimOf, merged, cells, saidSince, UNHEARD, HEAR_MAX_S, MAX_ALL, MAX_PHOTOS, MAX_SEND, UNDO_MS, UNSEEN_MS, WHY, afterTry, again, ago, askOld, blocks, cleanOutbox, clock, delivered, gist, inline, missing, nextToSend, openAnswers, paused, sayLine } from "./model.js";
+import { CARD, lastDay, sections, aimOf, merged, cells, saidSince, UNHEARD, HEAR_MAX_S, MAX_ALL, MAX_PHOTOS, MAX_SEND, UNDO_MS, UNSEEN_MS, WHY, afterTry, again, ago, askOld, blocks, cleanOutbox, clock, delivered, gist, inline, missing, nextToSend, openAnswers, paused, sayLine } from "./model.js";
 
 const KEYS = { outbox: "panel-outbox", draft: "panel-draft", shots: "panel-shots", talk: "panel-talk", answers: "panel-answers", aim: "panel-aim", seen: "panel-seen", space: "panel-space" };
 const KEEP = 40; // messages in the copy for offline
@@ -1065,7 +1065,7 @@ export function makeChat({ h, stored, store, changed, look, open, choose, sample
     spaces: () => (carded && spaces.length ? [{ id: "", name: "日常" }, ...spaces] : []),
     /** One message as the chat shows it, for a page of older ones. */
     row: rowOf,
-    decided: () => things.flatMap((t) => (t.decided ?? []).map((text) => ({ id: t.id, title: t.text, space: homeOf(t.id), text }))).sort((a, b) => (a.text.slice(0, 5) < b.text.slice(0, 5) ? 1 : -1)),
+    decided: () => things.flatMap((t) => (t.decided ?? []).map((text) => ({ id: t.id, title: t.text, space: homeOf(t.id), text }))).map((d) => ({ d, day: lastDay(d.text) })).sort((a, b) => b.day - a.day).map((x) => x.d),
     sections: () => ["", ...spaces.map((s) => s.id)].flatMap((id) => sections(merged(inSpace(id))).map((s) => ({ ...s, space: id, name: titleOf(s.card) }))).sort((a, b) => when(b) - when(a)),
     /** What is on this phone with all these words in it, newest first. */
     here(text) {

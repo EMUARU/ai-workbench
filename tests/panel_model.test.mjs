@@ -373,6 +373,12 @@ test("the parts of a chat: another matter or a pause begins one, named by what t
   assert.deepEqual(m.sections([]), []);
 });
 
+test("in January the decisions of December are the older ones", () => {
+  const now = new Date(2027, 0, 5).getTime();
+  assert.ok(m.lastDay("01-03 要窗邊", now) > m.lastDay("12-30 要早一點", now));
+  assert.equal(m.lastDay("沒有日期", now), 0);
+});
+
 test("what a matter used is said in words, and nothing is made up", () => {
   assert.equal(m.spentWords(null), "");
   assert.equal(m.spentWords({ answers: 0, tokens: 5 }), "");

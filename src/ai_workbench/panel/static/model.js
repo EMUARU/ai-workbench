@@ -314,6 +314,15 @@ export function merged(talks) {
   }
 }
 
+/** When a decision was made, from the "12-26" it begins with: the last day of that name. */
+export function lastDay(text, now = Date.now()) {
+  const [, month, day] = /^(\d\d)-(\d\d) /.exec(text) ?? [];
+  if (!month) return 0;
+  const year = new Date(now).getFullYear();
+  const at = new Date(year, month - 1, day).getTime();
+  return at > now + 86400_000 ? new Date(year - 1, month - 1, day).getTime() : at;
+}
+
 /** The parts of a chat, newest first: one begins where the talk turns to another matter or
  *  goes on after a pause. Its title is the first thing the owner said in it. */
 export function sections(rows) {

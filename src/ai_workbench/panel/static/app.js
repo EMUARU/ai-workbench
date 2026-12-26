@@ -715,7 +715,7 @@ function start() {
   applyLook();
   const talk = $("sample-talk");
   chat = makeChat({ h, stored, store, open: openCard, choose: aimSheet, look: (src) => openSheet("photo", "照片", h("img", { class: "photo", src, alt: "你送的照片" })), sample: talk && JSON.parse(talk.textContent), changed: (why) => (why === "owner" ? load() : render()) });
-  const find = makeFind({ h, openSheet, closeSheet: () => sheet.close(), openCard, chat, goTo, sample: Boolean(sampleNode) });
+  const find = makeFind({ h, openSheet, closeSheet: () => sheet.close(), openCard, chat, goTo, lost: load, sample: Boolean(sampleNode) });
   $("open-find").addEventListener("click", () => find.open());
   show("home");
   if (!sampleNode) {

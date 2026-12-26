@@ -1526,6 +1526,33 @@ const carded = {
     await p.click('#sheet button:has-text("接著聊這件事")');
     await p.waitForSelector("#aim-to:has-text('訂民宿')");
   },
+  "find: an old part opens although the phone does not know its session; nothing stale in the sheet": async (p, l) => {
+    l.addTo("C1226-1", "me", "很久以前的發票", "", new Date(Date.now() - 5 * 86400_000));
+    for (let i = 0; i < 35; i++) l.addTo("C1226-2", "me", `甲 ${i}`), l.addTo("C1226-1", "them", `乙 ${i}`);
+    await p.waitForSelector("#talk :text('乙 34')");
+    const at = new Date().toISOString();
+    const say = (id, text) => ({ id, who: "me", text, sent: "", photos: 0, files: 0, names: [], at });
+    l.found = { around: { messages: [say("m0", "很久以前的發票")], older: "", newer: "" } };
+    await p.click("#open-find");
+    await p.click('#found button:has-text("很久以前的發票")');
+    await p.waitForSelector("#sheet .hit");
+    assert.deepEqual(l.finds[0], ["around", { card: "C1226-1", id: "m0", session: "" }]);
+    await p.click('#sheet button:has-text("回到找到的")');
+    await p.waitForSelector("#found :text('最近聊的')");
+    const one = (text) => ({ found: [{ card: "", space: "", title: "", id: "x", session: "s", who: "me", at, text }], things: [], near: false, when: "", full: false });
+    l.found.find = one("每天的");
+    await p.fill("#find-words", "嗯");
+    await p.press("#find-words", "Enter");
+    await p.waitForSelector("#found :text('每天的')");
+    l.found.find = one("旅行的");
+    await p.click('#sheet .acts button:has-text("旅行")'); // the same words, asked again there
+    await p.waitForSelector("#found :text('旅行的')");
+    assert.equal(l.finds.at(-1)[1].space, "S1");
+    await p.fill("#find-words", "");
+    await p.click('#sheet .acts button:has-text("全部")');
+    await p.waitForSelector("#found :text('最近聊的')");
+    assert.ok(!(await p.innerText("#found")).includes("旅行的"));
+  },
   "find: without the laptop, what is on the phone": async (p, l) => {
     l.addTo("C1226-2", "them", "師傅星期一來");
     await p.waitForSelector("#talk :text('師傅星期一來')");

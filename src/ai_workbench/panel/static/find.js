@@ -6,7 +6,7 @@ const FIND_WAIT_MS = 45_000; // the laptop may look for several words one after 
 const FIND_WHY = { words: "再加一個詞，例如「上個月 民宿」。", broken: "清單現在讀不了，等一下再找。", refused: "OpenClaw 現在找不了，等一下再試。" };
 
 /** ``openSheet``, ``closeSheet``, ``openCard``: see app.js. ``chat`` knows what is on the phone. */
-export function makeFind({ h, openSheet, closeSheet, openCard, chat, goTo, sample }) {
+export function makeFind({ h, openSheet, closeSheet, openCard, chat, goTo, lost, sample }) {
   let words = "";
   let where = null; // a space's id; null: everywhere
   let asked = 0; // an answer to an older question is dropped
@@ -16,6 +16,7 @@ export function makeFind({ h, openSheet, closeSheet, openCard, chat, goTo, sampl
     try {
       const res = await fetch(`api/chat/${what}`, { method: "POST", headers: { "Content-Type": "application/json", "X-Panel": "1" }, body: JSON.stringify(body), signal: AbortSignal.timeout(FIND_WAIT_MS) });
       const got = await res.json();
+      if (got.why === "owner") lost(); // looks again, and then all of it goes
       return got.why === "owner" ? { why: "away" } : got;
     } catch {
       return { why: "away" };
@@ -27,6 +28,7 @@ export function makeFind({ h, openSheet, closeSheet, openCard, chat, goTo, sampl
   const list = (title, rows) => rows.length > 0 && [h("h3", null, title), h("ul", { class: "card pick found" }, rows)];
 
   function open() {
+    asked++;
     last = null;
     words = "";
     where = null;
@@ -46,13 +48,13 @@ export function makeFind({ h, openSheet, closeSheet, openCard, chat, goTo, sampl
     const spaces = chat.spaces();
     const chips = [{ id: null, name: "全部" }, ...spaces].map((s) => h("button", { class: "act", "aria-pressed": String(s.id === where), onclick: () => {
       where = s.id;
+      last = null;
       words = input.value.trim();
       draw();
-      if (words) search();
     } }, s.name));
     openSheet("find", "找以前聊過的", form, spaces.length > 1 && h("div", { class: "acts" }, chips), h("div", { id: "found", role: "status" }));
     if (last) show();
-    else if (!words) contents();
+    else search();
   }
 
   const hits = (title, found) => list(title, found.map((x) => row(`${nameOf(x)}，${clock(x.at, Date.now())}`, gist(x.text, 160), () => jump(x), x.who === "me" ? "你說的" : "")));
@@ -90,8 +92,8 @@ export function makeFind({ h, openSheet, closeSheet, openCard, chat, goTo, sampl
       list("清單上的事", things.map((t) => row(t.title, t.line || "打開看看", () => openCard(t.id, t.title)))),
       near && found.length > 0 && h("p", { class: "small" }, "沒有一句同時有這些字，這些最接近。"),
       hits("聊過的", found),
-      full && h("p", { class: "small" }, "找到很多，這裡只有最像的。多打一個詞會更準。"),
-      !found.length && !things.length && h("p", { class: "small" }, "找不到。換個說法，或少打幾個字試試。"));
+      full && found.length > 0 && h("p", { class: "small" }, "找到很多，這裡只有最像的。多打一個詞會更準。"),
+      !found.length && !things.length && h("p", { class: "small" }, full && when ? "這段時間裡沒有找到，但可能漏了。多打一個詞再試。" : "找不到。換個說法，或少打幾個字試試。"));
   }
 
   /** To the place itself when it is on the screen's part of the chat, else what stood around it. */

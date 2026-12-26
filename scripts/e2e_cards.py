@@ -137,10 +137,20 @@ def checks(port: int, cfg: SecretaryConfig):
     yield "OpenClaw counts what a card used", bool(used and used["answers"] >= 2), str(used)
     hits = find.find(cfg, {"text": "上次看到合適的那間"})
     ours = [x for x in hits["found"] if x["card"] == a and "合適" in x["text"]]
+    p.say("合適", b)  # the word alone hides nothing
+    p.until(lambda: "合適" in p.rows(b, "me") and not p.pictures[b]["busy"])
+    alone = [x["text"] for x in find.find(cfg, {"text": "合適"})["found"]]
+    yield (
+        "a word alone hides no sentence with it",
+        {"合適", "有看到合適的嗎"} <= {*alone},
+        str(alone),
+    )
     yield "what was said is found again, also in other words", bool(ours), str(hits)[:300]
     x = ours[0] if ours else {"card": a, "id": "x", "session": "x"}
     near = find.around(cfg, {k: x[k] for k in ("card", "id", "session")})
-    yield "and opened where it was said", x["id"] in [m["id"] for m in near["messages"]], ""
+    now = find.around(cfg, {"card": x["card"], "id": x["id"], "session": ""})
+    there = [x["id"] in [m["id"] for m in at["messages"]] for at in (near, now)]
+    yield "and opened where it was said, also as the phone knows it", all(there), str(there)
     yield "stopping one leaves the other", ends[0] != FULL and ends[1] == FULL, str(ends)
     p.leave()
 
