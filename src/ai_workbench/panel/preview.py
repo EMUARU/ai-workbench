@@ -50,6 +50,15 @@ def sample(now: datetime) -> dict:
             "untrusted": False,
         },
         {
+            "kind": "decision",
+            "id": "D1-2",
+            "text": "民宿選哪一間？",
+            "options": ["山腳那間，走路 8 分鐘", "河邊那間，便宜但要轉車"],
+            "recommend": 1,
+            "untrusted": False,
+            "card": "C0101-4",
+        },
+        {
             "kind": "accept",
             "id": "W1-2",
             "text": "幫匯出功能補上測試",

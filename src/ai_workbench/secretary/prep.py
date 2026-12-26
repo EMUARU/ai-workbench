@@ -194,6 +194,7 @@ class Decision:
     status: str = "open"  # open, answered, dropped
     answer: int = 0
     untrusted: bool = False  # written by the restricted agent after reading the web
+    card: str = ""  # the thing on the owner's list it is about
 
 
 class DecisionStore:
@@ -249,6 +250,7 @@ class DecisionStore:
         now: datetime,
         prep_key: str = "",
         untrusted: bool = False,
+        card: str = "",
     ) -> Decision:
         options = [_data(o) for o in options if str(o).strip()]
         question = _data(question)
@@ -272,6 +274,7 @@ class DecisionStore:
                 prep_key,
                 now.isoformat(timespec="minutes"),
                 untrusted=untrusted,
+                card=card,
             )
             self._append({"op": "add", **asdict(d)})
         return d

@@ -1,5 +1,5 @@
 import { makeChat } from "./chat.js";
-import { DEFAULT_LOOK, PALETTES, QUOTAS, SCHEMES, SECTIONS, SIZES, READS, STARTS, UNCHANGED, VERSION, WINDOWS, WORK_STATES, ago, cleanAdds, cleanLook, clock, dueWords, gist, headline, laterTimes, nextExpiry, quotaView, sayLine, shiftTimes, summary, tasksOf, vendorView, webLink, withAdds, withTask } from "./model.js";
+import { STORY, spentWords, DEFAULT_LOOK, PALETTES, QUOTAS, SCHEMES, SECTIONS, SIZES, READS, STARTS, UNCHANGED, VERSION, WINDOWS, WORK_STATES, ago, cleanAdds, cleanLook, clock, dueWords, gist, headline, laterTimes, nextExpiry, quotaView, sayLine, shiftTimes, summary, tasksOf, vendorView, webLink, withAdds, withTask } from "./model.js";
 
 const LOOK_KEY = "panel-look";
 const COPY_KEY = "panel-last";
@@ -217,6 +217,7 @@ function render() {
     if (vendor) quotaSheet(vendor);
     else sheet.close();
   }
+  if (sheet.open && sheet.dataset.kind === "task") askCard();
   const focus = document.activeElement?.id;
   const news = state.chat && chat.news();
   $("peek").hidden = !news && !(state.chat && chat.busy());
@@ -308,9 +309,53 @@ function whenButtons(pick) {
 
 /** What the chief wrote down about it: where it stands first, then what was decided. */
 function cardPage(t) {
+  if (!state.cards) return null;
+  asks = t.id;
+  setTimeout(() => (askCard(), tellCard(t.id)));
+  return h("div", null, h("div", { id: "card-ask" }), pageOf(t), h("div", { id: "card-story" }));
+}
+
+let asks = ""; // the card on the sheet
+/** What it waits for the owner to choose, one question at a time. */
+function askCard() {
+  const box = $("card-ask");
+  if (!box) return;
+  const all = state.needs.items.filter((n) => n.card === asks);
+  const next = all.find((n) => !chat.answered(n));
+  const last = all.findLast((n) => chat.answered(n));
+  const focus = box.contains(document.activeElement);
+  box.replaceChildren(...[last && needCard(last), next && needCard(next), all.filter((n) => !chat.answered(n)).length > 1 && h("p", { class: "small" }, `回答後還有 ${all.filter((n) => !chat.answered(n)).length - 1} 題`)].filter(Boolean));
+  if (focus) box.querySelector("button")?.focus({ preventScroll: true });
+}
+
+/** How it went and what it used: asked for when the card is opened, not with every look. */
+async function tellCard(id) {
+  let c = null;
+  try {
+    const res = sampleNode ? null : await fetch(`api/card?id=${id}`, { cache: "no-store", signal: AbortSignal.timeout(WAIT_MS) });
+    c = res ? res.ok && (await res.json()) : sampleCard(id);
+  } catch {
+    /* the rest of the card is still there */
+  }
+  const box = $("card-story");
+  if (!box || asks !== id) return;
+  if (!c) return void box.replaceChildren(h("p", { class: "small" }, "經過現在讀不到。"));
+  const now = Date.now();
+  const spent = spentWords(c.spent);
+  box.replaceChildren(h("details", { class: "card page" }, h("summary", null, "經過", h("span", { class: "small" }, spent)),
+    h("ol", { class: "story" }, c.story.toReversed().map((s) => h("li", null, h("span", { class: "small" }, s.at ? clock(s.at, now) : ""), [STORY[s.kind], s.text].filter(Boolean).join("："))))));
+}
+
+const sampleCard = (id) => {
+  const t = state.promises.items.find((x) => x.id === id);
+  const at = (h_) => new Date(Date.now() - h_ * 3600_000).toISOString();
+  return { story: [{ at: at(50), kind: "new", text: "" }, ...(t?.decided ?? []).map((d, i) => ({ at: at(40 - i), kind: "decided", text: d.slice(6) })), t?.now && { at: at(2), kind: "now", text: t.now }].filter(Boolean), spent: { answers: 4, seconds: 6, tokens: 52_000, again: 37_000 } };
+};
+
+function pageOf(t) {
   const who = { me: "輪到你", platform: `輪到${state.chief}` }[t.turn];
   const rows = [["目前", t.now], ["下一步", [t.next, who].filter(Boolean).join("，")]].filter(([, x]) => x);
-  if (!rows.length && !t.decided?.length) return null;
+  if (!rows.length && !t.decided?.length) return "";
   return h("div", { class: "card page" }, rows.map(([name, x]) => h("p", null, h("b", null, name), x)),
     t.decided?.length > 0 && [h("b", null, "已決定"), h("ul", null, t.decided.toReversed().map((d) => h("li", null, d)))]);
 }
@@ -320,8 +365,11 @@ function openCard(id, title) {
   const t = state.promises.items.find((x) => x.id === id);
   if (t) return taskSheet(t);
   const more = state.promises.more > 0 || !state.promises.ok;
-  openSheet("task", "這件事", h("p", { class: "say" }, title), h("p", { class: "small" }, more ? "清單太長或讀不到，這裡看不到它的紀錄。在聊天裡問就有。" : "已經不在清單上：做完了，或不做了。"),
+  openSheet("task", "這件事", h("p", { class: "say" }, title), h("p", { class: "small" }, more ? "清單很長，它排在後面。" : "已經不在清單上：做完了，或不做了。"),
+    h("div", { id: "card-story" }),
     !more && h("div", { class: "acts" }, h("button", { class: "act", onclick: () => changeTask({ op: "reopen", id }, { id, text: title, due: "", platform: false }) }, "放回清單")));
+  asks = id;
+  tellCard(id);
 }
 
 /** What the next words are about, chosen by hand. */

@@ -238,6 +238,27 @@ class CommitmentStore:
                     c.decided += ev.get("decided", [])
         return items
 
+    def story(self, cid: str) -> list[dict]:
+        """What happened to it, oldest first: each time it stood somewhere new, and each
+        decision. The page has only the last of these; the file kept them all."""
+        out = []
+        for ev in self._events():
+            if ev.get("id") != cid:
+                continue
+            at, op = ev.get("at", ""), ev.get("op")
+            if op == "add":
+                out.append({"at": ev.get("created", ""), "kind": "new", "text": ""})
+            elif op == "page":
+                out += [
+                    {"at": at, "kind": "decided", "text": d.split(" ", 1)[1]}
+                    for d in ev.get("decided", [])
+                ]
+                if ev.get("now"):
+                    out.append({"at": at, "kind": "now", "text": ev["now"]})
+            elif op in ("done", "drop", "reopen"):
+                out.append({"at": at, "kind": op, "text": ""})
+        return out
+
     def open(self) -> list[Commitment]:
         def order(c: Commitment) -> tuple[int, str]:
             return (0 if c.due else 1, c.due or c.created)

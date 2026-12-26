@@ -87,6 +87,11 @@ class Laptop {
     if (this.mode === "gone") return q.socket.destroy();
     if (this.mode === "owner") return r.writeHead(403).end("x");
     if (url.pathname === "/api/state") return r.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(this.state));
+    if (url.pathname === "/api/card") {
+      const id = url.searchParams.get("id");
+      const story = [{ at: new Date(Date.now() - 86400_000).toISOString(), kind: "new", text: "" }, { at: new Date().toISOString(), kind: "now", text: `還是卡紙 ${id}` }];
+      return r.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ id, story, spent: { answers: 4, seconds: 6, tokens: 52000, again: 37000 } }));
+    }
     if (url.pathname === "/api/chat") {
       this.shown.push(Number(url.searchParams.get("shown")));
       r.writeHead(200, { "Content-Type": "text/event-stream" });
@@ -1435,6 +1440,24 @@ const carded = {
     await wait(300);
     await p.click('.matter button:has-text("修好印表機")');
     await p.waitForSelector("#sheet:has-text('已經不在清單上')");
+  },
+  "questions about a card come one at a time, and the answer goes to its conversation": async (p, l) => {
+    const ask = (id, text) => ({ kind: "decision", id, text, options: ["甲", "乙"], recommend: 1, untrusted: false, card: "C1226-2" });
+    l.state.needs.items.push(ask("D7-1", "換哪一台？"), ask("D7-2", "什麼時候送？"));
+    await p.click("#refresh");
+    l.addTo("C1226-2", "them", "有兩題要你選");
+    await p.click('.matter button:has-text("修好印表機")');
+    await p.waitForSelector("#card-ask:has-text('換哪一台？')");
+    assert.ok(!(await p.innerText("#card-ask")).includes("什麼時候送"));
+    assert.ok((await p.innerText("#card-ask")).includes("還有 1 題"));
+    await p.click('#card-ask button:has-text("乙")');
+    await p.waitForSelector("#card-ask:has-text('什麼時候送？')");
+    assert.ok((await p.innerText("#card-ask")).includes("你選了「乙」"));
+    await until(() => l.sends.length === 1, "sent after the moment to undo", 8000);
+    assert.deepEqual([l.sends[0].card, l.sends[0].text], ["C1226-2", "D7-1 選 2（乙）"]);
+    await p.click("#card-story summary");
+    const story = await p.innerText("#card-story");
+    for (const x of ["還是卡紙 C1226-2", "開始", "回答 4 次", "5.2 萬"]) assert.ok(story.includes(x), x);
   },
   "a sentence can start a new thing": async (p, l) => {
     await p.fill("#say", "幫我查一下日本的簽證");

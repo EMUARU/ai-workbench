@@ -462,7 +462,7 @@ export function makeChat({ h, stored, store, changed, look, open, choose, sample
 
   function answer(need, choice) {
     moveOn(false);
-    const message = put(sayLine(need, choice), undoable ? UNDO_MS : 0);
+    const message = put(sayLine(need, choice), undoable ? UNDO_MS : 0, newId(), 0, carded && CARD.test(need.card) ? need.card : "");
     answers = { ...answers, [need.id]: { choice, message, at: Date.now() } };
     keep();
     told = "";

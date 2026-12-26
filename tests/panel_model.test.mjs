@@ -366,6 +366,13 @@ test("what a sentence is about: named, by its words, or what was just talked abo
   assert.equal(m.aimOf("", [], null, NOW), "");
 });
 
+test("what a matter used is said in words, and nothing is made up", () => {
+  assert.equal(m.spentWords(null), "");
+  assert.equal(m.spentWords({ answers: 0, tokens: 5 }), "");
+  assert.equal(m.spentWords({ answers: 2, seconds: 0, tokens: 0, again: 0 }), "回答 2 次");
+  assert.equal(m.spentWords({ answers: 4, seconds: 6, tokens: 52_000, again: 37_000 }), "回答 4 次，平均 6 秒，用了約 5.2 萬 token，其中 71% 是重複讀的，比較省");
+});
+
 test("one conversation that has to wait does not hold up the others", () => {
   const x = (id, more) => ({ id, state: "wait", hold: 0, card: "", ...more });
   const box = [x("1", { card: "C1-1" }), x("2", { card: "C1-1" }), x("3")];
