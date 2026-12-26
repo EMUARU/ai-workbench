@@ -58,6 +58,7 @@ export const DEFAULT_LOOK = {
   read: "off",
   pause: "normal",
   voice: "zh-CN-XiaoyiNeural", // the owner listened to them on 2026-12-27
+  barge: true, // in a conversation: speaking stops what is being read
   handsfree: false, // what was said goes out without a look at the words
   order: ["needs", "outside", "work", "promises", "quota"],
   hidden: [],
@@ -98,6 +99,7 @@ export function cleanLook(raw) {
     read: pick(READS, "read"),
     pause: pick(PAUSES, "pause"),
     voice: pick(VOICES, "voice"),
+    barge: typeof r.barge === "boolean" ? r.barge : DEFAULT_LOOK.barge,
     handsfree: typeof r.handsfree === "boolean" ? r.handsfree : DEFAULT_LOOK.handsfree,
     order: [...order, ...DEFAULT_LOOK.order.filter((s) => !order.includes(s))],
     hidden: known(r.hidden).filter((s) => s !== "needs"),
@@ -591,14 +593,15 @@ export function aloudSoFar(text) {
 
 /** Tells from the loudness alone when somebody has finished speaking: "end", or "nobody" when
  *  no one began. The room's own noise is what it hears between the words. */
-export function makeListener(pause) {
+export function makeListener(pause, speaking = false) {
   const still = { short: 800, normal: 1300, long: 2500 }[pause];
   let floor = 0.01;
   let begun = 0;
-  let spoke = 0; // how many times it was loud
+  let spoke = speaking ? 3 : 0; // how many times it was loud
   let last = 0;
   return (level, now) => {
     begun ||= now;
+    last ||= now;
     floor = Math.min(0.04, level, floor * 1.015) || 0.0001;
     if (level > Math.max(0.01, floor * 2.5)) {
       spoke++;
@@ -607,6 +610,43 @@ export function makeListener(pause) {
     if (spoke >= 3) return now - last >= still ? "end" : "";
     return now - begun >= 20_000 ? "nobody" : "";
   };
+}
+
+/** Tells whether somebody speaks while the answer is read aloud. The microphone also hears the
+ *  answer, more or less of it on each phone, so what counts is being much louder than the last
+ *  three seconds were, for half a second. ``strict`` is how often it was wrong in this answer. */
+export function makeWatcher(strict = 0) {
+  const heard = []; // one level each 0.1 s
+  const loud = [];
+  return (level) => {
+    const before = heard.slice(-35, -5).sort((a, b) => a - b); // without what may be the owner already
+    const own = before[Math.floor(before.length * 0.9)] ?? 1; // nothing counts before it is known
+    heard.push(level);
+    loud.push(before.length >= 5 && level > Math.max(0.02, own * (3 + 1.5 * strict)));
+    return loud.slice(-8).filter(Boolean).length >= 5;
+  };
+}
+
+const HMM = /^(?:嗯|恩|啊|喔|哦|噢|欸|诶|呃|哈|對|对|好|是|沒錯|没错|了解|真的|這樣|这样|的|呀|啦|耶|吧|ok|okay|uh|um|hmm|mm|yeah|yes|right)+$/i;
+const WAIT = /^(?:欸|诶|喂|好了?|那個|你)*(?:等一下|等等|等一等|等一会儿?|等一會兒?|先等等?|停一?下?|暫停|暂停|停止|先停|閉嘴|安靜|安静|不用說了|別說了|别说了|不要說了|stop|wait)+(?:下|吧|啦|好嗎|好吗|一下)*$/i;
+// What recognizers write down when there are no words, from the films they learned from.
+const DREAMT = /^(?:youknow|thanks?(?:you)?(?:somuch)?forwatching|謝謝觀看|谢谢观看|謝謝收看|谢谢收看|謝謝大家(?:收看|觀看)|.*(?:字幕由|字幕提供|請不吝點讚|请不吝点赞|明鏡與點點|明镜与点点|amara\.?org).*)$/i;
+
+const bare = (text) => text.replace(/[\s\p{P}\p{S}]/gu, "");
+
+/** Words that nobody said: a recognizer made them up from noise. */
+export const dreamt = (text) => DREAMT.test(bare(text)) || !bare(text);
+
+/** What somebody meant who was heard while ``read`` (the last sentences) was read aloud:
+ *  "" nothing, it can go on; "wait" to be listened to; "words" something to answer. */
+export function meant(text, read) {
+  const said = bare(text);
+  if (dreamt(text) || HMM.test(said)) return "";
+  if (WAIT.test(said)) return "wait";
+  const pairs = [...said].slice(1).map((c, i) => [...said][i] + c);
+  const own = bare(read);
+  if (pairs.length ? pairs.filter((p) => own.includes(p)).length >= pairs.length * 0.6 : own.includes(said)) return ""; // it heard itself
+  return "words";
 }
 
 /** A sentence in pieces of one breath, cut after a comma or a space where there is one. */

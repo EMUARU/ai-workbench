@@ -300,7 +300,99 @@ const speaksFor = (p, ms) => p.evaluate((n) => {
   };
 }, ms);
 
+/** Each time the microphone is opened it hears the next of ``times``: [from, to] in ms, loud. */
+const mic = (p, ...times) => p.evaluate((all) => {
+  window.opened = 0;
+  window.lines = [];
+  navigator.mediaDevices.getUserMedia = async () => {
+    const [from, to] = all[window.opened++] ?? [0, 0];
+    const c = new AudioContext();
+    const tone = c.createOscillator();
+    const gain = c.createGain();
+    const out = c.createMediaStreamDestination();
+    tone.connect(gain).connect(out);
+    gain.gain.value = 0;
+    gain.gain.setValueAtTime(0.4, c.currentTime + from / 1000);
+    gain.gain.setValueAtTime(0, c.currentTime + to / 1000);
+    tone.start();
+    window.lines.push(out.stream);
+    return out.stream;
+  };
+}, times);
+const openLines = (p) => p.evaluate(() => window.lines.filter((s) => s.getTracks().some((t) => t.readyState === "live")).length);
+const LONG = "第一句。第二句。第三句。第四句。第五句。第六句。第七句。";
+
 const cases = {
+  "#63 speaking cuts in without a tap: it stops, and what was said is sent": async (p, l) => {
+    const r = await reader(p);
+    await mic(p, [100, 1000], [1900, 3400], [9000, 9000]);
+    await p.click("#talk-on");
+    await until(() => l.sends.length === 1, "sent", 8000);
+    l.words = "不對，先說第二件";
+    l.add("them", LONG);
+    await until(async () => /直接開口/.test(await p.innerText("#ear-line")), "says so");
+    await until(() => l.sends.length === 2, "cut in", 9000);
+    assert.equal(l.sends[1].text, "不對，先說第二件");
+    const read = await p.evaluate(() => window.read);
+    assert.ok(read.length >= 2 && read.length <= 5, `${read}`); // stopped in the middle
+    const n = read.length;
+    await wait(1500);
+    assert.equal(await p.evaluate(() => window.read.length), n); // and it stays silent
+    // It heard their words with a little before them, not the whole answer: mu-law, 8000 a second.
+    const seconds = l.heard.at(-1).length / 8000;
+    assert.ok(seconds > 2 && seconds < 4.3, `${seconds} s`);
+    assert.ok(r);
+    await p.click("#ear-off");
+    await until(async () => (await openLines(p)) === 0, "the microphone is off");
+  },
+  "#63 a hum or a noise only stops it for a moment, twice at most; 'wait' stops it and listens": async (p, l) => {
+    const r = await reader(p);
+    await mic(p, [100, 1000], [1900, 2900], [1900, 2900], [100, 900], [1900, 2900], [9000, 9000]);
+    await p.click("#talk-on");
+    await until(() => l.sends.length === 1, "sent", 8000);
+    l.words = "嗯嗯";
+    l.add("them", LONG);
+    await until(() => l.heard.length === 2, "a hum", 9000);
+    l.words = ""; // heard nothing in it
+    await until(() => l.heard.length === 3, "a noise", 12_000);
+    await until(async () => /按麥克風/.test(await p.innerText("#ear-line")), "no third time");
+    l.words = "第二個問題";
+    await until(() => l.sends.length === 2, "read to the end, then listened", 15_000);
+    const read = await p.evaluate(() => window.read.splice(0));
+    assert.deepEqual([...new Set(read)].join(""), LONG); // nothing is missing
+    assert.ok(read.length <= 7 + 2, `${read}`); // the sentence it was at begins again
+    assert.equal(l.sends[1].text, "第二個問題");
+    l.words = "等一下";
+    l.add("them", LONG);
+    await until(() => l.heard.length === 5, "wait", 9000);
+    await until(() => p.evaluate(() => window.opened === 6), "listens");
+    assert.equal(l.sends.length, 2);
+    assert.match(await p.innerText("#ear-line"), /^\d/);
+    assert.ok(r);
+  },
+  "#63 without a microphone for it, or switched off, the answer is just read": async (p, l) => {
+    const r = await reader(p);
+    await p.click("#open-look");
+    await p.click('#sheet .line:has-text("直接開口") button, #sheet .line:has-text("直接開口") input');
+    await p.keyboard.press("Escape");
+    await mic(p, [100, 1000], [9000, 9000]);
+    await p.click("#talk-on");
+    await until(() => l.sends.length === 1, "sent", 8000);
+    l.add("them", "第一句。第二句。");
+    await r.is("第一句。", "第二句。");
+    await until(() => p.evaluate(() => window.opened === 2), "listens after it");
+    await p.click("#ear-off");
+    await p.click("#open-look");
+    await p.click('#sheet .line:has-text("直接開口") button, #sheet .line:has-text("直接開口") input');
+    await p.keyboard.press("Escape");
+    await mic(p, [100, 1000]);
+    await p.click("#talk-on");
+    await until(() => l.sends.length === 2, "sent again", 8000);
+    await p.evaluate(() => { window.opened = 0; navigator.mediaDevices.getUserMedia = async () => { window.opened++; throw new Error("busy"); }; });
+    l.add("them", "第三句。第四句。");
+    await r.is("第三句。", "第四句。");
+    assert.ok(await p.evaluate(() => window.opened) <= 2); // once for this, once to listen
+  },
   "#63 a conversation by voice: hears the end, sends, reads while it is written, listens again": async (p, l) => {
     const r = await reader(p);
     await speaksFor(p, 900);
@@ -314,17 +406,18 @@ const cases = {
     assert.match(await p.innerText("#ear-line"), /插話/);
     l.say("say", { run: "r1", add: "有一件事。" });
     await r.is("還有一件事。");
-    assert.equal(await p.evaluate(() => window.opened), 1); // it does not hear itself
+    assert.equal(l.heard.length, 1); // it does not take itself for the owner
     Object.assign(l.talk, { busy: false, run: "", saying: "" });
     l.add("them", "好，改好了。還有一件事。要匯出嗎");
     await r.is("要匯出嗎"); // only what is new
     await until(() => l.sends.length === 2, "listened again", 8000);
     await p.click("#ear-off");
     await until(() => p.isHidden("#ear"), "over");
+    const opened = await p.evaluate(() => window.opened);
     l.add("them", "這句不唸。");
     await wait(900);
     await r.is();
-    assert.equal(await p.evaluate(() => window.opened), 2);
+    assert.equal(await p.evaluate(() => window.opened), opened);
   },
   "#63 a conversation goes on when the laptop answers before the picture; all is read, nothing twice": async (p, l) => {
     const r = await reader(p);
@@ -376,7 +469,7 @@ const cases = {
     l.picture({ busy: true, run: "r1", saying: "第一句。第二句。第三句。" });
     await until(() => p.evaluate(() => window.read.length > 0), "reads");
     await p.click("#send");
-    await until(() => p.evaluate(() => window.opened === 2), "listens");
+    await until(async () => /^\d/.test(await p.innerText("#ear-line")), "listens");
     assert.equal(l.stops.length, 0); // the work goes on
     await wait(600);
     await hidden(p, true);

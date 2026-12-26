@@ -469,3 +469,33 @@ test("#63 an answer is read while it is written: every prefix gives the first pi
   assert.equal(most, all.length - 1);
   assert.deepEqual(m.aloudSoFar("好。那"), ["好。"]);
 });
+
+/** When the watcher first says "somebody speaks", in seconds, or 0. */
+const noticed = (levels, strict = 0) => {
+  const watch = m.makeWatcher(strict);
+  return (levels.findIndex((x) => watch(x)) + 1) / 10;
+};
+const level = (n, x) => Array(n).fill(x);
+
+test("#63 cutting in by voice: a voice is noticed in half a second, the answer itself and short noises are not", () => {
+  let seed = 7; // the same every time
+  const some = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const own = (n, x) => Array.from({ length: n }, (_, i) => (i % 23 < 4 ? 0.002 : x * (0.4 + some()))); // with pauses
+  const speech = (n, x) => Array.from({ length: n }, (_, i) => (i % 5 === 4 ? x * 0.2 : x)); // syllables
+  const at = noticed([...own(50, 0.01), ...speech(15, 0.09)]);
+  assert.ok(at > 5 && at <= 5.8, `${at}`);
+  for (const loudness of [0.001, 0.005, 0.02, 0.05, 0.15]) assert.equal(noticed(own(6000, loudness)), 0, `itself at ${loudness}`); // ten minutes each
+  assert.equal(noticed([...own(50, 0.01), ...level(3, 0.5), ...own(50, 0.01)]), 0); // a door, a cough
+  assert.equal(noticed([...own(50, 0.01), ...level(3, 0.5), ...own(5, 0.01), ...level(2, 0.5), ...own(50, 0.01)]), 0);
+  assert.equal(noticed([...own(50, 0.01), ...level(200, 0.035)]), 0); // the radio next door
+  assert.equal(noticed([...own(50, 0.02), ...speech(15, 0.09)], 2), 0); // wrong twice: it wants more
+  assert.equal(noticed(level(100, 0)), 0);
+});
+
+test("#63 cutting in by voice: only words that mean something end the answer", () => {
+  const read = "版本三點五的報告已經寫好了，要現在看嗎？我先說比較急的那一件。";
+  for (const x of ["", "嗯", "嗯嗯。", "對啊", "喔，好。", "是喔", "OK", "了解。", "You know", "謝謝觀看", "字幕由 Amara.org 社群提供", "報告已經寫好了", "先說比較急的那一件", "。"]) assert.equal(m.meant(x, read), "", x);
+  for (const x of ["等一下", "欸等等", "停", "先停一下", "好了停", "等一下好嗎", "Stop!"]) assert.equal(m.meant(x, read), "wait", x);
+  for (const x of ["不要", "不對", "什麼報告？", "等一下我想問別的", "好，那幫我取消明天的會", "報告先不用，說第二件", "是誰寫的", "對了，明天幾點"]) assert.equal(m.meant(x, read), "words", x);
+  assert.equal(m.dreamt("你知道嗎"), false);
+});
