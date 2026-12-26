@@ -25,7 +25,7 @@ from importlib import resources
 from ai_workbench import vendors
 from ai_workbench.doctor.checks import SIGN_IN_OK, _profiles, _state
 from ai_workbench.filelock import locked
-from ai_workbench.setup import answers, render, service, steps
+from ai_workbench.setup import answers, phone, qr, render, service, steps
 from ai_workbench.setup.layout import WINDOWS, Layout
 
 MAX_BODY = 20_000
@@ -55,6 +55,7 @@ class Work:
         self.busy = False
         self.again: list[steps.Step] | None = None  # asked for while busy
         self.signed: dict[str, str] = {}
+        self.phone = phone.Phone("")
         self.seen = time.monotonic()  # when the page last asked something
         self._looking = False
 
@@ -106,10 +107,37 @@ class Work:
             try:
                 a = load(self.at)
                 self.signed = {v: signed_in(self.at, v) for v in render.VENDORS if a[v]}
+                self._look_at_github(a)
+                self._look_at_phone(a)
             finally:
                 self._looking = False
 
         threading.Thread(target=run, daemon=True).start()
+
+    def _look_at_github(self, a: dict) -> None:
+        if not a["github"] or self.busy:
+            return
+        exe = render.github()
+        res = exe and steps.RealSystem().run([exe, "api", "user", "--jq", ".login"], 60)
+        name = res.out.strip() if res and res.rc == 0 else ""
+        self.signed["github"] = "yes" if name else "no" if exe else "missing"
+        if name and a["github_login"] != name:
+            prepare(self.at, {"github_login": name})
+            self.begin(steps.STEPS)
+
+    def _look_at_phone(self, a: dict) -> None:
+        """Take Tailscale as far as it goes; when it is ready, write that into the settings."""
+        if not a["phone"] or self.busy:
+            return
+        self.phone = found = phone.look(steps.RealSystem(), phone.program())
+        new = {
+            "tailscale_login": found.login,
+            "tailscale_name": found.name,
+            "tailscale_port": found.port,
+        }
+        if found.state == "ready" and a | new != a:
+            prepare(self.at, new)
+            self.begin(steps.STEPS)
 
 
 def answers_file(at: Layout):
@@ -269,7 +297,7 @@ def make(at: Layout, port: int = 0, work: Work | None = None) -> tuple[Threading
             self._json({})
 
         def _connect(self, vendor: object) -> None:
-            if vendor not in render.VENDORS:
+            if vendor not in (*render.VENDORS, "phone", "github"):
                 self._json({"error": "沒有這一家"}, HTTPStatus.BAD_REQUEST)
                 return
             cmd = [console_python(), "-m", "ai_workbench.setup", "--root", str(at.root)]
@@ -298,7 +326,7 @@ def state(at: Layout, work: Work) -> dict:
     topic = f"https://ntfy.sh/{a['ntfy_topic']}" if a["push"] and a["ntfy_topic"] else ""
     return {
         "groups": answers.GROUPS,
-        "questions": [dataclasses.asdict(q) for q in answers.QUESTIONS if q.ready],
+        "questions": [dataclasses.asdict(q) for q in answers.QUESTIONS],
         "suggested": render.VERSIONS["models"],
         "answers": {k: v for k, v in a.items() if k in answers.BY_ID},
         "saved": answers_file(at).is_file(),
@@ -313,6 +341,14 @@ def state(at: Layout, work: Work) -> dict:
         "installed": work.finished or c.applied().get("running") is not None,
         "can_connect": c.applied().get("openclaw") is not None and not _changing(work),
         "signed": work.signed,
+        "phone": {
+            "state": work.phone.state if a["phone"] else "",
+            "link": work.phone.link,
+            "url": render.phone_url(a),
+            "login": a["tailscale_login"],
+            "code": qr.matrix(render.phone_url(a)) if render.phone_url(a) else [],
+        },
+        "topic_code": qr.matrix(topic) if topic else [],
         "panel": "http://localhost:8765/",
         "topic": topic,
         "folder": str(at.root),

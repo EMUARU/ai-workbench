@@ -65,6 +65,18 @@ def config_file() -> Path:
     return Path.home() / ".openclaw" / "openclaw.json"
 
 
+def _own_profile(cfg: SecretaryConfig) -> Path | None:
+    """The settings of the profile we run in, when the setup program made both (ADR 0033).
+
+    The CLI we start inherits OPENCLAW_PROFILE and looks in that profile's folder. That it is
+    the one meant is only believed when the secretary's own settings name the same file."""
+    profile = os.environ.get("OPENCLAW_PROFILE") or ""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", profile) or not cfg.openclaw_config:
+        return None
+    path = Path.home() / f".openclaw-{profile}" / "openclaw.json"
+    return path if _folder(cfg.openclaw_config) == _folder(str(path)) else None
+
+
 def _folder(path: str) -> str:
     return os.path.normcase(os.path.realpath(os.path.expanduser(path)))
 
@@ -105,13 +117,15 @@ def problem(cfg: SecretaryConfig) -> str:
     Both the settings file and OpenClaw's copy of the last settings its Gateway accepted
     are checked: an edit can sit in the file for minutes before the Gateway uses it.
     """
-    path = config_file()
+    own = _own_profile(cfg)
+    path = own or config_file()
     # The Gateway sets OPENCLAW_STATE_DIR to the usual folder for everything it starts.
     usual = {"OPENCLAW_CONFIG_PATH": path, "OPENCLAW_STATE_DIR": path.parent}
     moved = [
         k
         for k in MOVED
         if (value := os.environ.get(k))
+        and not (own and k == "OPENCLAW_PROFILE")
         and not (k in usual and _folder(value) == _folder(str(usual[k])))
     ]
     if moved:

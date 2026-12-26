@@ -75,7 +75,7 @@ function build(state) {
   }
 }
 
-const vendors = (state) => state.questions.filter((q) => (q.id === "chatgpt" || q.id === "claude") && state.answers[q.id]);
+const vendors = (state) => state.questions.filter((q) => ["chatgpt", "claude", "github"].includes(q.id) && state.answers[q.id]);
 const missing = (state) => vendors(state).filter((q) => state.signed[q.id] !== "yes");
 
 function signs(state) {
@@ -83,9 +83,14 @@ function signs(state) {
   $("signs").hidden = !(state.can_connect && chosen.length);
   $("sign-rows").replaceChildren(...chosen.map((q) => {
     const status = state.signed[q.id];
-    const text = el("span", { className: "text" }, el("b", {}, q.label));
+    const text = el("span", { className: "text" }, el("b", {}, q.id === "github" ? "GitHub" : q.label));
     if (status === "yes") {
       return el("div", { className: "row" }, text, el("span", { className: "yes" }, "✓ 登入好了"));
+    }
+    if (status === "missing") {
+      const link = el("a", { className: "act main", href: "https://cli.github.com", target: "_blank", rel: "noreferrer" }, "打開官方下載頁");
+      text.append(el("span", { className: "help" }, "先裝 GitHub CLI，裝好後這裡會自己更新"));
+      return el("div", { className: "row" }, text, link);
     }
     const opened = waiting[q.id];
     if (opened) {
@@ -103,6 +108,54 @@ function signs(state) {
   }));
 }
 
+/** A QR code as one picture: white with a border of 4, dark squares on top, in any theme. */
+function code(rows, name) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  const path = document.createElementNS(ns, "path");
+  svg.setAttribute("viewBox", `-4 -4 ${rows.length + 8} ${rows.length + 8}`);
+  svg.setAttribute("class", "code");
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", name);
+  path.setAttribute("fill", "#000");
+  path.setAttribute("shape-rendering", "crispEdges");
+  path.setAttribute("d", rows.flatMap((row, y) => row.map((on, x) => (on ? `M${x} ${y}h1v1h-1z` : ""))).join(""));
+  svg.append(path);
+  return svg;
+}
+
+const PHONE = { // state -> what to say, and what to do
+  "": ["正在看 Tailscale 裝好了沒有…"],
+  missing: ["這台電腦要先裝 Tailscale（免費）。它讓你的手機連回這台電腦，別人連不到。裝好後這裡會自己更新。", "打開官方下載頁", "https://tailscale.com/download"],
+  off: ["Tailscale 裝了但沒有連線。打開它，按 Connect。"],
+  login: ["用 Google、Apple 或 Microsoft 帳號登入 Tailscale。手機上等一下要用同一個帳號。"],
+  consent: ["Tailscale 要你同意一次：讓你自己的裝置用加密的網址連進來。按 Enable，再回來這裡。", "打開 Tailscale 的同意頁"],
+  failed: ["Tailscale 連上了，但手機用的網址設不起來。按下面的「檢查並修好」再試一次。"],
+};
+
+let shownPhone = "";
+function phoneCard(state) {
+  $("phone").hidden = !(state.answers.phone && state.installed);
+  const p = state.phone;
+  const key = JSON.stringify([p.state, p.url, p.link]);
+  if (key === shownPhone) return;
+  shownPhone = key;
+  const [what, label, link] = PHONE[p.state] || PHONE[""];
+  $("phone-what").textContent = p.url ? "手機裝 Tailscale App，用同一個帳號登入，再掃這個：" : what;
+  $("phone-code").replaceChildren(...(p.url ? [code(p.code, "小窗的網址")] : []));
+  $("phone-more").textContent = p.url ? `${p.url}，只有 ${p.login} 打得開。打開後可以加到主畫面。` : "";
+  $("phone-link").hidden = Boolean(p.url) || !label;
+  $("phone-link").textContent = label || "";
+  $("phone-link").href = p.link || link || "";
+  $("phone-login").hidden = Boolean(p.url) || p.state !== "login";
+}
+
+$("phone-login").addEventListener("click", async () => {
+  const { data } = await call("/api/connect", { vendor: "phone" });
+  $("phone-more").textContent = data.opened ? "登入視窗打開了，做完會自己更新。" : `請在終端機貼上：${data.command}`;
+});
+
+let shownTopic = "";
 function show() {
   const state = now;
   for (const { q, row } of inputs.values()) {
@@ -124,7 +177,13 @@ function show() {
   $("ready").hidden = !(state.installed && all && !state.busy && !state.error);
   $("open-panel").href = state.panel;
   $("topic").hidden = !state.topic;
-  $("topic").replaceChildren("手機推播：裝 ntfy App，按「＋」訂閱 ", el("code", {}, state.topic.split("/").pop()));
+  if (state.topic !== shownTopic) {
+    shownTopic = state.topic;
+    $("topic").replaceChildren(...(state.topic ? [
+      el("p", {}, "手機推播：先裝 ntfy App，再掃這個，按「Subscribe」。也可以在 App 裡按「＋」輸入 ", el("code", {}, state.topic.split("/").pop())),
+      code(state.topic_code, "推播的頻道")] : []));
+  }
+  phoneCard(state);
   $("notice").hidden = !state.error;
   $("notice").textContent = state.error;
   $("title").textContent = state.installed ? "你的 AI 工作台" : "設定你的 AI 工作台";
@@ -172,7 +231,8 @@ async function loop() {
     await refresh();
     // seconds of work each time: often only while somebody is signing in
     const often = Object.keys(waiting).length ? 5 : 20;
-    if (now.can_connect && missing(now).length && (turn % often === 0 || !Object.keys(now.signed).length)) {
+    const wait = missing(now).length || (now.installed && now.answers.phone && !now.phone.url);
+    if (now.can_connect && wait && (turn % often === 0 || !Object.keys(now.signed).length)) {
       await call("/api/look", {});
     }
   } catch (error) {

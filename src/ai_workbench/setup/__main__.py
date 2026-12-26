@@ -1,9 +1,9 @@
 """``python -m ai_workbench.setup``: install, change and remove (docs/setup.md).
 
-    wizard [--no-browser]    the setup page in the browser
+wizard [--no-browser]    the setup page in the browser
 apply [--answers FILE]   do everything that is not done yet; FILE: {"claude": true, ...}
 questions                every question with its default, as JSON
-connect chatgpt|claude   the vendor's own sign-in, in this window
+connect chatgpt|claude|phone|github   the vendor's own sign-in, in this window
 start | stop             the background programs
 remove                   stop and unregister everything; settings and memory stay
 """
@@ -21,7 +21,7 @@ from pathlib import Path
 
 from ai_workbench import vendors
 from ai_workbench.filelock import locked
-from ai_workbench.setup import answers, server, service, steps
+from ai_workbench.setup import answers, phone, render, server, service, steps
 from ai_workbench.setup.layout import Layout, default_root
 
 
@@ -40,6 +40,17 @@ def _apply(at: Layout, given: dict) -> int:
 
 def _connect(at: Layout, vendor: str) -> int:
     os.environ.update(steps.environment(at))
+    if vendor == "phone":
+        exe = phone.program()
+        if not exe:
+            raise steps.SetupError("還沒有 Tailscale：https://tailscale.com/download")
+        return subprocess.call(phone.sign_in(exe))  # noqa: S603
+    if vendor == "github":
+        exe = render.github()
+        if not exe:
+            raise steps.SetupError("還沒有 GitHub CLI：https://cli.github.com")
+        cmd = [exe, "auth", "login", "--web", "--hostname", "github.com", "--git-protocol", "https"]
+        return subprocess.call(cmd)  # noqa: S603
     cmd = list(vendors.resolve()[vendor].login)
     if cmd[0] == "openclaw":  # never a bare one: it would sign in to somebody's own OpenClaw
         cmd[0] = str(at.openclaw)
@@ -54,6 +65,9 @@ def _connect(at: Layout, vendor: str) -> int:
 
 def _remove(at: Layout) -> int:
     os.environ.update(steps.environment(at))
+    a, exe = server.load(at), phone.program()
+    if exe and a["tailscale_port"]:
+        phone.stop(steps.RealSystem(), exe, a["tailscale_port"])
     service.clear_autostart()
     stopped = service.stop(at)
     if stopped:
@@ -76,7 +90,9 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("apply").add_argument("--answers", type=Path)
     sub.add_parser("questions")
     sub.add_parser("wizard").add_argument("--no-browser", action="store_true")
-    sub.add_parser("connect").add_argument("vendor", choices=["chatgpt", "claude"])
+    sub.add_parser("connect").add_argument(
+        "vendor", choices=["chatgpt", "claude", "phone", "github"]
+    )
     sub.add_parser("start")
     sub.add_parser("stop")
     sub.add_parser("remove")
