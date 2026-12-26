@@ -124,6 +124,17 @@ def _matches(job: dict, cron: str, tz: str) -> bool | None:
     return expr == " ".join(cron.split()) and (jtz is None or jtz == tz)
 
 
+def _nowhere(added: str) -> str | None:
+    """The id of a job just added whose result would reach no chat, or None. OpenClaw says
+    where it goes; an answer without that is no reason to undo it."""
+    try:
+        job = _json_part(added)
+        label = job["deliveryPreview"]["label"]
+    except (ValueError, KeyError, TypeError):
+        return None
+    return str(job.get("id")) if label == "announce -> last" else None  # it knows no chat
+
+
 def sync(system: System, cfg: SecretaryConfig, recreate: bool = False) -> tuple[int, list[str]]:
     jobs = list_jobs(system, cfg)
     if jobs is None:
@@ -160,18 +171,27 @@ def sync(system: System, cfg: SecretaryConfig, recreate: bool = False) -> tuple[
             remove([jid for jid in ids if jid != keep], f"重複的 {name}")
             log.append(f"已存在，略過：{name}" + ("" if exact else "（排程格式看不懂，保留）"))
             continue
+        # In a session of its own, so its work does not fill the owner's chat; the session key
+        # names the chat that gets the result (#157). OpenClaw records that chat only while a
+        # job is added, so a job without it cannot be mended with `automations edit`.
         # Add the replacement first, so a failed add never leaves the schedule missing.
         res = system.run(
             [
                 cfg.openclaw, "automations", "add", "--name", name,
-                "--cron", cron, "--tz", cfg.timezone, "--session", "main",
-                "--message", message,
+                "--cron", cron, "--tz", cfg.timezone, "--session", "isolated",
+                "--session-key", cfg.panel_chat_session, "--announce",
+                "--message", message, "--json",
             ],
             180,
         )  # fmt: skip
         if res.rc != 0:
             code = 1
             log.append(f"建立失敗，舊的保留：{name}")
+            continue
+        if (new := _nowhere(res.out)) is not None:
+            code = 1
+            log.append(f"結果貼不進聊天，舊的保留：{name}")
+            remove([new], f"剛建立的 {name}")
             continue
         log.append(f"已建立：{name}")
         if not remove(ids, f"舊的 {name}"):

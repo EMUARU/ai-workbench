@@ -460,6 +460,36 @@ def test_jobs_recreate_replaces(cfg):
     assert sorted(removed) == ["a1", "a2", "b1"]
 
 
+def _added(label):
+    job = {"id": "new", "name": "x", "deliveryPreview": {"label": label}}
+    return FakeSystem(
+        outputs={
+            "automations list": (0, JOBS_JSON),
+            "automations remove": (0, ""),
+            "automations add": (0, json.dumps(job)),
+        }
+    )
+
+
+def test_a_job_works_beside_the_chat_and_only_its_result_goes_in(cfg):
+    """#157: with `--session main` each report's work filled the owner's own conversation."""
+    sys = _added("announce -> creating conversation")
+    assert run(["jobs", "--recreate"], sys, cfg)[0] == 0
+    adds = [c for c in sys.calls if c[1:3] == ["automations", "add"]]
+    assert len(adds) == 3
+    for add in adds:
+        assert add[add.index("--session") + 1] == "isolated" and "--announce" in add
+        assert add[add.index("--session-key") + 1] == cfg.panel_chat_session
+
+
+def test_a_job_whose_result_reaches_no_chat_does_not_replace_the_old_one(cfg):
+    sys = _added("announce -> last")
+    code, out = run(["jobs", "--recreate"], sys, cfg)
+    removed = [c[-1] for c in sys.calls if c[1:3] == ["automations", "remove"]]
+    assert code == 1 and "舊的保留" in out
+    assert "a1" not in removed and removed.count("new") == 3
+
+
 def test_the_rules_about_cards_come_only_with_cards():
     """#63: with cards off the rules are what they were, so nothing has to be learned."""
     off, on = (orders.render(SecretaryConfig(panel_cards=yes)) for yes in (False, True))
