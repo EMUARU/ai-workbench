@@ -45,6 +45,8 @@ from zoneinfo import ZoneInfo
 
 from ai_workbench import vendors
 from ai_workbench.doctor.system import RealSystem, System
+from ai_workbench.panel import chat as panel_chat
+from ai_workbench.panel.gateway import STOP, GatewayError
 from ai_workbench.router import hints, usage
 from ai_workbench.secretary import (
     backup,
@@ -59,6 +61,7 @@ from ai_workbench.secretary import (
     persona,
     prep,
     prep_agent,
+    private_chats,
     push,
     sign_ins,
     watcher,
@@ -82,6 +85,10 @@ def _parser() -> argparse.ArgumentParser:
     ck = sub.add_parser("checkin")
     ck.add_argument("--notify", action="store_true")
     sub.add_parser("watch")
+    pc = sub.add_parser("private")
+    pc.add_argument("action", choices=["list", "expire", "forget"])
+    pc.add_argument("key", nargs="?", default="")
+    pc.add_argument("--all", action="store_true", help="forget every private conversation")
     bk = sub.add_parser("backup")
     bk.add_argument("--restore", nargs=2, metavar=("EXPORT", "NEW_FILE"))
     bk.add_argument("--restore-memory", nargs=2, metavar=("SEALED", "NEW_FOLDER"))
@@ -479,6 +486,46 @@ def _prepare(system: System, cfg: SecretaryConfig) -> None:
         print(f"prep tick failed: {exc!r}", file=sys.stderr, flush=True)
 
 
+def _private(args: argparse.Namespace, cfg: SecretaryConfig, now: datetime) -> tuple[int, str]:
+    """Only keys and times are printed, never words."""
+    if args.action == "forget" and bool(args.key) == args.all:
+        return 1, "要寫哪一段（secretary private list 看得到），或 --all 全部刪"
+    lines, ok = [], True
+    try:
+        limit = private_chats.keep_days(cfg)
+        with panel_chat._gateway(cfg, STOP, 60.0) as gw:
+            if args.action == "list":
+                found = private_chats.rows(gw.call, private_chats._agent(cfg))
+                return 0, "\n".join(r["key"] for r in found) or "沒有私密對話"
+            try:
+                if args.action == "forget":
+                    n = private_chats.forget_now(gw.call, cfg, args.key)
+                    lines.append(f"刪掉了 {n} 段私密對話；OpenClaw 的壓縮備份稍後自己清掉")
+                elif limit:
+                    gone, failed = private_chats.expire(gw.call, cfg, now)
+                    ok = not failed
+                    lines.append(f"刪掉 {gone} 段過期的私密對話")
+                    if failed:
+                        lines.append(f"{failed} 段這次刪不掉")
+                else:
+                    lines.append("沒有設期限（[private] private_keep_days = 0），沒有刪任何一段")
+            except private_chats.PrivateChatsError as exc:  # what did go may have left files
+                ok = False
+                lines.append(f"私密對話：{exc}")
+            new, stuck = private_chats.sweep(gw.call, cfg, now)
+            if new:
+                lines.append(f"還有 {new} 個新的壓縮檔，一小時後 secretary private expire 才會清掉")
+            if stuck:
+                ok = False
+                lines.append(f"還有 {stuck} 個壓縮檔刪不掉，可能有別的程式正在用")
+    except (private_chats.PrivateChatsError, GatewayError) as exc:
+        ok = False
+        lines.append(f"私密對話：{exc}")
+    if args.action == "expire" and cfg.private_keep_days:
+        private_chats.note(cfg, ok, now)
+    return (0 if ok else 1), "\n".join(lines)
+
+
 def _watch(system: System, cfg: SecretaryConfig) -> None:
     renew = cfg.claude_login_renew and _vendor_on(cfg, "claude")
     if renew:
@@ -540,6 +587,11 @@ def _watch(system: System, cfg: SecretaryConfig) -> None:
                     run(["backup"], system, cfg)
             except Exception as exc:  # noqa: BLE001
                 print(f"backup failed: {exc!r}", file=sys.stderr, flush=True)
+            try:
+                if private_chats.due(cfg, system.now()):
+                    run(["private", "expire"], system, cfg)
+            except Exception as exc:  # noqa: BLE001
+                print(f"private chats failed: {type(exc).__name__}", file=sys.stderr, flush=True)
             time.sleep(cfg.interval_min * 60)
     finally:
         stop.set()
@@ -587,6 +639,9 @@ def _run_impl(argv: list[str], system: System, cfg: SecretaryConfig) -> tuple[in
             "剛改過 reports 的話，還要重新啟動 secretary watch，再執行 secretary orders --write"
         )
         return code, "\n".join(lines)
+
+    if args.cmd == "private":
+        return _private(args, cfg, now)
 
     if args.cmd == "usage":
         return _usage(args, system, cfg)

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+ARCHIVE_KEPT = "10m"
+
 
 def render(
     general_workspace: str,
@@ -55,6 +57,13 @@ def render(
                 },
                 private: private_entry,
             },
+        },
+        # What OpenClaw keeps of a deleted conversation (#154); it has no setting per agent.
+        "session": {
+            "maintenance": {
+                "resetArchiveRetention": ARCHIVE_KEPT,
+                "coldStorage": {"enabled": False},
+            }
         },
         "tools": {"sessions": {"visibility": "agent"}, "agentToAgent": {"enabled": False}},
     }

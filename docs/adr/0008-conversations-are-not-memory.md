@@ -26,4 +26,4 @@ Personal facts are confirmed with the owner before they go to general memory. Pr
 
 ## Update (2026-12-26)
 
-- **Not done: deleting private transcripts after 30 days.** Nothing in this repository does it, and it has not been checked whether OpenClaw is set to on the laptop. Until then, assume they are kept. It is #154, due before the private chat opens in the panel.
+- **Deleting private transcripts after 30 days is built (#154, `docs/private-general.md`), off until the owner turns it on.** The watcher deletes them through the Gateway; OpenClaw has no such setting for one agent, and never removes the files it packs old conversations into, so the watcher does. It counts from the last use. What was said before a `/new` or `/reset` cannot be reached, so the private chat in the panel starts a new conversation each time instead of resetting one.

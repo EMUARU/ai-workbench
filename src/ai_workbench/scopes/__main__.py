@@ -14,6 +14,7 @@ import argparse
 import json
 import subprocess
 import sys
+import tomllib
 from datetime import date
 from pathlib import Path
 
@@ -47,13 +48,13 @@ def _first_json(text: str) -> dict | None:
 
 
 def _live_config(openclaw: str) -> dict:
-    """``openclaw config get`` for the four sections the audit reads.
+    """``openclaw config get`` for the sections the audit reads.
 
     A section that is simply not set comes back as ``{"ok": false, ...}``; that is
     treated as empty. Any other failure raises, so the audit never passes on no data.
     """
     cfg = {}
-    for key in ("agents", "tools", "memory", "plugins"):
+    for key in ("agents", "tools", "memory", "plugins", "session"):
         res = subprocess.run(  # noqa: S603 - fixed argv, no shell
             [openclaw, "config", "get", key, "--json"],
             capture_output=True,
@@ -93,6 +94,7 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--general", default="main")
     a.add_argument("--private", default="private")
     a.add_argument("--local-only", action="store_true", help="private must stay on the laptop")
+    a.add_argument("--secretary", help="secretary.toml, to check how long private chats stay")
     s = sub.add_parser("scan")
     s.add_argument("general_ws")
     m = sub.add_parser("move")
@@ -115,7 +117,16 @@ def main(argv: list[str] | None = None) -> int:
         except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
             print(f"[error] config: 讀不到 OpenClaw 設定（{exc}）")
             return 1
-        findings = audit(cfg, args.general, args.private, args.local_only)
+        days = None
+        if args.secretary:
+            try:
+                # Read here: this package knows nothing of the secretary (ADR 0020).
+                found = tomllib.loads(Path(args.secretary).read_text(encoding="utf-8"))
+                days = found.get("private", {}).get("private_keep_days", 0)
+            except (OSError, ValueError, AttributeError) as exc:
+                print(f"[error] config: 讀不到祕書設定（{type(exc).__name__}）")
+                return 1
+        findings = audit(cfg, args.general, args.private, args.local_only, days)
         for f in findings:
             print(f.line())
         if not findings:

@@ -262,7 +262,7 @@ def test_a_decision_left_open_for_weeks_rings_once(cfg):
 def test_everything_a_report_told_has_a_place_on_the_panel():
     elsewhere = {"budget": "quota", "commitment": "", "platform": "", "decision": "", "work": ""}
     for name in sources.COLLECTORS:
-        source = {"budget": "quota", "backup": "platform"}.get(name, name)
+        source = {"budget": "quota", "backup": "platform", "private": "secretary"}.get(name, name)
         assert name in elsewhere or source in outside.SOURCES, name
 
 
