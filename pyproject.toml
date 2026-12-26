@@ -20,6 +20,11 @@ dev = ["pytest>=9.2.0", "pytest-cov>=7.1.0", "ruff>=0.8", "hypothesis>=6.150"]
 [tool.hatch.build.targets.wheel]
 packages = ["src/ai_workbench"]
 
+# What setup installs besides Python code (ai_workbench/setup/steps.py: bundled)
+[tool.hatch.build.targets.wheel.force-include]
+"plugins" = "ai_workbench/setup/bundle/plugins"
+"config/templates" = "ai_workbench/setup/bundle/config/templates"
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
