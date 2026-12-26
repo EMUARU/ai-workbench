@@ -516,6 +516,25 @@ export function makeChat({ h, stored, store, changed, look, open, choose, sample
 
   const chip = (name) => h("span", { class: "file" }, name);
 
+  /** Without the lines that name a file to attach: OpenClaw takes them out a moment later. */
+  const plain = (text) => text.replace(/(?:(?:^|\n)[ \t]*MEDIA:[^\n]*\s*)+$/, "");
+  const weigh = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : n ? `${Math.ceil(n / 1000)} KB` : "");
+  const addressOf = (card, g) => `api/file?${new URLSearchParams({ card, id: g.file })}`;
+
+  /** A file the chief made: a picture to look at, anything else to save and open. */
+  function given(card, g) {
+    const words = [g.name, weigh(g.size)].filter(Boolean).join("，");
+    if (sample) return chip(words);
+    if (!g.file) return chip(`${g.name}（送不過來，請${chief}換成 PDF 或壓縮檔）`);
+    const src = addressOf(card, g);
+    const link = h("a", { class: "file", href: src, download: g.name }, `打開 ${words}`);
+    if (!g.image) return link;
+    const img = h("img", { src, alt: g.name, loading: "lazy" });
+    const show = h("button", { class: "picture", onclick: () => look(src, link) }, img);
+    img.addEventListener("error", () => show.replaceWith(chip(`${words}（現在看不到）`)));
+    return show;
+  }
+
   /** What waits to be sent with a message: photos to look at, other files by name. */
   function pieces(m) {
     if (!m.photos) return null;
@@ -540,8 +559,9 @@ export function makeChat({ h, stored, store, changed, look, open, choose, sample
     if (m.who === "line") return h("li", { class: "break" }, "新的對話");
     if (m.who === "note") return h("li", { class: "note" }, h("details", null, h("summary", null, gist(m.text, 40) || "自動訊息"), h("p", null, m.text)));
     const names = m.names ?? []; // not in what an older version kept
-    const extra = [m.files > names.length && `附了 ${m.files} 個檔案`, m.files > 0 && m.who === "them" && "檔案在筆電上，這裡還打不開", m.cut && "後面太長，沒有顯示", m.failed && "這次回覆中途出錯了"].filter(Boolean);
-    return h("li", { class: m.who }, h("div", { class: "bubble" }, pictures(m.sent, m.photos), names.length > 0 && h("div", { class: "files" }, names.map(chip)), m.who === "me" ? m.text && h("p", null, m.text) : rich(m.text), extra.map((x) => h("p", { class: "small" }, x))));
+    const gifts = m.given ?? [];
+    const extra = [m.who !== "them" && m.files > names.length && `附了 ${m.files} 個檔案`, m.who === "them" && m.photos + m.files > gifts.length && "有檔案在筆電上，這裡打不開", m.cut && "後面太長，沒有顯示", m.failed && "這次回覆中途出錯了"].filter(Boolean);
+    return h("li", { class: m.who }, h("div", { class: "bubble" }, m.who !== "them" && pictures(m.sent, m.photos), gifts.length > 0 && h("div", { class: "files" }, gifts.map((g) => given(m.card ?? "", g))), names.length > 0 && h("div", { class: "files" }, names.map(chip)), m.who === "me" ? m.text && h("p", null, m.text) : rich(plain(m.text)), extra.map((x) => h("p", { class: "small" }, x))));
   }
 
   function outRow(m) {
@@ -656,7 +676,7 @@ export function makeChat({ h, stored, store, changed, look, open, choose, sample
       const other = card !== mine; // the big button stops only what is being talked about
       const halt = () => other && h("button", { class: "act plain", onclick: () => stop(card) }, "停止這個回覆");
       if (saying) {
-        row(`saying${card}`, `${other}${saying}`, () => h("li", { class: "them", "aria-live": "off" }, h("div", { class: "bubble" }, rich(saying)), halt()));
+        row(`saying${card}`, `${other}${saying}`, () => h("li", { class: "them", "aria-live": "off" }, h("div", { class: "bubble" }, rich(plain(saying))), halt()));
       } else if (on_) row(`saying${card}`, `${other}`, () => h("li", { class: "them" }, h("div", { class: "bubble dots", role: "status", "aria-label": `${chief}正在想` }, h("i"), h("i"), h("i")), halt()));
       for (const m of waiting) if (!outbox.some((o) => o.id === m.sent)) turn(`w${m.sent}`, card), row(`w${m.sent}`, m.text, () => h("li", { class: "me" }, h("div", { class: "bubble" }, pictures(m.sent, m.photos), (m.names ?? []).map(chip), m.text && h("p", null, m.text)), h("p", { class: "small" }, "排隊中，等這次回完")));
     }
@@ -1065,6 +1085,7 @@ export function makeChat({ h, stored, store, changed, look, open, choose, sample
     spaces: () => (carded && spaces.length ? [{ id: "", name: "日常" }, ...spaces] : []),
     /** One message as the chat shows it, for a page of older ones. */
     row: rowOf,
+    given,
     decided: () => things.flatMap((t) => (t.decided ?? []).map((text) => ({ id: t.id, title: t.text, space: homeOf(t.id), text }))).map((d) => ({ d, day: lastDay(d.text) })).sort((a, b) => b.day - a.day).map((x) => x.d),
     sections: () => ["", ...spaces.map((s) => s.id)].flatMap((id) => sections(merged(inSpace(id))).map((s) => ({ ...s, space: id, name: titleOf(s.card) }))).sort((a, b) => when(b) - when(a)),
     /** What is on this phone with all these words in it, newest first. */

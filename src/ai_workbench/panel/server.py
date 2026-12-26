@@ -30,10 +30,10 @@ from datetime import datetime
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from ai_workbench.panel import chat, facts, find, tasks, view
+from ai_workbench.panel import chat, facts, files, find, tasks, view
 from ai_workbench.panel.gateway import GatewayError
 from ai_workbench.secretary import cards
 from ai_workbench.secretary.config import SecretaryConfig
@@ -46,6 +46,7 @@ FILES = {
     "/chat.js": ("chat.js", "text/javascript; charset=utf-8"),
     "/photos.js": ("photos.js", "text/javascript; charset=utf-8"),
     "/find.js": ("find.js", "text/javascript; charset=utf-8"),
+    "/files.js": ("files.js", "text/javascript; charset=utf-8"),
     "/kept.js": ("kept.js", "text/javascript; charset=utf-8"),
     "/voice.js": ("voice.js", "text/javascript; charset=utf-8"),
     "/model.js": ("model.js", "text/javascript; charset=utf-8"),
@@ -153,6 +154,12 @@ class _Handler(BaseHTTPRequestHandler):
                 self._follow()
             else:
                 self._send(HTTPStatus.FORBIDDEN, "這個小窗只給主人看。".encode())
+        elif path == "/api/file" and self.server.cfg.panel_chat:
+            home = self.headers.get("Sec-Fetch-Site", "same-origin") == "same-origin"
+            if home and allowed(self.headers, self.server.owner):
+                self._file()
+            else:
+                self._send(HTTPStatus.FORBIDDEN, "這個小窗只給主人看。".encode())
         elif path in FILES:
             self._send(HTTPStatus.OK, _file(path), FILES[path][1], "no-cache")
         else:
@@ -165,6 +172,7 @@ class _Handler(BaseHTTPRequestHandler):
             "/api/chat/stop": (chat.stop, MAX_BODY),
             "/api/chat/find": (find.find, MAX_BODY),
             "/api/chat/around": (find.around, MAX_BODY),
+            "/api/files": (files.listing, MAX_BODY),
             "/api/facts": (facts.listing, MAX_BODY),
             "/api/fact": (facts.change, MAX_BODY),
             "/api/chat/hear": (chat.hear, MAX_SOUND_BODY),
@@ -206,7 +214,11 @@ class _Handler(BaseHTTPRequestHandler):
                 self._say(
                     HTTPStatus.OK,
                     "",
-                    **{k: got[k] for k in ("text", "id", "facts", "topics", *FOUND) if k in got},
+                    **{
+                        k: got[k]
+                        for k in ("text", "id", "facts", "topics", "items", "more", *FOUND)
+                        if k in got
+                    },
                 )
 
     def _say(self, status: HTTPStatus, why: str, **more: object) -> None:
@@ -231,6 +243,29 @@ class _Handler(BaseHTTPRequestHandler):
                 found = None
         body = json.dumps(found, ensure_ascii=False).encode(errors="replace")
         self._send(HTTPStatus.OK, body, "application/json; charset=utf-8")
+
+    def _file(self) -> None:
+        """One file of the chief's, always to be saved and never shown as a page: it could
+        be HTML, and would then act as this page."""
+        asked = parse_qs(urlsplit(self.path).query)
+        card, fid = (asked.get(k, [""])[0] for k in ("card", "id"))
+        self.close_connection = True
+        begun = False
+        try:
+            with files.opened(self.server.cfg, card, fid) as f:
+                named = ("Content-Disposition", f"attachment; filename*=UTF-8''{quote(f.name)}")
+                self._head(
+                    HTTPStatus.OK, f.kind, "no-store", ("Content-Length", str(f.size)), named
+                )
+                begun = True
+                while piece := f.body.read(PIECE):
+                    self.wfile.write(piece)
+        except chat.ChatError:
+            self._send(HTTPStatus.NOT_FOUND, "這個檔案不在了。".encode())
+        except (GatewayError, OSError) as exc:
+            if not begun:  # else the phone sees that it was cut short
+                print(f"panel: file: {type(exc).__name__}", file=sys.stderr, flush=True)
+                self._send(HTTPStatus.SERVICE_UNAVAILABLE, "現在連不到 OpenClaw。".encode())
 
     def _follow(self) -> None:
         """Server-sent events until the phone leaves or the Gateway does."""
