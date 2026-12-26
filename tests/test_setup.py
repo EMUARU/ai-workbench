@@ -931,6 +931,7 @@ def test_the_released_linux_installer_knows_its_wheel(tmp_path):
 def test_without_a_screen_the_page_says_how_to_reach_it(tmp_path, monkeypatch, capsys):
     asked = {}
     monkeypatch.setattr(server, "has_screen", lambda: False)
+    monkeypatch.setattr(server, "choose_ports", lambda: {"port": 18989, "panel_port": 8767})
 
     def wizard(at, see, port, idle_s):
         asked["port"] = port
@@ -941,7 +942,7 @@ def test_without_a_screen_the_page_says_how_to_reach_it(tmp_path, monkeypatch, c
     said = capsys.readouterr().out
     assert (
         asked == {"port": 8766}
-        and "ssh -L 8766:127.0.0.1:8766 -L 8765:" in said
+        and "ssh -L 8766:127.0.0.1:8766 -L 8767:" in said
         and "#ticket" in said
     )
 
