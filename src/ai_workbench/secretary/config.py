@@ -141,6 +141,9 @@ class SecretaryConfig:
     panel_chat_session: str = "agent:main:main"  # the one conversation it shows
     panel_cards: bool = False  # each card has its own conversation (needs plugins/card-page)
     panel_voice: bool = False  # speak instead of typing; OpenClaw writes the words down
+    # Who reads answers aloud: "" is the phone itself. "microsoft" gets the words that are read;
+    # "tts-local-cli" is a program on this computer that is set in OpenClaw.
+    panel_speaker: str = ""
     panel_private: str = "off"  # the private chat: "lock" (PIN, fingerprint), "confirm", "open"
     panel_private_leave_min: float = 15  # it closes by itself after this long without a touch
 
@@ -227,6 +230,7 @@ _SECTIONS = {
         "panel_chat_session",
         "panel_cards",
         "panel_voice",
+        "panel_speaker",
         "panel_private",
         "panel_private_leave_min",
     },

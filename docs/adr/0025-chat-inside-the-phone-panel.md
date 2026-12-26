@@ -16,7 +16,7 @@ The panel shows what waits for the owner, but answering means copying a sentence
 | Each vendor's remaining allowance next to the chat | no | not mentioned | on the desktop | yes |
 | Available to the owner | US waiting list | yes, price reported differently by the two sources | yes | yes, no extra cost |
 | **Works while the laptop is off** | **yes** | with Hermes Cloud | no | no (cloud trial, ADR 0023) |
-| **Voice** | **voice messages** | **live voice, Siri** | no | speech becomes text to send, answers can be read aloud; no live talk |
+| **Voice** | **voice messages** | **live voice, Siri** | no | speech becomes text to send, answers can be read aloud; talk in turns (2026-12-27) |
 | **Share a photo or link into it** | not mentioned | **yes** | no | photos and files; from other apps on Android only |
 
 The bottom three rows are where the others are ahead. Photos, sharing, dictation and reading answers aloud were added on 2026-12-26.
@@ -37,6 +37,8 @@ The bottom three rows are where the others are ahead. Photos, sharing, dictation
 - Ending an answer asks the Gateway for admin rights for that one request; it allows nothing less for an answer that another connection started.
 - Speech becomes words through OpenClaw's own dictation (`talk.session.*`), so the panel adds no service, key or cost of its own, and the owner chooses the recognizer in one place. The words come back to the text box; they go out by themselves only when the owner chose that.
 - Answers are read by the phone's own voice, off by default. A voice that the phone marks as not local is not used, because it would send the answer to another company.
+- *Added 2026-12-27:* the owner found the phone's voice bad and can choose another one (`panel_speaker`): Microsoft's online voices, which get the sentences that are read, or a program on this computer. The panel names the service in every request, because OpenClaw otherwise goes on to any service it has a key for, and those can cost money. The private chat is never read.
+- *Added 2026-12-27:* a conversation by voice is dictation and reading in turns, not a live speech model: no extra service, no cost, the same conversation and memory. The price is that the owner cuts in with a tap, not by speaking.
 - Photos do not wait in OpenClaw behind an answer: there the model gets only their file names (seen with 2026.12.10). The phone keeps them until the answer ends, and the panel refuses them until then. The check on a real install covers it.
 - "New chat" (`/new`) needs admin rights too and stays in OpenClaw's own page.
 - What the owner says in the panel uses the same allowance as in OpenClaw. The panel itself calls no model.

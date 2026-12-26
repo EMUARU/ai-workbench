@@ -277,6 +277,14 @@ def checks(port: int, cfg: SecretaryConfig, reset, home: Path):
     ok = got == {"text": f"聽到 {len(tone)}"} and Slow.calls == before
     yield "40 seconds of sound arrive whole and come back as words, no model asked", ok, str(got)
 
+    start = time.monotonic()
+    chat.ready(cfg)
+    ready_s, start = time.monotonic() - start, time.monotonic()
+    made = base64.b64decode(chat.aloud(cfg, {"text": "唸這一句。"})["sound"])
+    ok = made[:4] == b"RIFF" and len(made) > 5 * 1600 and Slow.calls == before
+    took = f"ready {ready_s:.2f} s, voice {time.monotonic() - start:.2f} s, {len(made)} bytes"
+    yield "one sentence comes back as a sound of this computer's voice", ok, took
+
     said = len(q.said)
     with _gateway(cfg) as gw:
         rid = uuid.uuid4().hex
@@ -314,6 +322,17 @@ def give_ears(config: Path, folder: Path) -> None:
         "type": "cli", "command": sys.executable, "capabilities": ["audio"],
         "args": [str(script), "{{AttachmentPath}}"], "timeoutSeconds": 45,
     }  # fmt: skip
+    speak = folder / "speak.py"
+    speak.write_text(
+        "import sys, wave\nw = wave.open(sys.argv[2], 'wb')\n"
+        "w.setparams((1, 2, 8000, 0, 'NONE', ''))\n"
+        "w.writeframes(bytes(1600 * len(sys.argv[1])))\nw.close()\n",
+        encoding="utf-8",
+    )
+    data["tts"] = {"auto": "off", "providers": {"tts-local-cli": {
+        "command": sys.executable, "args": [str(speak), "{{Text}}", "{{OutputPath}}"],
+        "outputFormat": "wav",
+    }}}  # fmt: skip
     data.setdefault("tools", {})["media"] = {"models": [model], "audio": {"enabled": True}}
     config.write_text(json.dumps(data), encoding="utf-8")
 
@@ -336,7 +355,10 @@ def main() -> int:
             give_ears(lab.config, Path(tmp))
             lab.start(args.start_wait)
             cfg = SecretaryConfig(
-                panel_chat=True, panel_voice=True, openclaw_config=str(lab.config)
+                panel_chat=True,
+                panel_voice=True,
+                openclaw_config=str(lab.config),
+                panel_speaker="tts-local-cli",
             )
             site = server.make(cfg, 0)
             threading.Thread(target=site.serve_forever, daemon=True).start()

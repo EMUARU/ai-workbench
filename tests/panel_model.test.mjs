@@ -435,3 +435,37 @@ test("#63 a layout brings its own order only while the owner has not made one", 
   const mine = { ...m.DEFAULT_LOOK, order: ["work", "needs", "outside", "promises", "quota"], hidden: ["quota"], palette: "ink" };
   assert.deepEqual(m.withLayout(mine, "ring"), { ...mine, layout: "ring" });
 });
+
+test("#63 in a conversation the loudness alone tells when a sentence is over", () => {
+  const play = (levels, pause = "normal") => {
+    const hears = m.makeListener(pause);
+    for (let i = 0; i < levels.length; i++) {
+      const got = hears(levels[i], 1000 + i * 100);
+      if (got) return [got, i / 10];
+    }
+    return ["", 0];
+  };
+  const many = (n, x) => Array(n).fill(x);
+  const words = (n) => Array.from({ length: n }, (_, i) => (i % 4 === 3 ? 0.012 : 0.08)); // syllables
+  assert.deepEqual(play([...many(10, 0.002), ...words(30), ...many(40, 0.002)]), ["end", 5.2]);
+  assert.equal(play([...words(30), ...many(9, 0.002), ...words(30)])[0], ""); // a breath of 0.9 s
+  assert.equal(play([...words(30), ...many(9, 0.002), ...words(30)], "short")[0], "end");
+  assert.deepEqual(play(many(300, 0.002)), ["nobody", 20]);
+  assert.deepEqual(play([...many(20, 0.002), 0.3, ...many(300, 0.002)]), ["nobody", 20]); // a door
+  assert.equal(play([...many(5, 0.02), ...words(60).map((x) => x + 0.02), ...many(60, 0.02)])[0], "end"); // a fan
+  assert.equal(play(words(600))[0], ""); // a minute without a pause
+});
+
+test("#63 an answer is read while it is written: every prefix gives the first pieces of the whole", () => {
+  const whole = "先說結論。**這樣可以。真的。** 版本 3.5 也行。\n\n| 甲 | 乙 |\n|---|---|\n| 一 | 二 |\n\n- 第一點，看 https://a.example/b?c=1 就好！\n```\nx = 1。\n```\n最後一句沒有句號";
+  const all = m.aloud(whole);
+  assert.ok(all.includes("表格在畫面上。") && all.includes("程式碼在畫面上。"));
+  let most = 0;
+  for (let i = 0; i <= whole.length; i++) {
+    const so = m.aloudSoFar(whole.slice(0, i));
+    assert.deepEqual(so, all.slice(0, so.length), whole.slice(0, i));
+    most = Math.max(most, so.length);
+  }
+  assert.equal(most, all.length - 1);
+  assert.deepEqual(m.aloudSoFar("好。那"), ["好。"]);
+});

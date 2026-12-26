@@ -16,6 +16,7 @@ at most one copy (docs/panel.md, invariant 4).
 from __future__ import annotations
 
 import base64
+import contextlib
 import json
 import os
 import re
@@ -46,6 +47,11 @@ SOUND_PIECE = 32_000
 FILES_EAR = "media-understanding"
 WARMING = ("TALK_SESSION_CAPACITY", "talk-catalog-warming")
 DRAIN_S = 15.0  # OpenClaw waits up to 5 s for last words
+MAX_ALOUD = 200  # characters: the page sends one breath at a time
+ALOUD_WAIT_S = 11.0  # the page then uses the phone's voice
+SPEAKERS = ("", "microsoft", "tts-local-cli")  # none that could cost money
+SOUNDS = (".mp3", ".ogg", ".opus", ".wav", ".webm")
+_VOICE = re.compile(r"zh-[A-Za-z]+-[A-Za-z]+Neural")
 HEAR_WAIT_S = 120.0  # a recognizer on this machine may take as long as the recording
 PHOTO_WAIT_S = 60.0  # the Gateway saves files before it answers
 MAX_SHOWN = 40_000  # characters of one message; longer ones say so
@@ -86,9 +92,11 @@ def check(cfg: SecretaryConfig) -> None:
         raise ValueError("panel_voice 要是 true 或 false")
     if not isinstance(cfg.panel_cards, bool):
         raise ValueError("panel_cards 要是 true 或 false")
+    if cfg.panel_speaker not in SPEAKERS:
+        raise ValueError(f"panel_speaker 要留空，或是 {'、'.join(SPEAKERS[1:])} 其中一個")
     if not cfg.panel_chat:
-        if cfg.panel_voice or cfg.panel_cards:
-            raise ValueError("panel_voice 和 panel_cards 要先打開 panel_chat")
+        if cfg.panel_voice or cfg.panel_cards or cfg.panel_speaker:
+            raise ValueError("panel_voice、panel_cards 和 panel_speaker 要先打開 panel_chat")
         return
     key = cfg.panel_chat_session
     found = _KEY.fullmatch(key) if isinstance(key, str) else None
@@ -603,6 +611,42 @@ def hear(cfg: SecretaryConfig, body: object) -> dict:
     if not text:
         raise ChatError("unheard")
     return {"text": text[:MAX_SEND]}
+
+
+def ready(cfg: SecretaryConfig, body: object = None) -> dict:
+    """The owner begins to speak: a second of silence makes a recognizer that has to load
+    something do it now, while they talk, and not after the last word."""
+    with contextlib.suppress(ChatError, GatewayError):
+        hear(cfg, {"sound": base64.b64encode(b"\xff" * 8000).decode()})
+    return {"ok": True}
+
+
+def aloud(cfg: SecretaryConfig, body: object) -> dict:
+    """One sentence as ``sound`` (base64 of a sound file), made by the voice that the owner
+    set and by no other: OpenClaw would go on to the next service it has a key for."""
+    text = body.get("text") if isinstance(body, dict) else None
+    name = body.get("voice") if isinstance(body, dict) else None
+    if not cfg.panel_speaker or not isinstance(text, str) or not 0 < len(text.strip()) <= MAX_ALOUD:
+        raise ChatError("bad")
+    asked = {"text": text, "provider": cfg.panel_speaker}  # naming it turns the others off
+    if cfg.panel_speaker == "microsoft":
+        if not isinstance(name, str) or not _VOICE.fullmatch(name):
+            raise ChatError("bad")
+        asked["voiceId"] = name
+    with _gateway(cfg, wait_s=ALOUD_WAIT_S) as gw:
+        try:
+            made = gw.call("tts.convert", asked)
+        except Refused:
+            raise ChatError("mute") from None
+    if made.get("provider") != cfg.panel_speaker:
+        raise ChatError("mute")
+    file = Path(str(made.get("audioPath")))
+    try:
+        if file.suffix not in SOUNDS or file.stat().st_size > MAX_ALL:
+            raise ChatError("mute")
+        return {"sound": base64.b64encode(file.read_bytes()).decode()}
+    except OSError:
+        raise ChatError("mute") from None
 
 
 def stop(cfg: SecretaryConfig, body: object = None) -> dict:

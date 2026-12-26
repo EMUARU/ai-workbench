@@ -1,14 +1,16 @@
 // Hearing answers is at the end. Saying instead of typing: the phone records, the laptop turns it into words (chat.hear).
 // The recording lives in this page's memory only, and only until its words are there.
 
-import { HEAR_MAX_S, HEAR_RATE, aloud, ulaw, voiceOf } from "./model.js";
+import { HEAR_MAX_S, HEAR_RATE, ulaw, voiceOf } from "./model.js";
 
 const QUIET = 0.01; // the loudest moment of a recording in which nobody spoke
 
 /** ``hear(sound)`` gives { why, text }. ``done(text, tapped)`` gets the words, and whether
  *  the owner ended the recording, not a call, the limit or a hidden page; ``failed(why)`` the
- *  reason when there are none, ``changed`` is called when something to show is different. */
-export function makeVoice({ hear, done, failed, changed }) {
+ *  reason when there are none, ``changed`` is called when something to show is different.
+ *  ``warm`` lets the laptop get ready while the owner speaks. While ``stays()``, the sound
+ *  system of the phone stays open: an iPhone opens it only in a tap. */
+export function makeVoice({ hear, warm, done, failed, changed, stays }) {
   let state = ""; // "" | "opening" | "on" | "hearing" | "kept": not heard yet, can be tried again
   let turn = 0; // goes up with every start and end: an older step must not go on
   let recorder = null;
@@ -35,20 +37,23 @@ export function makeVoice({ hear, done, failed, changed }) {
 
   function release() {
     mute();
+    if (stays()) return;
     context?.close().catch(() => {});
     context = null;
   }
 
-  async function start() {
+  /** ``listener``: ends the recording by itself (makeListener). */
+  async function start(listener = null) {
     if (state) return;
     const mine = ++turn;
     tapped = false;
     to("opening");
     try {
-      context = new AudioContext(); // in the tap itself, or iPhones keep it silent
+      context ??= new AudioContext(); // in the tap itself, or iPhones keep it silent
       const got = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
       if (mine !== turn) return got.getTracks().forEach((t) => t.stop());
       stream = got;
+      warm();
       const parts = [];
       const rec = (recorder = new MediaRecorder(stream));
       rec.addEventListener("dataavailable", (e) => e.data.size && parts.push(e.data));
@@ -62,7 +67,13 @@ export function makeVoice({ hear, done, failed, changed }) {
       ticker = setInterval(() => {
         meter.getFloatTimeDomainData(wave);
         level = Math.sqrt(wave.reduce((sum, x) => sum + x * x, 0) / wave.length);
-        if (Date.now() - begun >= HEAR_MAX_S * 1000) finish();
+        const heard = listener?.(level, Date.now()); // only in a conversation
+        if (heard === "nobody") {
+          cancel();
+          return failed("nobody");
+        }
+        if (heard) finish(true);
+        else if (Date.now() - begun >= HEAR_MAX_S * 1000) finish();
         else changed();
       }, 100);
       to("on");
@@ -137,7 +148,7 @@ export function makeVoice({ hear, done, failed, changed }) {
   }
 
   return {
-    start, leave, cancel, again: ask,
+    start, release: () => !state && release(), leave, cancel, again: ask,
     finish: () => finish(true),
     state: () => state,
     level: () => level,
@@ -151,23 +162,30 @@ const UNREAD = {
   stuck: "剛才沒唸出來，文字在聊天裡。",
 };
 
-/** Reads answers with the phone's own voice, one piece at a time. ``changed`` is called when
- *  it starts and ends, ``failed`` with what to tell the owner. */
-export function makeReader({ changed, failed }) {
+/** Reads answers one piece at a time: with ``fetched(text)`` (a sound from the laptop, or null)
+ *  while the laptop has a voice, else with the phone's own. ``changed`` is called when it starts
+ *  and ends, ``failed`` with what to tell the owner. */
+export function makeReader({ changed, failed, fetched }) {
   const mouth = window.speechSynthesis;
   mouth?.getVoices(); // asks for the list: some phones hand it over only a moment later
-  let todo = []; // pieces, the first one is being read
-  let now = null; // the utterance: some phones forget one that nobody holds, and never end it
+  let todo = []; // { text, sound }: the first one is being read
+  let now = null; // what is being read: an utterance (some phones forget one that nobody holds) or a sound
   let allowed = false; // phones let a page speak only once it was tapped
   let timer = 0;
   let looked = 0;
+  let laptop = false; // it has a voice
+  let rests = 0; // until when it is not asked, because it failed: one voice for the whole answer
+  let context = null;
+
+  const own = () => laptop && Date.now() >= rests;
 
   function hush() {
     clearTimeout(timer);
-    if (now) {
-      now = null; // first: what it reports from here on does not count
-      mouth.cancel();
-    }
+    if (!now) return;
+    const was = now;
+    now = null; // first: what it reports from here on does not count
+    if (was.stop) was.stop();
+    else if (was.text !== undefined) mouth.cancel();
   }
 
   function quiet() {
@@ -183,6 +201,14 @@ export function makeReader({ changed, failed }) {
     failed(UNREAD[why]);
   }
 
+  function over() {
+    clearTimeout(timer);
+    now = null;
+    todo.shift();
+    if (todo.length) next();
+    else changed();
+  }
+
   function say(text, voice, ended) {
     hush();
     const u = (now = new SpeechSynthesisUtterance(text));
@@ -194,21 +220,39 @@ export function makeReader({ changed, failed }) {
     return u;
   }
 
+  /** The next two are made ahead, so that there is no gap between sentences. */
+  const ahead = () => own() && allowed && todo.slice(0, 2).forEach((p) => (p.sound ??= fetched(p.text).then((data) => data && context.decodeAudioData(data)).catch(() => null)));
+
+  async function play(piece) {
+    ahead();
+    const mine = (now = {});
+    const sound = await piece.sound;
+    if (mine !== now) return;
+    if (!sound) {
+      rests = Date.now() + 60_000;
+      now = null;
+      return next(); // the same piece with the phone's voice
+    }
+    const from = context.createBufferSource();
+    mine.stop = () => from.stop();
+    from.buffer = sound;
+    from.connect(context.destination);
+    from.onended = () => mine === now && over();
+    from.start();
+    timer = setTimeout(() => fail("stuck"), 1000 * sound.duration + 5000);
+  }
+
   function next() {
     clearTimeout(timer);
     if (!todo.length || !allowed) return;
+    if (own()) return void play(todo[0]);
+    if (!mouth) return fail("none");
     const voices = mouth.getVoices();
     if (!voices.length && looked++ < 12) return void (timer = setTimeout(next, 250));
     const voice = voiceOf(voices);
     if (!voice) return fail("none");
-    const text = todo[0];
-    say(text, voice, () => {
-      clearTimeout(timer);
-      now = null;
-      todo.shift();
-      if (todo.length) next();
-      else changed();
-    });
+    const { text } = todo[0];
+    say(text, voice, over);
     // Not every phone tells when it could not speak, or when it is done.
     timer = setTimeout(() => fail("stuck"), 10_000 + 700 * text.length);
   }
@@ -218,26 +262,34 @@ export function makeReader({ changed, failed }) {
     reading: () => todo.length > 0,
     /** Something is to be read, but the phone wants a tap first. */
     waits: () => todo.length > 0 && !allowed,
-    read(text) {
+    able: () => laptop || Boolean(mouth && voiceOf(mouth.getVoices())),
+    /** Whether the laptop has a voice. */
+    voiced: (yes) => (laptop = yes),
+    read(pieces) {
       const first = !todo.length;
-      todo.push(...aloud(text));
-      if (!first || !todo.length) return;
+      todo.push(...pieces.map((text) => ({ text, sound: null })));
+      if (!first) return void ahead();
+      if (!todo.length) return;
       looked = 0;
-      if (!mouth) return fail("none");
+      if (!mouth && !own()) return fail("none");
       if (allowed) next();
       else failed(UNREAD.tap);
       changed();
     },
     /** Within a tap. An iPhone wants something spoken in it, so without words it is silence. */
     wake() {
-      if (!mouth || allowed) return;
-      const voice = voiceOf(mouth.getVoices());
-      if (!voice && !todo.length) return;
+      if (laptop) {
+        context ??= new AudioContext();
+        if (context.state === "suspended") context.resume().catch(() => {});
+      }
+      if (allowed || !(mouth || laptop)) return;
+      const voice = mouth && voiceOf(mouth.getVoices());
+      if (!voice && !laptop && !todo.length) return;
       allowed = true;
       if (todo.length) {
         next();
         setTimeout(changed); // later: the tapped button still has to know what it was
-      } else say(" ", voice, () => (now = null)).volume = 0;
+      } else if (voice) say(" ", voice, () => (now = null)).volume = 0;
     },
   };
 }

@@ -805,6 +805,91 @@ def test_voice_settings_that_cannot_work_are_said(cfg, change):
         chat.check(replace(cfg, **change))
 
 
+def test_the_recognizer_gets_ready_while_the_owner_speaks(ear, site):  # 63
+    res = site("/api/chat/ready", {})
+    assert res.status == 200
+    assert b"text" not in res.read()  # what it heard in the silence is nobody's
+    assert ear.heard == b"\xff" * 8000  # one second
+
+
+def test_getting_ready_never_stands_in_the_way(ear, site):  # 63
+    ear.answers["talk.session.create"] = {"error": {"code": "UNAVAILABLE", "message": "busy"}}
+    assert site("/api/chat/ready", {}).status == 200
+
+
+@pytest.fixture
+def speaker(gw, cfg, monkeypatch, tmp_path):
+    """OpenClaw has made a sound: ``speaker.made`` is its answer."""
+    monkeypatch.setattr(cfg, "panel_speaker", "microsoft")
+    file = tmp_path / "voice.mp3"
+    file.write_bytes(b"ID3 sound")
+    gw.made = {"audioPath": str(file), "provider": "microsoft"}
+    gw.answers["tts.convert"] = lambda _: gw.made
+    return gw
+
+
+LINE = {"text": "好，改好了。", "voice": "zh-TW-HsiaoChenNeural"}
+
+
+def test_a_sentence_becomes_a_sound_of_the_chosen_voice_only(speaker, site):  # 63
+    res = site("/api/chat/aloud", LINE)
+    assert res.status == 200
+    assert base64.b64decode(json.loads(res.read())["sound"]) == b"ID3 sound"
+    # Without the provider, OpenClaw goes on to services that cost money.
+    assert dict(speaker.calls)["tts.convert"] == {
+        "text": "好，改好了。",
+        "provider": "microsoft",
+        "voiceId": "zh-TW-HsiaoChenNeural",
+    }
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [{"text": ""}, {"text": "  "}, {"text": "長" * 201}, {"text": 1}, {"voice": None},
+     {"voice": "zh-TW-X'/><audio src=x>Neural"}, {"voice": "../../x"}],
+)  # fmt: skip
+def test_nothing_else_reaches_the_voice(speaker, site, bad):  # 63
+    assert site("/api/chat/aloud", LINE | bad).status == 409
+    assert speaker.calls == []
+
+
+def test_a_sound_of_another_service_or_another_kind_of_file_is_not_played(
+    speaker, site, tmp_path
+):  # 63
+    good = speaker.made
+    secret = tmp_path / "secret.json"
+    secret.write_text("x", encoding="utf-8")
+    for wrong in (
+        {"provider": "openai"},
+        {"audioPath": str(secret)},
+        {"audioPath": str(tmp_path / "gone.mp3")},
+        {"audioPath": None},
+    ):
+        speaker.made = good | wrong
+        res = site("/api/chat/aloud", LINE)
+        assert res.status != 200
+        assert json.loads(res.read()) == {"why": "mute"}
+
+
+def test_without_a_speaker_nothing_is_sent_anywhere(speaker, site, cfg, monkeypatch):  # 63
+    monkeypatch.setattr(cfg, "panel_speaker", "")
+    assert site("/api/chat/aloud", LINE).status == 409
+    assert speaker.calls == []
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"panel_speaker": "openai"},
+        {"panel_speaker": True},
+        {"panel_speaker": "microsoft", "panel_chat": False},
+    ],
+)
+def test_speaker_settings_that_cannot_work_are_said(cfg, change):  # 63
+    with pytest.raises(ValueError, match="panel_speaker"):
+        chat.check(replace(cfg, **change))
+
+
 def test_gateway_down_says_try_again_and_tells_nothing(gw, site):
     gw.close()
     res = site("/api/chat/send", msg())
