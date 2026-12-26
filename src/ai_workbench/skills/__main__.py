@@ -11,7 +11,11 @@ from pathlib import Path
 from .review import RISKS, Reviews
 from .scan import digest, scan
 
-DEFAULT_HOME = Path.home() / ".ai-workbench" / "skills"
+
+def _default_home() -> Path:
+    """Asked for only when needed: OpenClaw starts `policy` without the variables it reads."""
+    named = os.environ.get("AI_WORKBENCH_SKILLS")
+    return Path(named) if named else Path.home() / ".ai-workbench" / "skills"
 
 
 def _print_scan(folder: Path) -> None:
@@ -25,8 +29,7 @@ def main(argv: list[str] | None = None) -> int:
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="backslashreplace")
     parser = argparse.ArgumentParser(prog="python -m ai_workbench.skills")
-    home = os.environ.get("AI_WORKBENCH_SKILLS") or DEFAULT_HOME
-    parser.add_argument("--home", type=Path, default=Path(home), help="where the reviews are kept")
+    parser.add_argument("--home", type=Path, help="where the reviews are kept")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("policy", help="answer one OpenClaw install request on stdin")
     one = commands.add_parser("scan", help="show what to look at in a skill folder")
@@ -38,13 +41,17 @@ def main(argv: list[str] | None = None) -> int:
     yes.add_argument("--risk", required=True, choices=RISKS)
     yes.add_argument("--why", required=True, help="what it does, what the findings are for")
     yes.add_argument("--owner-said", default="", help="the owner's own words, for high risk")
+    put = commands.add_parser("install", help="put a skill that was read where OpenClaw finds it")
+    put.add_argument("folder", type=Path, help="the downloaded skill, with its SKILL.md")
+    put.add_argument("--to", type=Path, required=True, help="for instance <workspace>/skills")
+    put.add_argument("--name", default="", help="default: the name of the folder")
     look = commands.add_parser("check", help="find installed skills nobody read, or that changed")
     look.add_argument("roots", type=Path, nargs="+")
     look.add_argument("--move-out", action="store_true", help="put them with the files to read")
     ours = commands.add_parser("approve-bundled", help="record the skills OpenClaw ships")
     ours.add_argument("root", type=Path, help="the skills folder inside the openclaw package")
     args = parser.parse_args(argv)
-    reviews = Reviews(args.home)
+    reviews = Reviews(args.home or _default_home())
     if args.command == "policy":
         try:
             request = json.loads(sys.stdin.buffer.read(1_000_000))
@@ -67,6 +74,10 @@ def main(argv: list[str] | None = None) -> int:
                 sha=args.sha,
             )
             print(f"recorded: {row['name']} {row['sha256'][:12]} ({row['risk']} risk)")
+            return 0
+        if args.command == "install":
+            target, old = reviews.install(args.folder, args.to, args.name)
+            print(f"installed: {target}" + (f"; the older one is in {old}" if old else ""))
             return 0
         if args.command == "approve-bundled":
             print(f"recorded: {reviews.approve_bundled(args.root)} new or changed")
