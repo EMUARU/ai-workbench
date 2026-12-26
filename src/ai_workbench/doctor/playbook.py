@@ -109,8 +109,27 @@ def _launcher(ctx: Ctx) -> str:
     return path if path and Path(path).is_file() else ""
 
 
+def _ask_setup(ctx: Ctx) -> tuple[bool, str]:
+    """The setup program holds the Gateway and never runs two; it only has to be asked."""
+    file = Path(ctx.cfg.gateway_restart_file)
+    if (
+        ctx.state.restarts_within(ctx.sys.now(), timedelta(hours=1))
+        >= ctx.cfg.max_restarts_per_hour
+    ):
+        return False, "一小時內已重啟到上限，不再重啟"
+    ctx.state.record_restart(ctx.sys.now())
+    try:
+        file.touch()
+    except OSError as exc:
+        return False, f"沒辦法要求重啟：{type(exc).__name__}"
+    ctx.sys.sleep(10)  # until the old one is gone, "ready" could still be its answer
+    return wait_until_ready(ctx)
+
+
 def _start_if_absent(ctx: Ctx) -> tuple[bool, str]:
     """The only way doctor starts a Gateway: never next to an existing supervisor."""
+    if ctx.cfg.gateway_restart_file:
+        return _ask_setup(ctx)
     count = _supervisors(ctx)
     if count is None:
         return False, "無法確認是否已有 Gateway 在啟動，為免多開一份，這次不啟動"
@@ -134,6 +153,8 @@ def _start_if_absent(ctx: Ctx) -> tuple[bool, str]:
 
 
 def _restart_gateway(ctx: Ctx) -> tuple[bool, str]:
+    if ctx.cfg.gateway_restart_file:
+        return _ask_setup(ctx)
     if _launcher(ctx):
         stop = ctx.sys.run([ctx.cfg.openclaw, "gateway", "stop"], 900)
         if stop.rc == 0 and _supervisors(ctx) == 0:

@@ -1,7 +1,9 @@
 """Keep the background programs running, and start them again after a sign-in.
 
-One program holds the others: doctor, the secretary's watcher and the panel (and OpenClaw's
-Gateway where the system has no service for it). It holds a lock for life, so starting it
+One program holds the others: OpenClaw's Gateway, the secretary's watcher, doctor and the
+panel. OpenClaw's own Windows service is not used: it cannot start from a folder whose name
+the console's code page does not have, such as a Chinese name on an English Windows (seen in
+CI, 2026.12.10). It holds a lock for life, so starting it
 twice is harmless, and it stops when a file asks it to, which works the same everywhere.
 """
 
@@ -35,17 +37,14 @@ def _stop_file(at: Layout) -> Path:
     return at.state / "setup" / "stop"
 
 
-def programs(at: Layout, python: str, gateway_port: int = 0) -> dict[str, list[str]]:
-    out = {
+def programs(at: Layout, python: str) -> dict[str, list[str]]:
+    ours = {
         "secretary": ["ai_workbench.secretary", "--config", str(at.secretary_toml), "watch"],
         "doctor": ["ai_workbench.doctor", "watch", "--config", str(at.doctor_toml)],
         "panel": ["ai_workbench.panel", "--config", str(at.secretary_toml)],
     }
-    out = {name: [python, "-m", *args] for name, args in out.items()}
-    if gateway_port:
-        own = [str(at.openclaw), "gateway", "run", "--port", str(gateway_port)]
-        out = {"gateway": own} | out
-    return out
+    gateway = [str(at.node), str(at.openclaw_package / "openclaw.mjs"), "gateway", "run"]
+    return {"gateway": gateway} | {name: [python, "-m", *args] for name, args in ours.items()}
 
 
 @dataclass
@@ -69,6 +68,8 @@ class _Child:
                 stdout=out,
                 stderr=subprocess.STDOUT,
                 creationflags=_QUIET,
+                # we hold it: it must not hand itself over to a child that we do not know
+                env=os.environ | {"OPENCLAW_NO_RESPAWN": "1"},
                 preexec_fn=_die_with_parent if sys.platform == "linux" else None,  # noqa: PLW1509
             )
         self.started = time.monotonic()
@@ -87,6 +88,10 @@ class _Child:
             except OSError:
                 self.wait_s = min(self.wait_s * 2 or 5, 300)
                 self.again_at = now + self.wait_s
+
+    def restart(self) -> None:
+        self.stop()
+        self.proc, self.wait_s, self.again_at = None, 0.0, 0.0
 
     def stop(self) -> None:
         if self.proc is None or self.proc.poll() is not None:
@@ -144,7 +149,7 @@ def _die_with_parent() -> None:
     ctypes.CDLL(None).prctl(1, signal.SIGTERM)  # PR_SET_PDEATHSIG
 
 
-def serve(at: Layout, python: str, gateway_port: int = 0, poll_s: float = 1.0) -> bool:
+def serve(at: Layout, python: str, poll_s: float = 1.0) -> bool:
     """Run until asked to stop. False: another one is already running."""
     import signal
 
@@ -153,22 +158,25 @@ def serve(at: Layout, python: str, gateway_port: int = 0, poll_s: float = 1.0) -
 
     with contextlib.suppress(ValueError):  # not the main thread (tests)
         signal.signal(signal.SIGTERM, leave)
-    children = [
-        _Child(cmd, at.root / "logs" / f"{name}.log")
-        for name, cmd in programs(at, python, gateway_port).items()
-    ]
+    children = {
+        name: _Child(cmd, at.root / "logs" / f"{name}.log")
+        for name, cmd in programs(at, python).items()
+    }
     try:
         with locked(_lock(at), 1.0):
             _stop_file(at).unlink(missing_ok=True)
             try:
                 while not _stop_file(at).exists():
-                    for child in children:
+                    if at.restart_file.exists():
+                        at.restart_file.unlink(missing_ok=True)
+                        children["gateway"].restart()
+                    for child in children.values():
                         child.look()
                     time.sleep(poll_s)
             except KeyboardInterrupt:
                 pass
             finally:
-                for child in children:
+                for child in children.values():
                     child.stop()
                 _stop_file(at).unlink(missing_ok=True)
     except TimeoutError:
@@ -195,14 +203,13 @@ def stop(at: Layout, wait_s: float = 90.0) -> bool:
     return True
 
 
-def command(at: Layout, python: str, gateway_port: int = 0) -> list[str]:
+def command(at: Layout, python: str) -> list[str]:
     quiet = Path(python).with_name("pythonw.exe")
     exe = str(quiet) if WINDOWS and quiet.exists() else python
-    out = [exe, "-m", "ai_workbench.setup", "--root", str(at.root), "start"]
-    return [*out, "--gateway-port", str(gateway_port)] if gateway_port else out
+    return [exe, "-m", "ai_workbench.setup", "--root", str(at.root), "start"]
 
 
-def start(at: Layout, python: str, gateway_port: int = 0) -> None:
+def start(at: Layout, python: str) -> None:
     """Start it apart from this program, so that closing setup does not stop it."""
     if systemd() and _unit_file().is_file():
         _systemctl("restart", UNIT)
@@ -211,7 +218,7 @@ def start(at: Layout, python: str, gateway_port: int = 0) -> None:
     if WINDOWS:
         flags = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
     subprocess.Popen(  # noqa: S603 - our own program
-        command(at, python, gateway_port),
+        command(at, python),
         cwd=str(at.root),
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
@@ -238,6 +245,10 @@ def systemd() -> bool:
     except (OSError, subprocess.TimeoutExpired):
         return False
     return res.returncode == 0
+
+
+def can_autostart() -> bool:
+    return WINDOWS or systemd()
 
 
 def _systemctl(*args: str) -> bool:

@@ -1,0 +1,319 @@
+"""The setup page, for this computer's own browser only (docs/setup.md).
+
+Every start makes a new password. It is in the address the browser is opened with, after the
+``#``, so it is not sent or logged; the page sends it back in a header with each request.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import dataclasses
+import hmac
+import json
+import os
+import secrets
+import shutil
+import subprocess
+import sys
+import threading
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib import resources
+
+from ai_workbench import vendors
+from ai_workbench.doctor.checks import SIGN_IN_OK, _profiles, _state
+from ai_workbench.filelock import locked
+from ai_workbench.setup import answers, render, service, steps
+from ai_workbench.setup.layout import WINDOWS, Layout
+
+MAX_BODY = 20_000
+FILES = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/setup.css": ("setup.css", "text/css; charset=utf-8"),
+    "/setup.js": ("setup.js", "text/javascript; charset=utf-8"),
+}
+CSP = (
+    "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
+    "img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+)
+EARLY = ("space", "node", "openclaw")  # the same for everybody: done while the owner reads
+CONNECT_AFTER = "agents"  # a sign-in needs the profile and its agents
+
+
+class Work:
+    """One thing at a time in the background, and what the page shows about it."""
+
+    def __init__(self, at: Layout, python: str = sys.executable) -> None:
+        self.at, self.python = at, python
+        self.lock = threading.Lock()
+        self.state: dict[str, str] = {}  # step id -> doing | done
+        self.say = ""
+        self.error = ""
+        self.finished = False
+        self.busy = False
+        self.again: list[steps.Step] | None = None  # asked for while busy
+        self.signed: dict[str, str] = {}
+        self._looking = False
+
+    def begin(self, todo: list[steps.Step]) -> None:
+        with self.lock:
+            if self.busy:
+                self.again = todo
+                return
+            self.busy, self.error, self.finished = True, "", False
+        threading.Thread(target=self._run, args=(todo,), daemon=True).start()
+
+    def _run(self, todo: list[steps.Step]) -> None:
+        while True:
+            error = ""
+            try:
+                with locked(self.at.state / "setup" / "apply", 1.0):
+                    c = steps.Ctx(self.at, load(self.at), self._say, self.python)
+                    steps.apply(c, todo, self._report)
+            except steps.SetupError as exc:
+                error = str(exc)
+            except TimeoutError:
+                error = "另一個設定視窗正在安裝，請先等它做完"
+            except Exception as exc:  # noqa: BLE001 - the page has to say something
+                error = f"出了沒預料到的問題：{type(exc).__name__}：{exc}"
+            with self.lock:
+                self.say = ""
+                nxt, self.again = self.again, None
+                if nxt is None or error:
+                    self.busy, self.error = False, error
+                    self.finished = not error and len(todo) == len(steps.STEPS)
+                    return
+            todo = nxt
+
+    def _say(self, text: str) -> None:
+        self.say = text
+
+    def _report(self, step: steps.Step, state: str) -> None:
+        self.say = ""
+        self.state[step.id] = state
+
+    def look(self) -> None:
+        """Ask who is signed in, in the background: it takes seconds."""
+        with self.lock:
+            if self._looking:
+                return
+            self._looking = True
+
+        def run() -> None:
+            try:
+                a = load(self.at)
+                self.signed = {v: signed_in(self.at, v) for v in render.VENDORS if a[v]}
+            finally:
+                self._looking = False
+
+        threading.Thread(target=run, daemon=True).start()
+
+
+def answers_file(at: Layout):
+    return at.config / "answers.json"
+
+
+def load(at: Layout) -> dict:
+    return answers.load(answers_file(at))
+
+
+def prepare(at: Layout, given: dict) -> dict:
+    """The saved answers with ``given`` over them, complete, checked and saved again."""
+    a = answers.complete(load(at) | given)
+    a["port"] = a["port"] or steps.free_port()
+    answers.save(answers_file(at), a)
+    return a
+
+
+def signed_in(at: Layout, vendor: str) -> str:
+    """yes | no | unknown. No model is called."""
+    system = steps.RealSystem()
+    if vendor == "claude":
+        found = steps.claude(at)
+        if not found:
+            return "no"
+        v = vendors.resolve()["claude"]
+        res = system.run([found, *v.check[1:]], 60)
+        status = vendors._status(v, res.rc, res.out + res.err)
+        return {vendors.OK: "yes", vendors.FAILED: "no"}.get(status, "unknown")
+    if not at.openclaw_json.is_file():
+        return "no"
+    res = system.run([str(at.openclaw), "models", "status", "--json"], 150)
+    try:
+        data = json.loads(res.out[res.out.index("{") :])
+        mine = [p for p in _profiles(data) if p.get("provider") == render.VENDORS[vendor]]
+    except (ValueError, AttributeError, TypeError):
+        return "unknown"
+    return "yes" if any(_state(p) in SIGN_IN_OK for p in mine) else "no"
+
+
+def terminal(cmd: list[str]) -> bool:
+    """Open ``cmd`` in a window of its own; the vendors' sign-ins need one."""
+    if WINDOWS:
+        subprocess.Popen(cmd, creationflags=subprocess.CREATE_NEW_CONSOLE)  # noqa: S603
+        return True
+    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        return False
+    for name, flag in (("gnome-terminal", "--"), ("konsole", "-e"), ("xterm", "-e")):
+        if exe := shutil.which(name):
+            subprocess.Popen([exe, flag, *cmd])  # noqa: S603
+            return True
+    return False
+
+
+def make(at: Layout, port: int = 0, work: Work | None = None) -> tuple[ThreadingHTTPServer, str]:
+    """The server, not running yet, and its password."""
+    word = secrets.token_urlsafe(24)
+    work = work or Work(at)
+
+    class Handler(BaseHTTPRequestHandler):
+        server_version, sys_version = "setup", ""
+
+        def _send(self, status: HTTPStatus, body: bytes, kind: str) -> None:
+            self.send_response(status)
+            for name, value in (
+                ("Content-Type", kind),
+                ("Content-Length", str(len(body))),
+                ("Cache-Control", "no-store"),
+                ("Content-Security-Policy", CSP),
+                ("X-Content-Type-Options", "nosniff"),
+                ("Referrer-Policy", "no-referrer"),
+                ("Cross-Origin-Resource-Policy", "same-origin"),
+            ):
+                self.send_header(name, value)
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
+
+        def _json(self, data: object, status: HTTPStatus = HTTPStatus.OK) -> None:
+            body = json.dumps(data, ensure_ascii=False).encode()
+            self._send(status, body, "application/json; charset=utf-8")
+
+        def _here(self) -> bool:
+            """Asked for by this computer's name, not by another site's that points here."""
+            at_port = self.server.server_address[1]
+            return self.headers.get("Host") in (f"127.0.0.1:{at_port}", f"localhost:{at_port}")
+
+        def _ours(self) -> bool:
+            sent = self.headers.get("X-Setup") or ""
+            return self._here() and hmac.compare_digest(sent.encode(), word.encode())
+
+        def do_GET(self) -> None:  # noqa: N802
+            if self._here() and self.path in FILES:
+                name, kind = FILES[self.path]
+                body = resources.files("ai_workbench.setup").joinpath("page", name).read_bytes()
+                self._send(HTTPStatus.OK, body, kind)
+            elif not self._ours():
+                self._json({"error": "請從設定程式打開這一頁"}, HTTPStatus.FORBIDDEN)
+            elif self.path == "/api/state":
+                self._json(state(at, work))
+            else:
+                self._json({"error": "沒有這一頁"}, HTTPStatus.NOT_FOUND)
+
+        def do_POST(self) -> None:  # noqa: N802
+            if not self._ours():
+                self._json({"error": "請從設定程式打開這一頁"}, HTTPStatus.FORBIDDEN)
+                return
+            try:
+                size = int(self.headers.get("Content-Length") or 0)
+                if not 0 <= size <= MAX_BODY:
+                    raise ValueError
+                data = json.loads(self.rfile.read(size) or b"{}")
+                if not isinstance(data, dict):
+                    raise ValueError
+            except ValueError:
+                self._json({"error": "看不懂"}, HTTPStatus.BAD_REQUEST)
+                return
+            if self.path == "/api/apply":
+                self._apply(data)
+            elif self.path == "/api/connect":
+                self._connect(data.get("vendor"))
+            elif self.path == "/api/look":
+                work.look()
+                self._json({})
+            elif self.path == "/api/close":
+                self._json({"busy": work.busy})
+                if not work.busy:
+                    threading.Thread(target=self.server.shutdown, daemon=True).start()
+            else:
+                self._json({"error": "沒有這一頁"}, HTTPStatus.NOT_FOUND)
+
+        def _apply(self, given: dict) -> None:
+            asked = {k: v for k, v in given.items() if k in answers.BY_ID}
+            merged = load(at) | asked
+            if bad := answers.problems(merged):
+                self._json({"problems": bad}, HTTPStatus.UNPROCESSABLE_ENTITY)
+                return
+            prepare(at, asked)
+            work.begin(steps.STEPS)
+            self._json({})
+
+        def _connect(self, vendor: object) -> None:
+            if vendor not in render.VENDORS:
+                self._json({"error": "沒有這一家"}, HTTPStatus.BAD_REQUEST)
+                return
+            cmd = [console_python(), "-m", "ai_workbench.setup", "--root", str(at.root)]
+            cmd += ["connect", str(vendor)]
+            opened = terminal(cmd)
+            shown = subprocess.list2cmdline(cmd) if WINDOWS else " ".join(map(steps._sh, cmd))
+            self._json({"opened": opened, "command": shown})
+
+        def log_message(self, *_: object) -> None:
+            pass
+
+    srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    srv.daemon_threads = True
+    return srv, word
+
+
+def console_python() -> str:
+    """The setup page itself runs without a window; a sign-in needs the Python with one."""
+    exe = sys.executable
+    return exe[: -len("pythonw.exe")] + "python.exe" if exe.lower().endswith("pythonw.exe") else exe
+
+
+def state(at: Layout, work: Work) -> dict:
+    a = load(at)
+    c = steps.Ctx(at, a, python=work.python)
+    topic = f"https://ntfy.sh/{a['ntfy_topic']}" if a["push"] and a["ntfy_topic"] else ""
+    return {
+        "groups": answers.GROUPS,
+        "questions": [dataclasses.asdict(q) for q in answers.QUESTIONS if q.ready],
+        "suggested": render.VERSIONS["models"],
+        "answers": {k: v for k, v in a.items() if k in answers.BY_ID},
+        "saved": answers_file(at).is_file(),
+        "steps": [
+            {"id": s.id, "title": s.title, "state": work.state.get(s.id, "")}
+            for s in steps.STEPS
+            if s.needed(c)
+        ],
+        "say": work.say,
+        "busy": work.busy,
+        "error": work.error,
+        "installed": work.finished or c.applied().get("running") is not None,
+        "can_connect": c.applied().get("openclaw") is not None and not _changing(work),
+        "signed": work.signed,
+        "panel": "http://localhost:8765/",
+        "topic": topic,
+        "folder": str(at.root),
+    }
+
+
+def _changing(work: Work) -> bool:
+    """Whether OpenClaw's own programs or settings are being written right now."""
+    ids = [s.id for s in steps.STEPS]
+    doing = [i for i, now in work.state.items() if now == "doing"]
+    return work.busy and any(ids.index(i) <= ids.index(CONNECT_AFTER) for i in doing)
+
+
+def wizard(at: Layout, open_page) -> None:
+    os.environ.update(steps.environment(at))
+    work = Work(at)
+    srv, word = make(at, work=work)
+    if service.running(at):
+        work.look()
+    work.begin([s for s in steps.STEPS if s.id in EARLY])
+    open_page(f"http://127.0.0.1:{srv.server_port}/#{word}")
+    with contextlib.suppress(KeyboardInterrupt):
+        srv.serve_forever()
+    srv.server_close()

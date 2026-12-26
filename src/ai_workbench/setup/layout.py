@@ -80,6 +80,11 @@ class Layout:
         return self.root / "state"
 
     @property
+    def restart_file(self) -> Path:
+        """Touched by doctor: start the Gateway again."""
+        return self.state / "setup" / "restart-gateway"
+
+    @property
     def secretary_toml(self) -> Path:
         return self.config / "secretary.toml"
 

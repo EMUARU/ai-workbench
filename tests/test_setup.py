@@ -2,6 +2,7 @@
 the real programs is scripts/e2e_setup.py (.github/workflows/installer.yml)."""
 
 import hashlib
+import http.client
 import http.server
 import json
 import threading
@@ -13,13 +14,16 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from ai_workbench.doctor import playbook
+from ai_workbench.doctor.config import DoctorConfig
 from ai_workbench.doctor.config import load_config as load_doctor
+from ai_workbench.doctor.state import DoctorState
 from ai_workbench.router.dispatch import load_config as load_router
 from ai_workbench.scopes.audit import audit
 from ai_workbench.secretary import persona
 from ai_workbench.secretary.config import load_config as load_secretary
 from ai_workbench.setup import __main__ as cli
-from ai_workbench.setup import answers, render, service, steps, tomledit
+from ai_workbench.setup import answers, render, server, service, steps, tomledit
 from ai_workbench.setup.layout import Layout
 
 BOTH = {"chatgpt": True, "claude": True, "timezone": "Asia/Taipei"}
@@ -359,7 +363,7 @@ def test_one_supervisor_restarts_what_died_and_stops_on_request(tmp_path, monkey
     import sys
 
     monkeypatch.setattr(service, "programs", lambda *a: {"dies": [sys.executable, "-c", code]})
-    t = threading.Thread(target=service.serve, args=(at, sys.executable, 0, 0.05))
+    t = threading.Thread(target=service.serve, args=(at, sys.executable, 0.05))
     t.start()
     end = time.monotonic() + 20
     while not (starts.exists() and service.running(at)) and time.monotonic() < end:
@@ -380,7 +384,122 @@ def test_a_unit_file_keeps_strange_names_together(tmp_path):
 
 def test_answers_survive_and_the_port_is_kept(tmp_path):
     at = Layout(tmp_path)
-    first = cli.prepare(at, BOTH)
+    first = server.prepare(at, BOTH)
     assert first["port"] >= steps.FIRST_PORT
-    assert cli.prepare(at, {"quiet_end": "07:00"}) == first | {"quiet_end": "07:00"}
-    assert json.loads(cli.answers_file(at).read_text("utf-8"))["claude"] is True
+    assert server.prepare(at, {"quiet_end": "07:00"}) == first | {"quiet_end": "07:00"}
+    assert json.loads(server.answers_file(at).read_text("utf-8"))["claude"] is True
+
+
+def test_doctor_asks_for_a_new_gateway(tmp_path, monkeypatch):
+    import sys
+
+    at, pids = Layout(tmp_path), tmp_path / "pids"
+    code = f"import os,time; open({str(pids)!r}, 'a').write(f'{{os.getpid()}} '); time.sleep(60)"
+    monkeypatch.setattr(service, "programs", lambda *a: {"gateway": [sys.executable, "-c", code]})
+    t = threading.Thread(target=service.serve, args=(at, sys.executable, 0.05))
+    t.start()
+    end = time.monotonic() + 20
+
+    def seen(n):
+        while time.monotonic() < end:
+            if pids.exists() and len(pids.read_text().split()) == n:
+                return True
+            time.sleep(0.05)
+        return False
+
+    assert seen(1)
+    cfg = DoctorConfig(gateway_restart_file=str(at.restart_file))
+
+    class Clock(steps.RealSystem):
+        def sleep(self, seconds):
+            assert seen(2)
+
+    monkeypatch.setattr(playbook, "gateway_ready", lambda *a: True)
+    ok, _ = playbook.RESTART.run(playbook.Ctx(Clock(), cfg, DoctorState()))
+    assert ok and service.stop(at, 10)
+    t.join(10)
+
+
+# --- the page -----------------------------------------------------------------------------
+
+
+@pytest.fixture
+def page(tmp_path, monkeypatch):
+    began = []
+    work = server.Work(Layout(tmp_path / "root"))
+    monkeypatch.setattr(work, "begin", began.append)
+    srv, word = server.make(work.at, work=work)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    def ask(path, body=None, **headers):
+        head = {"X-Setup": word} | {k.replace("_", "-"): v for k, v in headers.items()}
+        conn = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=10)
+        data = None if body is None else json.dumps(body)
+        conn.request("GET" if body is None else "POST", path, data, head)
+        res = conn.getresponse()
+        text = res.read().decode()
+        return res.status, json.loads(text) if path.startswith("/api") else text
+
+    yield ask, work, began
+    srv.shutdown()
+    srv.server_close()
+
+
+def test_only_the_page_we_opened_may_ask(page):
+    ask, work, began = page
+    for bad in ({"X_Setup": ""}, {"X_Setup": "guess"}, {"X_Setup": "é"}, {"Host": "evil.example"}):
+        assert ask("/api/state", **bad)[0] == 403
+        assert ask("/api/apply", BOTH, **bad)[0] == 403
+        assert ask("/api/connect", {"vendor": "claude"}, **bad)[0] == 403
+    assert began == [] and not server.answers_file(work.at).exists()
+    assert ask("/", X_Setup="")[0] == 200  # the page itself holds nothing
+    assert ask("/", Host="evil.example")[0] == 403
+    assert ask("/../steps.py")[0] == 404
+
+
+def test_the_page_saves_good_answers_and_names_bad_ones(page):
+    ask, work, began = page
+    status, data = ask("/api/apply", BOTH | {"chatgpt": False, "claude": False})
+    assert status == 422 and "至少選一家" in data["problems"]["chatgpt"] and began == []
+    assert ask("/api/apply", BOTH | {"quiet_end": "07:30", "ntfy_topic": "mine"})[0] == 200
+    assert began == [steps.STEPS]
+    saved = server.load(work.at)
+    assert saved["quiet_end"] == "07:30" and saved["ntfy_topic"] == ""
+    state = ask("/api/state")[1]
+    assert state["saved"] and not state["installed"] and not state["can_connect"]
+    assert "phone" not in [q["id"] for q in state["questions"]]
+    assert "token" not in json.dumps(state)
+
+
+def test_a_sign_in_opens_the_official_command_in_a_window(page, monkeypatch):
+    ask, work, _ = page
+    opened = []
+    monkeypatch.setattr(server, "terminal", lambda cmd: opened.append(cmd) or False)
+    assert ask("/api/connect", {"vendor": "claude; rm"})[0] == 400
+    data = ask("/api/connect", {"vendor": "claude"})[1]
+    assert opened[0][-2:] == ["connect", "claude"] and str(work.at.root) in opened[0]
+    assert data["opened"] is False and "connect" in data["command"]
+
+
+def test_an_error_is_shown_and_can_be_tried_again(tmp_path):
+    works = []
+
+    def do(c):
+        if not works:
+            works.append(1)
+            raise steps.SetupError("沒有網路")
+        works.append(2)
+
+    step = steps.Step("space", "x", lambda c: len(works) > 1, do)
+    work = server.Work(Layout(tmp_path))
+
+    def run():
+        work.begin([step])
+        end = time.monotonic() + 10
+        while work.busy and time.monotonic() < end:
+            time.sleep(0.02)
+
+    run()
+    assert work.error == "沒有網路"
+    run()
+    assert work.error == "" and work.state == {"space": "done"}

@@ -43,6 +43,7 @@ class Question:
     choices: tuple[tuple[str, str], ...] = ()
     needs: str = ""  # shown only while this other answer is on
     advanced: bool = False
+    ready: bool = True  # False: settings know it, but the page cannot set it up yet
 
 
 QUESTIONS = (
@@ -74,16 +75,18 @@ QUESTIONS = (
              "每段對話開頭最多 1,500 字，之後每則訊息最多多 600 字"),
     Question("cards", "memory", "每件事一張卡片", True, "講某件事時只帶那件事的紀錄，比較省額度"),
     Question("phone", "phone", "在手機上用", False, "用 Tailscale 連回這台電腦，別人連不到",
-             "電腦和手機各裝一個免費的 App"),
+             "電腦和手機各裝一個免費的 App", ready=False),
     Question("push", "phone", "推播到手機", False, "只送短標題，內容留在這台電腦",
              "手機裝免費的 ntfy App"),
     Question("reports", "proactive", "晨報、晚間收尾、週回顧", False, "",
              "每天用 2 次模型回合，週日 3 次"),
     Question("backup", "more", "每天備份在這台電腦", True, "留 14 天"),
-    Question("github", "more", "提醒 GitHub 上等你的事", False, "", "要登入 GitHub（gh）"),
-    Question("github_login", "more", "GitHub 帳號", "", kind="text", needs="github"),
+    Question("github", "more", "提醒 GitHub 上等你的事", False,
+             cost="要登入 GitHub（gh）", ready=False),
+    Question("github_login", "more", "GitHub 帳號", "", kind="text", needs="github",
+             ready=False),
     Question("github_repos", "more", "要看哪些 repo", [], "例如 me/project", kind="list",
-             needs="github"),
+             needs="github", ready=False),
 )  # fmt: skip
 BY_ID = {q.id: q for q in QUESTIONS}
 # Learnt during setup, never asked: the phone's address and the push topic.

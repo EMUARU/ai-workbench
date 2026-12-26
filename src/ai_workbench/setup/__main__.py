@@ -1,5 +1,6 @@
 """``python -m ai_workbench.setup``: install, change and remove (docs/setup.md).
 
+    wizard [--no-browser]    the setup page in the browser
 apply [--answers FILE]   do everything that is not done yet; FILE: {"claude": true, ...}
 questions                every question with its default, as JSON
 connect chatgpt|claude   the vendor's own sign-in, in this window
@@ -15,24 +16,13 @@ import json
 import os
 import subprocess
 import sys
+import webbrowser
 from pathlib import Path
 
 from ai_workbench import vendors
 from ai_workbench.filelock import locked
-from ai_workbench.setup import answers, service, steps
+from ai_workbench.setup import answers, server, service, steps
 from ai_workbench.setup.layout import Layout, default_root
-
-
-def answers_file(at: Layout) -> Path:
-    return at.config / "answers.json"
-
-
-def prepare(at: Layout, given: dict) -> dict:
-    """The saved answers with ``given`` over them, complete, checked and saved again."""
-    a = answers.complete(answers.load(answers_file(at)) | given)
-    a["port"] = a["port"] or steps.free_port()
-    answers.save(answers_file(at), a)
-    return a
 
 
 def _apply(at: Layout, given: dict) -> int:
@@ -40,7 +30,9 @@ def _apply(at: Layout, given: dict) -> int:
         print(f"{'✓' if state == 'done' else '…'} {step.title}", flush=True)
 
     with locked(at.state / "setup" / "apply", 1.0):
-        c = steps.Ctx(at, prepare(at, given), say=lambda text: print(f"  {text}", flush=True))
+        c = steps.Ctx(
+            at, server.prepare(at, given), say=lambda text: print(f"  {text}", flush=True)
+        )
         worked = steps.apply(c, report=report)
     print(f"完成，這次做了 {worked} 步")
     return 0
@@ -53,20 +45,19 @@ def _connect(at: Layout, vendor: str) -> int:
         cmd[0] = str(at.openclaw)
     elif found := steps.claude(at):
         cmd[0] = found
-    return subprocess.call(cmd)  # noqa: S603 - the vendor's own command
+    print("接下來是官方的登入。瀏覽器會打開，照畫面做完再回來。\n", flush=True)
+    code = subprocess.call(cmd)  # noqa: S603 - the vendor's own command
+    if code and sys.stdin and sys.stdin.isatty():  # otherwise the window is gone with the reason
+        input("\n沒有登入成功。看完上面的訊息後按 Enter 關閉，回設定頁再按一次「登入」。")
+    return code
 
 
 def _remove(at: Layout) -> int:
     os.environ.update(steps.environment(at))
     service.clear_autostart()
     stopped = service.stop(at)
-    c = steps.Ctx(at, {})
-    if at.openclaw.exists() and (service.WINDOWS or service.systemd()):
-        c.system.run([str(at.openclaw), "gateway", "uninstall"], 300)
     if stopped:
-        done = c.applied()
-        done.pop("running", None)
-        answers.write(c.applied_file, json.dumps(done, ensure_ascii=False))
+        steps.Ctx(at, {}).forget("running")
     print(f"已經停下來，也不會再自動啟動。你的設定、紀錄和記憶還在：{at.root}")
     return 0 if stopped else 1
 
@@ -84,8 +75,9 @@ def main(argv: list[str] | None = None) -> int:
     sub = p.add_subparsers(dest="command", required=True)
     sub.add_parser("apply").add_argument("--answers", type=Path)
     sub.add_parser("questions")
+    sub.add_parser("wizard").add_argument("--no-browser", action="store_true")
     sub.add_parser("connect").add_argument("vendor", choices=["chatgpt", "claude"])
-    sub.add_parser("start").add_argument("--gateway-port", type=int, default=0)
+    sub.add_parser("start")
     sub.add_parser("stop")
     sub.add_parser("remove")
     args = p.parse_args(argv)
@@ -100,12 +92,16 @@ def main(argv: list[str] | None = None) -> int:
             rows = [dataclasses.asdict(q) for q in answers.QUESTIONS]
             print(json.dumps(rows, ensure_ascii=False, indent=1))
             return 0
+        if args.command == "wizard":
+            see = print if args.no_browser else webbrowser.open
+            server.wizard(at, see)
+            return 0
         if args.command == "connect":
             return _connect(at, args.vendor)
         if args.command == "start":
             os.environ.update(steps.environment(at))
             keep = service.end_together()  # noqa: F841
-            return 0 if service.serve(at, sys.executable, args.gateway_port) else 1
+            return 0 if service.serve(at, sys.executable) else 1
         if args.command == "stop":
             return 0 if service.stop(at) else 1
         return _remove(at)

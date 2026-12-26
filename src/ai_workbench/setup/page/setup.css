@@ -1,0 +1,82 @@
+:root {
+  color-scheme: light dark;
+  --bg: #fbf6f1; --card: #ffffff; --ink: #3b2f2a; --sub: #75655d; --track: #efe4db;
+  --good: #4f7d3d; --me: #9a5c3c; --me-ink: #ffffff; --warn: #a8432a;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1d1917; --card: #2a2421; --ink: #f1e8e1; --sub: #b9a99f; --track: #40372f;
+    --good: #a5cf92; --me: #e0a584; --me-ink: #2a1a11; --warn: #f0997f;
+  }
+}
+* { box-sizing: border-box; min-width: 0; }
+[hidden] { display: none !important; }
+html { background: var(--bg); }
+body {
+  margin: 0 auto; max-width: 640px; padding: 32px 20px 120px; background: var(--bg); color: var(--ink);
+  font: 16px/1.6 "PingFang TC", "Noto Sans TC", "Noto Sans CJK TC", "Microsoft JhengHei", system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}
+h1, h2, p, ol { margin: 0; padding: 0; }
+h1 { font-size: 1.75rem; line-height: 1.25; font-weight: 600; }
+h2 { font-size: 1.0625rem; font-weight: 600; margin: 0 4px 8px; }
+.pad h2 { margin-inline: 0; }
+#lead { margin-top: 6px; color: var(--sub); }
+.small, .help { font-size: .875rem; color: var(--sub); }
+section, fieldset { margin: 28px 0 0; padding: 0; border: 0; }
+section > .small { margin: 0 4px 8px; }
+legend { font-weight: 600; font-size: 1.0625rem; padding: 0 4px 8px; }
+.card { background: var(--card); border-radius: 18px; list-style: none; }
+.pad { padding: 18px; }
+.pad p { margin-bottom: 12px; }
+.row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 16px; align-items: center; padding: 14px 16px; }
+.row + .row { border-top: 1px solid var(--track); }
+.row .text { display: block; }
+.row .text b { display: block; font-weight: 500; }
+.row .help { display: block; }
+.cost { color: var(--me); }
+.bad { grid-column: 1 / -1; color: var(--warn); font-size: .875rem; }
+.bad:empty { display: none; }
+input[type="text"], input[type="time"], select {
+  font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--sub); border-radius: 10px;
+  min-height: 44px; padding: 6px 12px; width: 220px; max-width: 100%;
+}
+input[type="checkbox"] {
+  appearance: none; width: 50px; height: 30px; margin: 7px 0; border-radius: 15px; background: var(--sub);
+  position: relative; cursor: pointer; transition: background .15s;
+}
+input[type="checkbox"]::before {
+  content: ""; position: absolute; inset: 3px auto 3px 3px; width: 24px; border-radius: 50%; background: var(--card);
+  transition: transform .15s;
+}
+input[type="checkbox"]:checked { background: var(--good); }
+input[type="checkbox"]:checked::before { transform: translateX(20px); }
+:focus-visible { outline: 3px solid var(--me); outline-offset: 2px; }
+details { margin-top: 0; border-top: 1px solid var(--track); }
+summary { padding: 12px 16px; color: var(--sub); cursor: pointer; font-size: .9375rem; }
+.act {
+  font: inherit; font-weight: 500; min-height: 44px; padding: 8px 22px; border: 0; border-radius: 22px; cursor: pointer;
+  background: var(--track); color: var(--ink); display: inline-flex; align-items: center; text-decoration: none;
+}
+.act.main { background: var(--me); color: var(--me-ink); }
+.act:disabled { opacity: .55; cursor: default; }
+#notice { margin-top: 20px; padding: 12px 16px; border-radius: 14px; background: var(--card); color: var(--warn); }
+#steps li { display: flex; gap: 12px; padding: 9px 16px; color: var(--sub); }
+#steps li::before { content: "○"; width: 1.2em; flex: none; text-align: center; }
+#steps li.doing { color: var(--ink); font-weight: 500; }
+#steps li.doing::before { content: "●"; color: var(--me); animation: beat 1.2s ease-in-out infinite; }
+#steps li.done { color: var(--ink); }
+#steps li.done::before { content: "✓"; color: var(--good); }
+#steps li span { margin-inline-start: auto; font-weight: 400; font-size: .875rem; color: var(--sub); text-align: end; }
+@keyframes beat { 50% { opacity: .35; } }
+.yes { color: var(--good); font-weight: 500; }
+code { font-family: ui-monospace, Consolas, monospace; font-size: .875rem; user-select: all; }
+footer {
+  position: fixed; inset: auto 0 0; padding: 12px 20px; background: var(--bg); border-top: 1px solid var(--track);
+  display: flex; gap: 16px; align-items: center; justify-content: center;
+}
+@media (max-width: 520px) {
+  .row:has(input[type="text"]), .row:has(select) { grid-template-columns: minmax(0, 1fr); }
+  input[type="text"], select { width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

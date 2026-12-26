@@ -35,6 +35,9 @@ class DoctorConfig:
     # OpenClaw's hidden Startup script ("OpenClaw Gateway.vbs"). Empty: use the CLI, which
     # starts a supervisor without a console, so every Gateway it spawns opens a window.
     gateway_launcher: str = ""
+    # The setup program runs the Gateway itself (docs/setup.md): touching this file asks it to
+    # start the Gateway again. Empty: OpenClaw's own service or launcher does it.
+    gateway_restart_file: str = ""
     max_restarts_per_hour: int = 3
     degraded_before_restart: int = 2
     # openclaw doctor --fix stops the Gateway and on the laptop never finished (2026-12-11:
@@ -91,6 +94,7 @@ _SECTIONS = {
         "startup_grace_s",
         "boot_grace_s",
         "gateway_launcher",
+        "gateway_restart_file",
         "max_restarts_per_hour",
         "degraded_before_restart",
         "allow_doctor_fix",

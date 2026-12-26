@@ -175,8 +175,6 @@ def _halt(c: Ctx) -> None:
     c.forget("running")
     if not service.stop(c.at):
         raise SetupError("舊的背景程式關不掉，請重新開機後再試")
-    if not _own_gateway(c):
-        c.system.run([str(c.at.openclaw), "gateway", "stop"], 180)
 
 
 def _discard(folder: Path) -> None:
@@ -517,35 +515,25 @@ def _running_as(c: Ctx) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-def _own_gateway(c: Ctx) -> int:
-    """The port when our own program has to run the Gateway: Linux without user services."""
-    return 0 if WINDOWS or service.systemd() else c.a["port"]
-
-
 def _start_done(c: Ctx) -> bool:
     return (
         c.applied().get("running") == _running_as(c)
         and service.running(c.at)
         and ready(c)
-        and (_own_gateway(c) > 0 or service.autostarts(c.at, c.python))
+        and (service.autostarts(c.at, c.python) or not service.can_autostart())
     )
 
 
 def _start(c: Ctx) -> None:
-    now, own = _running_as(c), _own_gateway(c)
+    now = _running_as(c)
     if not service.stop(c.at):
         raise SetupError("舊的背景程式關不掉，請重新開機後再試")
-    if not own:
-        c.openclaw(
-            *("gateway", "install", "--force", "--port", str(c.a["port"])),
-            *("--wrapper", str(c.at.openclaw)),
-            what="讓 OpenClaw 自動啟動",
-        )
+    if service.can_autostart():
         try:
             service.set_autostart(c.at, c.python)
         except OSError as exc:
             raise SetupError(f"沒辦法設定自動啟動：{exc}") from None
-    service.start(c.at, c.python, own)
+    service.start(c.at, c.python)
     c.say("第一次啟動要一兩分鐘")
     end = time.monotonic() + START_S
     while not (ready(c) and service.running(c.at)):

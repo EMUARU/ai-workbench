@@ -92,7 +92,10 @@ def doctor(a: dict, at: Layout) -> dict:
             "skills_home": str(at.skill_reviews),
             "setup_app": APP_NAME,
         },
-        "gateway": {"gateway_url": f"http://127.0.0.1:{a['port']}"},
+        "gateway": {
+            "gateway_url": f"http://127.0.0.1:{a['port']}",
+            "gateway_restart_file": str(at.restart_file),
+        },
         "checks": {
             "check_tailscale": bool(a["phone"] and a["tailscale_login"]),
             "check_gh": a["github"],
