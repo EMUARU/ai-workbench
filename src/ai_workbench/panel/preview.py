@@ -162,6 +162,7 @@ def sample_talk(now: datetime) -> dict:
         return none | {"id": f"s{n}", "who": who, "text": text, "at": at}
 
     none = {"waiting": [], "more": False, "busy": False, "run": "", "saying": ""}
+    compared = {"file": "", "name": "民宿比較.xlsx", "size": 18_400, "image": False}
     trip = {"card": "C0101-4", "title": "挑一間能帶貓的民宿", "space": "S1"}
     bills = {"card": "C0101-2", "title": "整理發票", "space": ""}
     return none | {
@@ -205,7 +206,8 @@ def sample_talk(now: datetime) -> dict:
                         12,
                         "剩兩間：\n\n- **山腳那間**：8 分鐘\n- **河邊那間**：便宜，但要轉車\n\n"
                         "我建議山腳那間。",
-                    ),
+                    )
+                    | {"given": [compared]},
                 ],
             },
         ],
@@ -221,7 +223,7 @@ def page(now: datetime) -> str:
     in place of the server, moving its times so that they stay near the viewer's now."""
     icon = base64.b64encode((STATIC / "icon.svg").read_bytes()).decode()
     model = re.sub(r"^export ", "", _read("model.js"), flags=re.M)
-    parts = ("photos.js", "voice.js", "find.js", "kept.js", "chat.js", "app.js")
+    parts = ("photos.js", "voice.js", "files.js", "find.js", "kept.js", "chat.js", "app.js")
     code = "".join(_read(name) for name in parts)
     code = re.sub(r"^export ", "", re.sub(r"^import [^;]*;\n", "", code, flags=re.M), flags=re.M)
     talk = json.dumps(sample_talk(now), ensure_ascii=False).replace("<", "\\u003c")

@@ -254,6 +254,10 @@ legend { padding: 0; margin-bottom: 8px; font-weight: 600; }
 .files { display: flex; flex-wrap: wrap; gap: 6px; }
 .files:empty { display: none; }
 .file { display: inline-block; max-width: 100%; padding: 8px 12px; border-radius: 12px; background: var(--track); color: var(--ink); font-size: .875rem; overflow-wrap: anywhere; }
+a.file { min-height: 44px; display: inline-flex; align-items: center; color: var(--me); font-weight: 600; text-decoration: none; }
+.picture { padding: 0; border-radius: 14px; }
+.picture img { display: block; width: auto; max-width: 100%; min-width: 72px; min-height: 72px; max-height: 260px; object-fit: contain; border-radius: 14px; background: var(--track); }
+.found .files { padding: 0 16px 12px; }
 #shots .file { max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: var(--card); box-shadow: 0 0 0 1.5px var(--track); }
 #adds { justify-content: flex-start; margin: 0; padding: 0 6px 8px; }
 #adds[hidden] { display: none; }

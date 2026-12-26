@@ -25,7 +25,7 @@ from pathlib import Path
 
 from e2e_per_turn import Lab, seconds
 
-from ai_workbench.panel import chat, server
+from ai_workbench.panel import chat, files, server
 from ai_workbench.panel.chat import _gateway
 from ai_workbench.secretary.config import SecretaryConfig
 
@@ -240,11 +240,9 @@ def checks(port: int, cfg: SecretaryConfig, reset, home: Path):
     yield "photos arrive once, not during an answer, and the model sees them", ok, found
 
     whole = bytes(range(256)) * (chat.MAX_ALL // 2 // 256)
-    files = [
-        {"name": n, "data": base64.b64encode(whole).decode()} for n in ("週報 12%.bin", "b.bin")
-    ]
+    big = [{"name": n, "data": base64.b64encode(whole).decode()} for n in ("週報 12%.bin", "b.bin")]
     before, start = Slow.calls, time.monotonic()
-    got = q.post("send", message("看檔案", q.talk["session"]) | {"files": files})
+    got = q.post("send", message("看檔案", q.talk["session"]) | {"files": big})
     took = time.monotonic() - start
     q.until(lambda: Slow.calls == before + 1 and not q.talk["busy"])
     names = [m["names"] for m in q.talk["messages"] if m["files"]]
@@ -256,6 +254,22 @@ def checks(port: int, cfg: SecretaryConfig, reset, home: Path):
         ok and told >= 2,
         (f"{got}, {took:.1f} s, {names}, told {told} times"),
     )
+
+    made = home / "main" / "匯出.csv"
+    made.write_bytes(b"a,1\n" * 200_000)
+    words, Slow.words = Slow.words, ["做好了\n\n", f"MEDIA:{made}"]
+    q.post("send", message("做一個檔案", q.talk["session"]))
+    q.until(lambda: any(m.get("given") for m in q.talk["messages"]) and not q.talk["busy"])
+    Slow.words = words
+    given = [g for m in q.talk["messages"] for g in m["given"]]
+    listed = [(f["who"], f["file"]["name"]) for f in files.listing(cfg)["items"]]
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=20)
+    conn.request("GET", f"/api/file?card=&id={given[0]['file'] if given else ''}")
+    res = conn.getresponse()
+    ok = res.read() == made.read_bytes()
+    ok = ok and res.getheader("Content-Disposition", "").startswith("attachment;")
+    ok = ok and listed[:1] == [("them", "匯出.csv")] and ("me", "1 張照片") in listed
+    yield "a file the chief made is listed and arrives whole", ok, f"{given}, {listed}"
 
     before = Slow.calls
     tone = bytes(int(127 + 60 * math.sin(i / 3)) for i in range(8000 * 40))
