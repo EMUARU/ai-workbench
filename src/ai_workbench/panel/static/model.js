@@ -44,7 +44,7 @@ export const QUOTAS = { left: "還剩多少", used: "用了多少" };
 export const STARTS = { home: "小窗", chat: "聊天" };
 export const READS = { off: "不唸", spoken: "我用說的才唸", all: "都唸" };
 export const PAUSES = { short: "短", normal: "普通", long: "長" }; // in a conversation: this long a silence ends a sentence
-export const VOICES = { "zh-TW-HsiaoChenNeural": "曉臻", "zh-TW-HsiaoYuNeural": "曉雨", "zh-CN-XiaoyiNeural": "曉伊", "zh-TW-YunJheNeural": "雲哲" };
+export const VOICES = { "zh-CN-XiaoyiNeural": "曉伊", "zh-TW-HsiaoChenNeural": "曉臻", "zh-TW-HsiaoYuNeural": "曉雨", "zh-TW-YunJheNeural": "雲哲" };
 export const SECTIONS = { needs: "等你", outside: "外面的事", work: "正在做", promises: "之後", quota: "額度" };
 
 export const DEFAULT_LOOK = {
@@ -57,7 +57,7 @@ export const DEFAULT_LOOK = {
   undo: true,
   read: "off",
   pause: "normal",
-  voice: "zh-TW-HsiaoChenNeural",
+  voice: "zh-CN-XiaoyiNeural", // the owner listened to them on 2026-12-27
   handsfree: false, // what was said goes out without a look at the words
   order: ["needs", "outside", "work", "promises", "quota"],
   hidden: [],
