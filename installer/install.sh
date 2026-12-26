@@ -33,8 +33,10 @@ wheel="${AI_WORKBENCH_WHEEL:-}" # a file that is already here (tests)
 if [ -z "$wheel" ]; then
     [ -n "$VERSION" ] || fail "這份沒有版本。請從下載頁拿：https://github.com/EMUARU/ai-workbench/releases"
     wheel="$work/ai_workbench-$VERSION-py3-none-any.whl"
-    curl -fsSL --retry 3 -o "$wheel" \
-        "https://github.com/EMUARU/ai-workbench/releases/download/v$VERSION/ai_workbench-$VERSION-py3-none-any.whl"
+    # Python is there anyway; curl is not on every computer
+    "$python" -c 'import sys, urllib.request; urllib.request.urlretrieve(*sys.argv[1:])' \
+        "${AI_WORKBENCH_FROM:-https://github.com/EMUARU/ai-workbench/releases/download/v$VERSION}/${wheel##*/}" \
+        "$wheel" || fail "下載不了，請看看網路再試一次"
     echo "$SHA256  $wheel" | sha256sum -c --quiet - || fail "下載到的檔案不對，請再試一次"
 fi
 
@@ -44,9 +46,29 @@ if [ -x "$VENV/bin/python" ]; then # an update: everything stops, and setup star
     [ "$code" != 3 ] || fail "設定頁還在安裝，或登入的視窗還開著。做完或關掉後再試一次"
 fi
 mkdir -p "$ROOT/app" "$(dirname "$COMMAND")"
+# until the new one is complete, the old one can come back
+back() {
+    code=$?
+    rm -rf "$work"
+    if [ -d "$VENV.old" ]; then
+        rm -rf "$VENV"
+        mv "$VENV.old" "$VENV"
+        echo "沒有裝成，舊的版本還在。執行 $COMMAND 就會再跑起來" >&2
+    fi
+    exit "$code"
+}
+trap back EXIT
+trap 'exit 130' INT TERM HUP
+if [ -d "$VENV.old" ]; then # the computer went off in the middle
+    rm -rf "$VENV"
+elif [ -d "$VENV" ]; then
+    mv "$VENV" "$VENV.old"
+fi
 # --copies: OpenClaw does not run a Python that is a link
-"$python" -m venv --copies --clear "$VENV"
+"$python" -m venv --copies "$VENV"
 "$VENV/bin/python" -m pip install -q --disable-pip-version-check "$wheel"
+"$VENV/bin/python" -m ai_workbench.setup --root "$ROOT" questions >/dev/null
+rm -rf "$VENV.old"
 
 quoted=$(printf '%s' "$ROOT" | sed "s/'/'\\\\''/g")
 cat >"$COMMAND" <<END
@@ -58,6 +80,6 @@ END
 chmod 755 "$COMMAND"
 echo "裝好了。之後要改設定，執行：$COMMAND"
 [ "${1:-}" != --no-wizard ] || exit 0
-trap - EXIT
+trap - EXIT INT TERM HUP
 rm -rf "$work"
 exec "$COMMAND" wizard

@@ -395,7 +395,10 @@ def wizard(at: Layout, open_page, idle_s: float = 600.0, port: int = 0) -> None:
 
 def _wizard(at: Layout, open_page, idle_s: float, asked, port: int) -> None:
     work = Work(at)
-    srv, ticket = make(at, port, work)
+    try:
+        srv, ticket = make(at, port, work)
+    except OSError:  # somebody else has that one
+        srv, ticket = make(at, 0, work)
     if service.running(at):
         work.look()
     # Installed before: finish what was interrupted, an update, or what stopped. All of it,

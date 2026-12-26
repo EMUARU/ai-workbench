@@ -360,6 +360,13 @@ def set_autostart(at: Layout, python: str) -> None:
         _linger_file().touch()
 
 
+def stops_at_logout() -> bool:
+    """A server where turning that on was refused: only an administrator can do it there."""
+    if WINDOWS or os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
+        return False
+    return _unit_file().is_file() and not _lingers()
+
+
 def _lingers() -> bool:
     return Path("/var/lib/systemd/linger", getpass.getuser()).exists()
 

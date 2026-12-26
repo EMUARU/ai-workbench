@@ -5,6 +5,7 @@ import hashlib
 import http.client
 import http.server
 import json
+import socket
 import subprocess
 import sys
 import threading
@@ -903,11 +904,55 @@ def test_without_a_screen_the_page_says_how_to_reach_it(tmp_path, monkeypatch, c
     asked = {}
     monkeypatch.setattr(server, "has_screen", lambda: False)
 
-    def wizard(at, see, port):
+    def wizard(at, see, port, idle_s):
         asked["port"] = port
         see(f"http://127.0.0.1:{port}/#ticket")
 
     monkeypatch.setattr(server, "wizard", wizard)
     assert cli.main(["--root", str(tmp_path), "wizard"]) == 0
     said = capsys.readouterr().out
-    assert asked == {"port": 8766} and "ssh -L 8766:127.0.0.1:8766" in said and "#ticket" in said
+    assert (
+        asked == {"port": 8766}
+        and "ssh -L 8766:127.0.0.1:8766 -L 8765:" in said
+        and "#ticket" in said
+    )
+
+
+def test_a_taken_port_is_not_the_end(tmp_path, monkeypatch):
+    monkeypatch.setattr(steps, "STEPS", [])
+    opened = []
+    with socket.create_server(("127.0.0.1", 0)) as taken:
+        port = taken.getsockname()[1]
+        server.wizard(Layout(tmp_path), opened.append, idle_s=0.1, port=port)
+    assert opened[0].startswith("http://127.0.0.1:") and f":{port}/" not in opened[0]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the Linux installer")
+def test_a_failed_update_on_linux_keeps_the_old_one(tmp_path, web):
+    """The download, the checksum and going back, without installing anything real."""
+    folder, url = web
+    wheel = folder / "ai_workbench-9.8.7-py3-none-any.whl"
+    wheel.write_bytes(b"not a wheel")
+    repo = Path(__file__).parents[1]
+    script = tmp_path / "install.sh"
+    fill = [sys.executable, str(repo / "scripts" / "linux_installer.py"), str(wheel), str(script)]
+    subprocess.run(fill, check=True)
+    home = tmp_path / "home"
+    old = home / ".local/share/ai-workbench/app/venv"
+    (old / "bin").mkdir(parents=True)
+    (old / "bin" / "python").write_text("#!/bin/sh\nexit 0\n")
+    (old / "bin" / "python").chmod(0o755)
+    env = {"HOME": str(home), "PATH": f"{Path(sys.executable).parent}:/usr/bin:/bin"}
+    env |= {"AI_WORKBENCH_FROM": url, "AI_WORKBENCH_ROOT_OK": "1"}
+
+    def install():
+        cmd = ["sh", str(script), "--no-wizard"]
+        return subprocess.run(cmd, env=env, capture_output=True, text=True, encoding="utf-8")
+
+    res = install()
+    assert res.returncode != 0 and "舊的版本還在" in res.stderr
+    assert [p.name for p in old.parent.iterdir()] == ["venv"]
+    assert (old / "bin" / "python").read_text().endswith("exit 0\n")
+    wheel.write_bytes(b"changed on the way")
+    res = install()
+    assert res.returncode == 1 and "檔案不對" in res.stderr

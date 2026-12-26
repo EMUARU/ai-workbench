@@ -10,7 +10,7 @@
 
 **Windows**：執行 `AI-Workbench.exe`。沒有簽章，Windows 會說「不明的發行者」：按「其他資訊」→「仍要執行」。裝好會打開設定頁，之後從開始功能表的「AI Workbench 設定」再打開。更新就是再執行新的安裝檔；移除在 Windows 的「應用程式」。
 
-**Linux 桌面或雲端主機**：用自己的帳號（不要用 root）執行 `sh install.sh`，要有 Python 3.12 以上和 venv。裝好會打開設定頁，之後執行 `ai-workbench-setup` 再打開；更新就是再執行新的 `install.sh`。沒有螢幕的主機會印出網址和一行 `ssh -L`：在自己的電腦執行那一行，就能用自己的瀏覽器打開；登入時照頁面給的指令，在主機的終端機執行。沒有螢幕的主機會打開 systemd 的 linger，這樣沒有人登入時也會跑。移除：`ai-workbench-setup remove`，再刪掉 `~/.local/share/ai-workbench`（設定和記憶也在裡面）。
+**Linux 桌面或雲端主機**：用自己的帳號（不要用 root）執行 `sh install.sh`，要有 Python 3.12 以上和 venv。裝好會打開設定頁，之後執行 `ai-workbench-setup` 再打開；更新就是再執行新的 `install.sh`。沒有螢幕的主機會印出網址和一行 `ssh -L`：在自己的電腦執行那一行，就能用自己的瀏覽器打開；登入時照頁面給的指令，在主機的終端機執行。之後要打開總管也是用那一行（或在設定頁接手機）。沒有螢幕的主機會打開 systemd 的 linger，這樣沒有人登入時也會跑；主機不准的話，會印出要管理員執行的那一行。移除：`ai-workbench-setup remove`，再刪掉 `~/.local/share/ai-workbench`（設定和記憶也在裡面）。
 
 每個指令（Linux 把 `python -m ai_workbench.setup` 換成 `ai-workbench-setup`）：
 

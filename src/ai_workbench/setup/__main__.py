@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import dataclasses
+import getpass
 import json
 import os
 import subprocess
@@ -33,12 +34,24 @@ RUNNING = 3  # the Windows installer waits for the owner then; any other failure
 PAGE_PORT = 8766  # for a computer without a screen, so that the ssh line can be typed ahead
 
 
+PANEL = 8765
+
+
+def _after_logout() -> None:
+    if service.stops_at_logout():
+        print(
+            f"還差一步，不然登出後背景程式會停：sudo loginctl enable-linger {getpass.getuser()}",
+            flush=True,
+        )
+
+
 def _elsewhere(url: str) -> None:
     port = url.rsplit(":", 1)[1].split("/")[0]
     print(
         f"設定頁：{url}\n\n這台電腦沒有螢幕的話，在你自己的電腦上執行下面這行，"
         f"留著它，再用瀏覽器打開上面的網址：\n"
-        f"  ssh -L {port}:127.0.0.1:{port} <這台電腦>\n\n設定完按 Ctrl+C 結束，背景程式會繼續跑。",
+        f"  ssh -L {port}:127.0.0.1:{port} -L {PANEL}:127.0.0.1:{PANEL} <這台電腦>\n\n"
+        "之後要在自己的電腦上打開總管，也是用這一行。設定完按 Ctrl+C 結束，背景程式會繼續跑。",
         flush=True,
     )
 
@@ -61,6 +74,7 @@ def _apply(at: Layout, given: dict) -> int:
         c = steps.Ctx(at, a, say=lambda text: print(f"  {text}", flush=True))
         worked = steps.apply(c, report=report)
     print(f"完成，這次做了 {worked} 步")
+    _after_logout()
     return 0
 
 
@@ -142,10 +156,13 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(rows, ensure_ascii=False, indent=1))
             return 0
         if args.command == "wizard":
-            see, port = webbrowser.open, args.port
-            if args.no_browser or not server.has_screen():
-                see, port = _elsewhere, port or PAGE_PORT
-            server.wizard(at, see, port=port)
+            if server.has_screen() and not args.no_browser:
+                server.wizard(at, webbrowser.open, port=args.port)
+                return 0
+            # it takes a while to get there from another computer
+            server.wizard(at, _elsewhere, idle_s=3600, port=args.port or PAGE_PORT)
+            print("設定頁關了。要再打開，就再執行一次", flush=True)
+            _after_logout()
             return 0
         if args.command == "connect":
             with service.window(at):
