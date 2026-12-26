@@ -354,6 +354,8 @@ def test_only_display_modules_read_persona_fields():
             continue
         if path == SRC / "panel" / "view.py":  # the phone panel shows the names (#66)
             continue
+        if path.parent == SRC / "setup" and path.name in ("answers.py", "render.py"):
+            continue  # the setup page asks for the names and writes them down (ADR 0033)
         hits = PERSONA_FIELDS.findall(path.read_text(encoding="utf-8"))
         assert not hits, (path, hits)
     assert any((SRC / "router").rglob("*.py")) and any((SRC / "scopes").rglob("*.py"))
