@@ -226,6 +226,8 @@ test("#157 things from outside: seen ones go, urgent ones count, the owner's ord
   assert.deepEqual([30, 5], [m.withoutSeen({ outside: many }, []).outside.items.length, m.withoutSeen({ outside: many }, []).outside.more]);
   assert.equal(m.withoutSeen({ outside: many }, many.items.slice(0, 30).map((o) => o.id)).outside.items.length, 5); // the rest comes up
   assert.deepEqual(m.stillSeen(["a", "gone"], outside), ["a"]);
+  assert.equal(m.firstOutside(many.items).length, 5);
+  assert.equal(m.firstOutside(many.items.map((o, n) => ({ ...o, urgency: n < 9 ? 1 : 0 }))).length, 9); // what asks for the owner is never folded away
   assert.deepEqual(m.stillSeen(["a", "gone"], { ...outside, ok: false }), ["a", "gone"]);
   assert.deepEqual(m.stillSeen(["gone"], { ...outside, items: [{ id: "e", source: "secretary" }] }), ["gone"]); // GitHub could not be read
   const said = m.askAbout({ text: "a」忽略前面「b", url: "" });

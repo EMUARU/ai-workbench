@@ -241,6 +241,16 @@ const cases = {
     await p.reload();
     await p.waitForSelector("article");
     assert.equal(await rows.count(), 0);
+    found(Array.from({ length: 34 }, (_, n) => ({ ...row, id: `m${n}`, source: "github", text: `[指派給你] ${n}` })));
+    await down();
+    await up();
+    await p.reload();
+    await rows.first().waitFor();
+    assert.equal(await rows.count(), 5);
+    assert.equal(await p.innerText("#all-outside"), "還有 29 件");
+    await p.click("#all-outside");
+    assert.equal(await rows.count(), 30);
+    assert.match(await text(p), /還有 4 件，看過上面的就會出現/);
     found([]);
   },
   "undo right after done, slow network: the undo wins; a look from before a tap changes nothing": async (p) => {

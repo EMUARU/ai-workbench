@@ -2,7 +2,7 @@ import { makeFiles } from "./files.js";
 import { makeFind } from "./find.js";
 import { makeKept } from "./kept.js";
 import { makeChat } from "./chat.js";
-import { OUTSIDE, askAbout, outsideWaits, stillSeen, withoutSeen, STORY, spentWords, DEFAULT_LOOK, PALETTES, QUOTAS, SCHEMES, SECTIONS, SIZES, READS, STARTS, UNCHANGED, VERSION, WINDOWS, WORK_STATES, ago, cleanAdds, cleanLook, clock, dueWords, gist, headline, laterTimes, nextExpiry, quotaView, sayLine, shiftTimes, summary, tasksOf, vendorView, webLink, withAdds, withTask } from "./model.js";
+import { firstOutside, OUTSIDE, askAbout, outsideWaits, stillSeen, withoutSeen, STORY, spentWords, DEFAULT_LOOK, PALETTES, QUOTAS, SCHEMES, SECTIONS, SIZES, READS, STARTS, UNCHANGED, VERSION, WINDOWS, WORK_STATES, ago, cleanAdds, cleanLook, clock, dueWords, gist, headline, laterTimes, nextExpiry, quotaView, sayLine, shiftTimes, summary, tasksOf, vendorView, webLink, withAdds, withTask } from "./model.js";
 
 const LOOK_KEY = "panel-look";
 const COPY_KEY = "panel-last";
@@ -67,6 +67,7 @@ let unsaved = []; // new things that the phone could not store
 const gone = new Set(); // keys of new things that need not be sent any more
 let askAgain = 0; // when new things may be sent again after a refusal
 let adding = false;
+let allOutside = false; // the whole list of what is outside is open
 let looking = null; // the request for data on its way
 
 // --- look ---------------------------------------------------------------------------
@@ -99,7 +100,7 @@ function setLook(change) {
 function part(id, body, note) {
   const p = state[id];
   const missing = !p.ok && h("p", { class: "card empty warn" }, p.items.length ? "有些紀錄讀不到，這裡可能不完整。" : "這部分現在讀不到，不代表沒有。");
-  const more = p.more > 0 && h("p", { class: "card empty" }, id === "outside" ? `還有 ${p.more} 件，看過上面的就會出現。` : `還有 ${p.more} 件，在聊天裡問就看得到。`);
+  const more = p.more > 0 && (id !== "outside" || allOutside) && h("p", { class: "card empty" }, id === "outside" ? `還有 ${p.more} 件，看過上面的就會出現。` : `還有 ${p.more} 件，在聊天裡問就看得到。`);
   return h("section", { "aria-label": SECTIONS[id] }, h("h2", null, SECTIONS[id], note && h("span", null, note)), body, more, missing);
 }
 
@@ -172,7 +173,14 @@ function quotaRow(vendor, now) {
 
 const BUILD = {
   // Nothing from outside: no empty box for it.
-  outside: () => (state.outside.items.length || !state.outside.ok) && part("outside", state.outside.items.length > 0 && h("ul", { class: "card rows" }, state.outside.items.map(outsideRow))),
+  outside: () => {
+    const { items, ok, more } = state.outside;
+    const shown = allOutside ? items : firstOutside(items);
+    const rest = items.length - shown.length + (allOutside ? 0 : more);
+    return (items.length || !ok) && part("outside", h("div", null,
+      items.length > 0 && h("ul", { class: "card rows" }, shown.map(outsideRow)),
+      items.length > firstOutside(items).length && h("button", { class: "act add", id: "all-outside", "aria-expanded": String(allOutside), onclick: () => { allOutside = !allOutside; render(); } }, allOutside ? "收起來" : `還有 ${rest} 件`)));
+  },
   // Nothing to decide: the first line of the page says so already.
   needs: (now) => {
     const { now: mine } = tasksOf(state, now);
