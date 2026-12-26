@@ -366,6 +366,19 @@ test("what a sentence is about: named, by its words, or what was just talked abo
   assert.equal(m.aimOf("", [], null, NOW), "");
 });
 
+test("the parts of a chat: another matter or a pause begins one, named by what the owner said", () => {
+  const m_ = (id, who, card, at, text) => ({ id, who, card, at: `2026-12-25T${at}:00Z`, text });
+  const parts = m.sections([m_("1", "them", "", "01:00", "早安"), m_("2", "me", "", "01:01", "今天有什麼事"), m_("3", "me", "C1", "01:02", "選山腳那間"), m_("4", "note", "C1", "01:03", "自動"), m_("5", "them", "C1", "01:04", "好"), m_("6", "them", "C1", "09:00", "訂好了")]);
+  assert.deepEqual(parts.map((p) => [p.id, p.card, p.title]), [["6", "C1", "訂好了"], ["3", "C1", "選山腳那間"], ["1", "", "今天有什麼事"]]);
+  assert.deepEqual(m.sections([]), []);
+});
+
+test("in January the decisions of December are the older ones", () => {
+  const now = new Date(2027, 0, 5).getTime();
+  assert.ok(m.lastDay("01-03 要窗邊", now) > m.lastDay("12-30 要早一點", now));
+  assert.equal(m.lastDay("沒有日期", now), 0);
+});
+
 test("what a matter used is said in words, and nothing is made up", () => {
   assert.equal(m.spentWords(null), "");
   assert.equal(m.spentWords({ answers: 0, tokens: 5 }), "");

@@ -54,6 +54,11 @@ def _read(path: Path) -> dict[str, dict]:
         return {}
 
 
+def rows(cfg: SecretaryConfig) -> dict[str, dict]:
+    """Every conversation about something, by its session."""
+    return _read(file(cfg))
+
+
 def talked(cfg: SecretaryConfig) -> dict[str, dict]:
     """The cards that were talked about, the last one first, each with its ``title`` and the
     id of its ``space``."""

@@ -6,6 +6,7 @@
 
 ### Added
 
+- 小窗可以找以前聊過的（#63，ADR 0027）：右上角放大鏡，可以說時間（「上個月 民宿」），點了回到原位；還沒打字時列出決定過的事和最近聊的段落。用 OpenClaw 自己的全文索引，不呼叫模型。
 - 讓別人也能裝的設計（ADR 0033，`docs/setup.md`）：盤點 24 個手動步驟、情境、證明。設定預設值不再寫死第一台筆電的磁碟和腳本（`doctor.toml` 沒寫 `disk_paths` 的話，現在只看家目錄所在的磁碟；要看別的磁碟請寫明）；doctor 可以不檢查 Tailscale（`check_tailscale`），修不好時可以指向安裝程式（`setup_app`）。
 - 修正「重新登入 AI」登入 ChatGPT：有兩個以上代理時 OpenClaw 要求指定是哪一個，現在固定是共用的 `main`。
 - 小窗點開一件事（#63，ADR 0027）：等你選的問題一次一題，選了會寫進那件事的紀錄；看得到每一步的時間、回答幾次、平均幾秒、用多少 token。新增 `secretary decide add --card <ID>` 和 `GET /api/card`。
