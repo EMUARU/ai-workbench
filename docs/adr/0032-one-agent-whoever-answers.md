@@ -1,4 +1,4 @@
-# 0031. One agent for the owner, whichever vendor answers
+# 0032. One agent for the owner, whichever vendor answers
 
 - Status: Accepted (2026-12-26). Writes down the owner's principle of 2026-12-23, 「對我來說只該視為一個智能體 不管背後是什麼」 (to me it should count as one agent, whatever is behind it), and what has run on the laptop since then.
 - Builds on: [0003](0003-unknown-quota-never-dispatches.md), [0017](0017-zero-based-2027-strategy.md) point 3 (the owner's chat never stops because the router fails), [0020](0020-service-team-not-a-secretary.md) (one voice)

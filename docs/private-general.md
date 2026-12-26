@@ -73,4 +73,4 @@ python -m ai_workbench.scopes audit --openclaw D:\AI_Workbench\runtime\node\open
 - 一般代理如果能跑指令、或叫 Claude Code／Codex 做工程，它們在作業系統上讀得到私密工作區。真正的隔離要另一個 Windows 使用者或加密，目前不做，audit 會一直提醒。
 - 私密代理能跑指令時，指令也能寫進一般工作區（和上一條對稱）；`private-writes` 只管檔案工具。
 - 捷徑（symlink／junction）audit 看不到：把私密資料夾連到一般工作區裡就繞過。不要建這種捷徑。
-- 私密記憶備份到私有 repo 時要加密（git-crypt，#151，還沒做）。
+- 私密記憶備份到私有 repo 時要加密（git-crypt，#6）。

@@ -17,7 +17,7 @@
  模型       訂閱：ChatGPT Plus（含 Codex）· Claude Pro · Muse（手動）· 付費通道（預設關、月上限）
 ```
 
-- **入口**：手機用自製小窗，電腦用 OpenClaw 網頁介面，兩邊是同一段對話（[ADR 0025](adr/0025-chat-inside-the-phone-panel.md)）。對主人來說只有一個總管，哪一家在回答不重要：一家用完就換另一家接（[ADR 0031](adr/0031-one-agent-whoever-answers.md)）。
+- **入口**：手機用自製小窗，電腦用 OpenClaw 網頁介面，兩邊是同一段對話（[ADR 0025](adr/0025-chat-inside-the-phone-panel.md)）。對主人來說只有一個總管，哪一家在回答不重要：一家用完就換另一家接（[ADR 0032](adr/0032-one-agent-whoever-answers.md)）。
 - **老闆層**是我們唯一自建的部分：決定工作交給誰、守住額度、要求證據、隔開私密內容、主動提醒。
 - **執行層**用現成的：OpenClaw 當 runtime，寫程式目前直接用 Claude Code 和 Codex；Orca 的筆電試用延到 2 月。我們不重寫 worktree、代理面板或 diff 審查（[ADR 0018](adr/0018-boss-layer-above-orca.md)）。
 - **主機**：現在跑在筆電。2027-01 試一個月雲端主機，只放非私密資料。

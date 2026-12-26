@@ -45,5 +45,5 @@ This is a claim about two hosts, not about running a task exactly once. It does 
 
 ## Update (2026-12-26)
 
-- Merged on 2026-12-25. No host exists and nothing has been bought. The start is suggested after ChatGPT's reset on 12-30, because the cloud chat has no second vendor. That makes it a temporary exception to [0031](0031-one-agent-whoever-answers.md).
+- Merged on 2026-12-25. No host exists and nothing has been bought. The start is suggested after ChatGPT's reset on 12-30, because the cloud chat has no second vendor. That makes it a temporary exception to [0032](0032-one-agent-whoever-answers.md).
 - The panel, cards and facts plugin are not part of the trial. The month tests being awake, not the newest window.

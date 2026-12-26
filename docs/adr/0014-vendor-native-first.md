@@ -43,5 +43,5 @@ The owner asked for the strongest current AI development tools to be compared wi
 ## Update (2026-12-26)
 
 - Point 4 is finished (#79): no OpenUsage probe was ported. ChatGPT and Claude are read through OpenClaw, with Claude Code's own report as the backup for Claude. Muse gave no number in any of the last three days' readings.
-- Point 5: the scheduled reports run on ChatGPT and fall back to Claude when it is used up ([0031](0031-one-agent-whoever-answers.md)).
+- Point 5: the scheduled reports run on ChatGPT and fall back to Claude when it is used up ([0032](0032-one-agent-whoever-answers.md)).
 - **The weekly check of vendor terms and changelogs was never built.** It was given to the weekly review, which does not contain it and is about to end (0026). It becomes a repeating entry on the team's side of the list (#152).
