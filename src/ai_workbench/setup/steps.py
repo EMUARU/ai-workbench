@@ -676,6 +676,8 @@ def apply(c: Ctx, steps: list[Step] | None = None, report=lambda step, state: No
     """Do what is not done yet. Returns how many steps had work; raises SetupError."""
     os.environ.update(environment(c.at))
     c.at.root.mkdir(parents=True, exist_ok=True)
+    # The panel takes a missing folder for a wrong setting, and says it cannot read anything.
+    (c.at.data / "secretary").mkdir(parents=True, exist_ok=True)
     if not WINDOWS:
         c.at.root.chmod(0o700)  # memory and records are for this user only
     worked = 0

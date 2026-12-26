@@ -135,6 +135,13 @@ def main() -> None:
     other.close()
     with urllib.request.urlopen(panel, timeout=10) as page:
         check("the panel opens", page.status == 200)
+    with urllib.request.urlopen(
+        f"http://127.0.0.1:{saved['panel_port']}/api/state", timeout=30
+    ) as said:
+        state = json.load(said)
+    unread = [k for k, v in state.items() if isinstance(v, dict) and v.get("ok") is False]
+    check(f"the panel can read everything {unread}", not unread)
+    check("the panel has the page of what is remembered", state["facts"] is True)
     doctor = [sys.executable, "-m", "ai_workbench.doctor", "check", "--config"]
     check("doctor finds nothing", subprocess.call([*doctor, str(at.doctor_toml)]) == 0)  # noqa: S603
 

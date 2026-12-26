@@ -6,10 +6,12 @@ listed or has the wrong shape is refused here, before anything is written.
 
 from __future__ import annotations
 
+import ctypes
 import json
 import os
 import re
 import secrets
+import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -107,11 +109,21 @@ LEARNT = {
 }
 
 
+def _windows_timezone() -> str:
+    """Windows has names of its own; the ICU that comes with it (since 2017) knows ours."""
+    name, error = ctypes.create_unicode_buffer(64), ctypes.c_int(0)
+    icu = ctypes.WinDLL("icu", winmode=0x800)  # from the system folder only
+    icu.ucal_getDefaultTimeZone(name, len(name), ctypes.byref(error))
+    return name.value if error.value <= 0 else ""
+
+
 def local_timezone() -> str:
-    """The computer's IANA zone, or UTC when it cannot be told. Windows uses other names;
-    there the page fills in what the browser says."""
+    """The computer's IANA zone, or UTC when it cannot be told."""
     try:
-        name = os.path.realpath("/etc/localtime").split("zoneinfo/", 1)[1]
+        if sys.platform == "win32":
+            name = _windows_timezone()
+        else:
+            name = os.path.realpath("/etc/localtime").split("zoneinfo/", 1)[1]
         ZoneInfo(name)
         return name
     except (IndexError, ZoneInfoNotFoundError, ValueError, OSError):
