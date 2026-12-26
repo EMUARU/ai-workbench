@@ -16,7 +16,8 @@ PrivilegesRequired=lowest
 MinVersion=10.0.17763
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-DisableDirPage=yes
+; the folder is only asked for when the usual one cannot be used
+DisableDirPage=no
 DisableProgramGroupPage=yes
 DisableReadyMemo=yes
 WizardStyle=modern
@@ -40,6 +41,12 @@ ButtonNo=否(&N)
 WizardReady=準備好了
 ReadyLabel1=要把 [name] 裝到這台電腦。
 ReadyLabel2b=按「安裝」。只會裝在你自己的帳號裡，不用系統管理員。
+WizardSelectDir=選安裝資料夾
+SelectDirDesc=平常用的資料夾不能用，請另外選一個。
+SelectDirLabel3=要把 [name] 裝到哪裡？
+SelectDirBrowseLabel=按「下一步」繼續；要換資料夾就按「瀏覽」。例如 C:\AIWorkbench。
+ButtonBrowse=瀏覽(&R)…
+ButtonBack=上一步
 WizardPreparing=準備中
 PreparingDesc=正在準備安裝 [name]。
 WizardInstalling=安裝中
@@ -83,18 +90,66 @@ Type: filesandordirs; Name: "{app}\runtime"
 Type: filesandordirs; Name: "{app}\logs"
 
 [Code]
+{ '' or why this folder cannot be used; the same rule as ai_workbench/setup/layout.py }
+function Trouble(Dir: String): String;
+var
+  I: Integer;
+  Found: TFindRec;
+begin
+  Result := '';
+  for I := 1 to Length(Dir) do
+    if Pos(Dir[I], '%"!^&<>|$`') > 0 then
+    begin
+      Result := '資料夾的名稱不能有 ' + Dir[I] + '，請選別的，例如 C:\AIWorkbench。';
+      exit;
+    end;
+  if FileExists(Dir + '\app\python\python.exe') or DirExists(Dir + '\data\config') then
+    exit;  { ours }
+  if FindFirst(Dir + '\*', Found) then
+  try
+    repeat
+      if (Found.Name <> '.') and (Found.Name <> '..') then
+        Result := '這個資料夾裡已經有別的東西，請選一個空的或新的。';
+    until not FindNext(Found);
+  finally
+    FindClose(Found);
+  end;
+end;
+
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  Result := (PageID = wpSelectDir) and (Trouble(WizardDirValue) = '');
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+var
+  Why: String;
+begin
+  Result := True;
+  if CurPageID = wpSelectDir then
+  begin
+    Why := Trouble(WizardDirValue);
+    Result := Why = '';
+    if not Result then
+      SuppressibleMsgBox(Why, mbError, MB_OK, IDOK);
+  end;
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Python: String;
   Code: Integer;
 begin
-  Result := '';
+  Result := Trouble(ExpandConstant('{app}'));
+  if Result <> '' then
+    exit;
   Python := ExpandConstant('{app}\app\python\python.exe');
-  { an update: Windows cannot replace a program that is running }
+  { An update: Windows cannot replace a program that is running. Only 3 means that; with any
+    other answer the old version is broken, and installing again is what repairs it. }
   if FileExists(Python) then
-    if not Exec(Python, '-m ai_workbench.setup --root "' + ExpandConstant('{app}') + '" stop',
-                '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
-      Result := '舊的版本還在執行，關不掉。請重新開機後再執行一次安裝檔。';
+    if Exec(Python, '-m ai_workbench.setup --root "' + ExpandConstant('{app}') + '" stop',
+                '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 3) then
+      Result := '設定頁還在安裝，或登入的視窗還開著。做完或關掉後，再執行一次安裝檔。';
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
@@ -103,7 +158,11 @@ begin
     if MsgBox('你的設定、紀錄和記憶還留在這台電腦，下次安裝會接著用。' + #13#10#13#10 +
               '要一起刪掉嗎？刪掉就救不回來。', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
     begin
-      DelTree(ExpandConstant('{app}'), True, True, True);
+      { by name: never a whole folder that somebody chose }
+      DelTree(ExpandConstant('{app}\data'), True, True, True);
+      DelTree(ExpandConstant('{app}\state'), True, True, True);
+      DelTree(ExpandConstant('{app}\workspaces'), True, True, True);
+      RemoveDir(ExpandConstant('{app}'));
       DelTree(ExpandConstant('{%USERPROFILE}\.openclaw-ai-workbench'), True, True, True);
     end;
 end;

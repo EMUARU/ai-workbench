@@ -88,9 +88,21 @@ jobs:
           $python = "$app\app\python\python.exe"
           & $python scripts\e2e_setup.py $app --stay
           Must 'everything works with the installed Python' ($LASTEXITCODE -eq 0)
-          # the same installer again is what an update does, while everything runs
+          # the same installer again is what an update does, while everything runs and the
+          # setup page is open
+          $page = Start-Process "$app\app\python\pythonw.exe" -ArgumentList '-m', 'ai_workbench.setup', '--root', "`"$app`"", 'wizard', '--no-browser' -PassThru
+          Start-Sleep 5
+          Must 'the setup page is open' (-not $page.HasExited)
           $p = Start-Process $exe -ArgumentList $quiet -Wait -PassThru
           Must 'an update over a running installation' ($p.ExitCode -eq 0)
+          Must 'it closed the setup page' ($page.HasExited)
+          Remove-Item -Recurse "$app\app\python\Lib\site-packages\ai_workbench"
+          $p = Start-Process $exe -ArgumentList $quiet -Wait -PassThru
+          Must 'installing again repairs a broken one' ($p.ExitCode -eq 0)
+          $other = "$env:RUNNER_TEMP\other"
+          New-Item "$other\mine.txt" -Force | Out-Null
+          $p = Start-Process $exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', "/DIR=`"$other`"" -Wait -PassThru
+          Must 'never into a folder with other things' ($p.ExitCode -ne 0 -and (Get-ChildItem $other).Count -eq 1)
           & $python -m ai_workbench.setup --root $app apply
           Must 'and setup again' ($LASTEXITCODE -eq 0)
           $p = Start-Process "$app\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES' -Wait -PassThru

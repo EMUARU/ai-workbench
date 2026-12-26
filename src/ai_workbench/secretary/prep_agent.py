@@ -33,6 +33,7 @@ from zoneinfo import ZoneInfo
 from ai_workbench.doctor.system import System
 from ai_workbench.secretary.config import SecretaryConfig
 from ai_workbench.secretary.prep import DecisionStore, PrepJob, PrepState, _data
+from ai_workbench.setup.layout import PROFILE
 
 WEB_TOOLS = frozenset({"web_search", "web_fetch"})
 TOOL_KEYS = frozenset({"allow", "deny", "fs"})  # others can add tools back
@@ -69,11 +70,11 @@ def _own_profile(cfg: SecretaryConfig) -> Path | None:
     """The settings of the profile we run in, when the setup program made both (ADR 0033).
 
     The CLI we start inherits OPENCLAW_PROFILE and looks in that profile's folder. That it is
-    the one meant is only believed when the secretary's own settings name the same file."""
-    profile = os.environ.get("OPENCLAW_PROFILE") or ""
-    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", profile) or not cfg.openclaw_config:
+    the one meant is only believed when the secretary's own settings name the same file.
+    No other profile: the setup program's ``openclaw`` command always uses this one."""
+    if os.environ.get("OPENCLAW_PROFILE") != PROFILE or not cfg.openclaw_config:
         return None
-    path = Path.home() / f".openclaw-{profile}" / "openclaw.json"
+    path = Path.home() / f".openclaw-{PROFILE}" / "openclaw.json"
     return path if _folder(cfg.openclaw_config) == _folder(str(path)) else None
 
 

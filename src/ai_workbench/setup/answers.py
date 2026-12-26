@@ -149,7 +149,7 @@ def problems(a: dict) -> dict[str, str]:
             bad[key] = "要寫成「provider/模型」"
     if a["assistant_name"] and not valid_name(a["assistant_name"]):
         bad["assistant_name"] = f"1 到 {MAX_NAME} 個字，只能用文字和數字"
-    if a["github_login"] and not re.fullmatch(r"[A-Za-z0-9-]{1,39}", a["github_login"]):
+    if a["github_login"] and not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", a["github_login"]):
         bad["github_login"] = "格式不對"
     if not all(isinstance(r, str) and _REPO.fullmatch(r) for r in a["github_repos"]):
         bad["github_repos"] = "要寫成「帳號/名稱」"

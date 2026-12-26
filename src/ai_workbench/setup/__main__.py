@@ -4,13 +4,15 @@ wizard [--no-browser]    the setup page in the browser
 apply [--answers FILE]   do everything that is not done yet; FILE: {"claude": true, ...}
 questions                every question with its default, as JSON
 connect chatgpt|claude|phone|github   the vendor's own sign-in, in this window
-start | stop             the background programs
+start                    the background programs, until they are asked to stop
+stop                     stop them and close our windows; 3: something is still running
 remove                   stop and unregister everything; settings and memory stay
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import dataclasses
 import json
 import os
@@ -24,15 +26,25 @@ from ai_workbench.filelock import locked
 from ai_workbench.setup import answers, phone, render, server, service, steps
 from ai_workbench.setup.layout import Layout, default_root
 
+RUNNING = 3  # the Windows installer waits for the owner then; any other failure it repairs
+
 
 def _apply(at: Layout, given: dict) -> int:
     def report(step: steps.Step, state: str) -> None:
         print(f"{'✓' if state == 'done' else '…'} {step.title}", flush=True)
 
     with locked(at.state / "setup" / "apply", 1.0):
-        c = steps.Ctx(
-            at, server.prepare(at, given), say=lambda text: print(f"  {text}", flush=True)
-        )
+        a = server.prepare(at, given)
+        found, new = server.learn_phone(a)
+        if a["phone"] and found.state != "ready":
+            print("  手機還沒連好：先執行 connect phone，再 apply 一次", flush=True)
+        if a["github"]:
+            signed, name = server.learn_github()
+            new |= name
+            if signed != "yes":
+                print("  GitHub 還沒登入：先執行 connect github，再 apply 一次", flush=True)
+        a = server.prepare(at, new)
+        c = steps.Ctx(at, a, say=lambda text: print(f"  {text}", flush=True))
         worked = steps.apply(c, report=report)
     print(f"完成，這次做了 {worked} 步")
     return 0
@@ -63,15 +75,19 @@ def _connect(at: Layout, vendor: str) -> int:
     return code
 
 
+def _stop(at: Layout) -> bool:
+    """The windows first: an open setup page could start the others again."""
+    return service.close_windows(at) and service.stop(at)
+
+
 def _remove(at: Layout) -> int:
     os.environ.update(steps.environment(at))
-    a, exe = server.load(at), phone.program()
-    if exe and a["tailscale_port"]:
-        phone.stop(steps.RealSystem(), exe, a["tailscale_port"])
     service.clear_autostart()
-    stopped = service.stop(at)
+    stopped = _stop(at)
     if stopped:
         steps.Ctx(at, {}).forget("running")
+    with contextlib.suppress(steps.SetupError, ValueError, OSError):  # all else is done by now
+        server.learn_phone(server.load(at) | {"phone": False})
     print(f"已經停下來，也不會再自動啟動。你的設定、紀錄和記憶還在：{at.root}")
     return 0 if stopped else 1
 
@@ -113,13 +129,14 @@ def main(argv: list[str] | None = None) -> int:
             server.wizard(at, see)
             return 0
         if args.command == "connect":
-            return _connect(at, args.vendor)
+            with service.window(at):
+                return _connect(at, args.vendor)
         if args.command == "start":
             os.environ.update(steps.environment(at))
             keep = service.end_together()  # noqa: F841
             return 0 if service.serve(at, sys.executable) else 1
         if args.command == "stop":
-            return 0 if service.stop(at) else 1
+            return 0 if _stop(at) else RUNNING
         return _remove(at)
     except TimeoutError:
         print("設定程式已經在跑了", file=sys.stderr)

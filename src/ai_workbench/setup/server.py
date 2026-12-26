@@ -107,37 +107,57 @@ class Work:
             try:
                 a = load(self.at)
                 self.signed = {v: signed_in(self.at, v) for v in render.VENDORS if a[v]}
-                self._look_at_github(a)
-                self._look_at_phone(a)
+                for one in (self._look_at_github, self._look_at_phone):
+                    with contextlib.suppress(ValueError, OSError):  # the other one still counts
+                        one(a)
             finally:
                 self._looking = False
 
         threading.Thread(target=run, daemon=True).start()
 
     def _look_at_github(self, a: dict) -> None:
-        if not a["github"] or self.busy:
-            return
-        exe = render.github()
-        res = exe and steps.RealSystem().run([exe, "api", "user", "--jq", ".login"], 60)
-        name = res.out.strip() if res and res.rc == 0 else ""
-        self.signed["github"] = "yes" if name else "no" if exe else "missing"
-        if name and a["github_login"] != name:
-            prepare(self.at, {"github_login": name})
-            self.begin(steps.STEPS)
+        if a["github"] and not self.busy:
+            self.signed["github"], new = learn_github()
+            self._learnt(a, new)
 
     def _look_at_phone(self, a: dict) -> None:
-        """Take Tailscale as far as it goes; when it is ready, write that into the settings."""
-        if not a["phone"] or self.busy:
-            return
-        self.phone = found = phone.look(steps.RealSystem(), phone.program())
-        new = {
-            "tailscale_login": found.login,
-            "tailscale_name": found.name,
-            "tailscale_port": found.port,
-        }
-        if found.state == "ready" and a | new != a:
+        if not self.busy:
+            self.phone, new = learn_phone(a)
+            self._learnt(a, new)
+
+    def _learnt(self, a: dict, new: dict) -> None:
+        if a | new != a:
             prepare(self.at, new)
             self.begin(steps.STEPS)
+
+
+def learn_github() -> tuple[str, dict]:
+    """yes | no | missing, and what that means for the answers."""
+    exe = render.github()
+    if not exe:
+        return "missing", {}
+    res = steps.RealSystem().run([exe, "api", "user", "--jq", ".login"], 60)
+    name = res.out.strip() if res.rc == 0 else ""
+    return ("yes", {"github_login": name}) if name else ("no", {})
+
+
+def learn_phone(a: dict) -> tuple[phone.Phone, dict]:
+    """Take Tailscale as far as it goes, or our address away when it is not wanted any more."""
+    exe, system = phone.program(), steps.RealSystem()
+    if not a["phone"]:
+        if not a["tailscale_port"]:
+            return phone.Phone(""), {}
+        if exe:
+            phone.stop(system, exe, a["tailscale_name"], a["tailscale_port"])
+        return phone.Phone(""), {"tailscale_login": "", "tailscale_name": "", "tailscale_port": 0}
+    found = phone.look(system, exe)
+    if found.state != "ready":
+        return found, {}
+    return found, {
+        "tailscale_login": found.login,
+        "tailscale_name": found.name,
+        "tailscale_port": found.port,
+    }
 
 
 def answers_file(at: Layout):
@@ -362,16 +382,21 @@ def _changing(work: Work) -> bool:
     return work.busy and any(ids.index(i) <= ids.index(CONNECT_AFTER) for i in doing)
 
 
-def _leave_when_closed(srv: ThreadingHTTPServer, work: Work, idle_s: float) -> None:
+def _leave_when_closed(srv: ThreadingHTTPServer, work: Work, idle_s: float, asked) -> None:
     """The page asks every second. When it stopped, its tab is closed and so are we; a browser
-    slows a tab in the background to about once a minute."""
-    while work.busy or time.monotonic() - work.seen < idle_s:
-        time.sleep(min(idle_s, 5))
+    slows a tab in the background to about once a minute. An update asks us to leave too."""
+    while work.busy or (time.monotonic() - work.seen < idle_s and not asked()):
+        time.sleep(min(idle_s, 1))
     srv.shutdown()
 
 
 def wizard(at: Layout, open_page, idle_s: float = 600.0) -> None:
     os.environ.update(steps.environment(at))
+    with service.window(at) as asked:
+        _wizard(at, open_page, idle_s, asked)
+
+
+def _wizard(at: Layout, open_page, idle_s: float, asked) -> None:
     work = Work(at)
     srv, ticket = make(at, work=work)
     if service.running(at):
@@ -381,7 +406,9 @@ def wizard(at: Layout, open_page, idle_s: float = 600.0) -> None:
     whole = steps.Ctx(at, {}).applied().get("openclaw") is not None
     work.begin([s for s in steps.STEPS if whole or s.id in EARLY])
     open_page(f"http://127.0.0.1:{srv.server_port}/#{ticket}")
-    threading.Thread(target=_leave_when_closed, args=(srv, work, idle_s), daemon=True).start()
+    threading.Thread(
+        target=_leave_when_closed, args=(srv, work, idle_s, asked), daemon=True
+    ).start()
     with contextlib.suppress(KeyboardInterrupt):
         srv.serve_forever()
     srv.server_close()

@@ -645,6 +645,66 @@ def test_a_ready_phone_is_written_into_the_settings(page, monkeypatch):
     assert len(ask("/api/state")[1]["phone"]["code"]) == 29
 
 
+def test_only_our_own_address_is_taken_away(tmp_path, monkeypatch):
+    """Also when the answers cannot be read: everything stops first."""
+    ran = []
+
+    class Asked(Tailscale):
+        def run(self, cmd, timeout_s, cwd=None):
+            ran.append(cmd)
+            return super().run(cmd, timeout_s, cwd)
+
+    ts = Asked(web={8443: to(phone.PANEL), 8444: to("http://127.0.0.1:3000")})
+    monkeypatch.setattr(phone, "program", lambda: "tailscale")
+    monkeypatch.setattr(steps, "RealSystem", lambda: ts)
+    monkeypatch.setattr(service, "clear_autostart", lambda: ran.append("autostart"))
+    at = Layout(tmp_path)
+    ours = BOTH | {"phone": True, "tailscale_login": "me@example.com"}
+    ours |= {"tailscale_name": "pc.tail1.ts.net", "tailscale_port": 8443}
+    for port, off in ((8443, True), (8444, False), (8445, False)):
+        ran.clear()
+        server.prepare(at, ours | {"tailscale_port": port})
+        assert cli.main(["--root", str(at.root), "remove"]) == 0
+        assert (["tailscale", "serve", f"--https={port}", "off"] in ran) is off
+        assert ran[0] == "autostart"
+    a = server.prepare(at, {"phone": False, "tailscale_port": 8443})
+    assert server.learn_phone(a)[1]["tailscale_port"] == 0 and ran[-1][-1] == "off"
+    answers.write(server.answers_file(at), "{")
+    ran.clear()
+    assert cli.main(["--root", str(at.root), "remove"]) == 0 and ran == ["autostart"]
+
+
+def test_an_update_closes_the_setup_page(tmp_path, monkeypatch):
+    monkeypatch.setattr(steps, "STEPS", [])
+    at, opened = Layout(tmp_path), threading.Event()
+    page = threading.Thread(target=server.wizard, args=(at, lambda url: opened.set()))
+    page.start()
+    assert opened.wait(20)
+    assert not service.close_windows(at, 0) or not page.is_alive()  # it needs a moment
+    assert cli.main(["--root", str(at.root), "stop"]) == 0
+    page.join(20)
+    assert not page.is_alive()
+    with service.window(at) as asked:  # a sign-in: only its owner can end it
+        assert not asked()
+        assert not service.close_windows(at, 0.3) and asked()
+    assert service.close_windows(at, 0.3)
+
+
+def test_the_command_line_learns_the_accounts_too(tmp_path, monkeypatch):
+    monkeypatch.setattr(steps, "STEPS", [])
+    ready = phone.Phone("ready", "", "me@example.com", "pc.tail1.ts.net", 8443)
+    monkeypatch.setattr(phone, "look", lambda *a: ready)
+    monkeypatch.setattr(render, "github", lambda: "gh")
+    monkeypatch.setattr(steps.RealSystem, "run", lambda *a, **k: CmdResult(0, "octo_corp\n"))
+    given = tmp_path / "a.json"
+    given.write_text(json.dumps(BOTH | {"phone": True, "github": True}), "utf-8")
+    at = Layout(tmp_path / "x")
+    assert cli.main(["--root", str(at.root), "apply", "--answers", str(given)]) == 0
+    ours = render.secretary(server.load(at), at)
+    assert ours["github"]["github_login"] == "octo_corp" and ours["github"]["github_enabled"]
+    assert ours["panel"]["panel_owner_login"] == "me@example.com"
+
+
 def test_the_qr_code_is_the_one_a_reader_understood():
     """Every length from 1 to 106 was read back with zxing-cpp 3 times on 2026-12-26; this
     keeps what was read then."""
@@ -669,8 +729,9 @@ def test_the_preparing_agent_can_only_read_the_web(tmp_path, monkeypatch):
     for name in ("openclaw.json", "openclaw.json.last-good"):
         answers.write(c.at.openclaw_home / name, ours)
     assert prep_agent.problem(cfg) == ""
-    monkeypatch.setenv("OPENCLAW_PROFILE", "../elsewhere")
-    assert prep_agent.problem(cfg) != ""
+    for other in ("../elsewhere", "default", "mine"):
+        monkeypatch.setenv("OPENCLAW_PROFILE", other)
+        assert prep_agent.problem(cfg) != ""
     assert not render.prep(ctx(tmp_path, prep=True, chatgpt=False).a)
 
 

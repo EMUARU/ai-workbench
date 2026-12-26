@@ -111,8 +111,11 @@ def look(system: System, exe: str | None, wait_s: float = 20.0) -> Phone:
     return Phone("failed")
 
 
-def stop(system: System, exe: str, port: int) -> None:
-    system.run([exe, "serve", f"--https={port}", "off"], 30)
+def stop(system: System, exe: str, name: str, port: int) -> None:
+    """Take our address away, unless something else is behind it by now."""
+    config = _json(system, exe, "serve", "status", "--json") or {}
+    if _served(config, name).get(port, "").rstrip("/") == PANEL:
+        system.run([exe, "serve", f"--https={port}", "off"], 30)
 
 
 def sign_in(exe: str) -> list[str]:
