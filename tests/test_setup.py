@@ -5,6 +5,7 @@ import hashlib
 import http.client
 import http.server
 import json
+import sys
 import threading
 import time
 import tomllib
@@ -346,6 +347,20 @@ def test_every_call_uses_our_own_openclaw(tmp_path, monkeypatch):
         assert cfg["paths"]["openclaw"] == str(c.at.openclaw)
 
 
+def test_the_page_without_a_window_writes_down_the_python_with_one(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys, "executable", r"C:\x\pythonw.exe")
+    assert steps.Ctx(Layout(tmp_path), {}).python == r"C:\x\python.exe"
+    assert server.Work(Layout(tmp_path)).python == r"C:\x\python.exe"
+
+
+@pytest.mark.parametrize("windows", [True, False])
+def test_the_skill_check_can_start_on_windows(tmp_path, monkeypatch, windows):
+    monkeypatch.setattr(render, "WINDOWS", windows)
+    c = ctx(tmp_path)
+    check = render.openclaw(c.a, c.at, "p")["security"]["installPolicy"]["exec"]
+    assert check.get("passEnv") == (["SYSTEMROOT", "USERPROFILE"] if windows else None)
+
+
 def test_the_owners_rules_stay(tmp_path):
     c = ctx(tmp_path)
     steps._settings(c)
@@ -358,6 +373,7 @@ def test_the_owners_rules_stay(tmp_path):
     text = file.read_text("utf-8")
     assert text.startswith("# 我的\n") and "一般與私密" in text
     assert "<router.toml>" not in text and "<!-- Add to" not in text
+    assert f'--home "{c.at.skill_reviews}" install' in text  # OpenClaw's own is blocked (#164)
     file.write_text(text + "再加一行\n", "utf-8")
     c.a["private"] = False
     steps._write_rules(c)

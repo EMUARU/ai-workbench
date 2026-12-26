@@ -15,7 +15,6 @@ import os
 import secrets
 import shutil
 import subprocess
-import sys
 import threading
 import time
 from http import HTTPStatus
@@ -26,7 +25,7 @@ from ai_workbench import vendors
 from ai_workbench.doctor.checks import SIGN_IN_OK, _profiles, _state
 from ai_workbench.filelock import locked
 from ai_workbench.setup import answers, phone, qr, render, service, steps
-from ai_workbench.setup.layout import WINDOWS, Layout
+from ai_workbench.setup.layout import WINDOWS, Layout, console_python
 
 MAX_BODY = 20_000
 FILES = {
@@ -45,8 +44,8 @@ CONNECT_AFTER = "agents"  # a sign-in needs the profile and its agents
 class Work:
     """One thing at a time in the background, and what the page shows about it."""
 
-    def __init__(self, at: Layout, python: str = sys.executable) -> None:
-        self.at, self.python = at, python
+    def __init__(self, at: Layout, python: str = "") -> None:
+        self.at, self.python = at, python or console_python()
         self.lock = threading.Lock()
         self.state: dict[str, str] = {}  # step id -> doing | done
         self.say = ""
@@ -332,12 +331,6 @@ def make(at: Layout, port: int = 0, work: Work | None = None) -> tuple[Threading
     srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     srv.daemon_threads = True
     return srv, ticket
-
-
-def console_python() -> str:
-    """The setup page itself runs without a window; a sign-in needs the Python with one."""
-    exe = sys.executable
-    return exe[: -len("pythonw.exe")] + "python.exe" if exe.lower().endswith("pythonw.exe") else exe
 
 
 def state(at: Layout, work: Work) -> dict:

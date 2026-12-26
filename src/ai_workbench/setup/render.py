@@ -210,6 +210,8 @@ def openclaw(a: dict, at: Layout, python: str) -> dict:
                 "source": "exec",
                 "command": python,
                 "args": ["-m", "ai_workbench.skills", "--home", str(at.skill_reviews), "policy"],
+                # OpenClaw starts it with nothing else, and Python on Windows needs these
+                **({"passEnv": ["SYSTEMROOT", "USERPROFILE"]} if WINDOWS else {}),
             },
         }
     }
