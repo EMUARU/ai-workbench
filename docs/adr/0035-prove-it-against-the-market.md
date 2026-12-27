@@ -26,5 +26,5 @@ The market also moved while we looked away: on 2026-12-18 we wrote that Claude D
 - Booking, buying and calling are on the list as losses. [0016](0016-vendor-personal-agents-are-peers.md) leaves them to the vendors, which does not fit "can do everything". The owner decided on 2026-12-27: the other gaps first, look at these three again in March 2027. Until then they stay losses.
 - Many of the unknown cells are items whose code changed the day they were checked. They come back when somebody looks at them again on the laptop.
 - The list has to be kept up: about 100 cells, looked at monthly.
-- Not covered: Grok, Copilot, Hermes and other open-source agents. The four are those with the most to offer one person in Taiwan. Adding one is one column.
+- The first four are those with the most to offer one person in Taiwan. The owner counts agent harnesses (Hermes, Orca and others) among "every product" too (2026-12-27) and will say when to compare them. Until they, Grok and Copilot have a column, the claim is about these four only, whatever the scoreboard says.
 - Limits of the sources: vendor pages describe, they do not prove. Some were read through a summarising reader or a stored copy, and OpenAI's memory help page could not be opened, so ChatGPT's memory rests on a press report.
