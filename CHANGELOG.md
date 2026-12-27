@@ -10,6 +10,7 @@
 
 ### Added
 
+- 角色聲音可以接著一段錄音往下說（#63，ADR 0025）：`characters.toml` 多了 `said`、`sound_ja`、`said_ja`、`timbre` 和 `credit`，中文日文各用自己的錄音；`scripts/voice_server.py` 用完整的模型在這台電腦的顯示卡上唸，有自己的 Python
 - 和市面產品比的計分板（ADR 0035）：`python -m ai_workbench.evals.market evals/market/matrix.toml` 列出對 ChatGPT、Claude、Gemini、Muse 哪裡贏、輸、不知道，輸的就是待辦；每個 PR 和每週一自動跑，不呼叫模型
 - 小窗可以用自己做的角色聲音唸，中文和日文同一個人（#63，ADR 0025）：`panel_characters` 指定資料夾（預設沒有），在這台電腦上跑；顯示卡忙的時候自動換回 `panel_speaker` 的聲音
 - 小窗開著聊天時，每分鐘請 OpenClaw 更新一次模型清單，隔一陣子後的第一句不用再等它（#63）；不呼叫模型，不花額度

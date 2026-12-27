@@ -2,9 +2,10 @@
 copied from a short recording (docs/panel.md, #63).
 
 ``[panel] panel_characters`` is a folder with ``characters.toml`` and the recordings. The
-program is llama.cpp's ``llama-server`` with a speech model, on this machine only. It holds
-half of a small graphics card, so it must be started with ``--sleep-idle-seconds``, and it is
-not woken while something else, such as a game, has the card.
+program is ``scripts/voice_server.py`` or llama.cpp's ``llama-server`` with a speech model, on
+this machine only. It holds half of a small graphics card, so it must be started with
+``--sleep-idle-seconds``, and it is not woken while something else, such as a game, has the
+card.
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ import subprocess
 import threading
 import time
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from ..secretary.config import SecretaryConfig
@@ -30,10 +31,13 @@ ALL_S = 9.0  # the turn included; then there is still time to ask another voice
 WAKE_S = 60.0  # the model is read from the disk
 REST_S = 60.0  # after a failure: one voice for the rest of the answer
 MAX_REF = 6_000_000  # bytes of one recording; 30 s at 48 kHz are 3 MB
+MAX_CREDIT = 200
+MAX_SAID = 600  # characters of what one recording says
 MAX_SOUND = 18_000_000
 _ID = re.compile(r"[a-z0-9][a-z0-9-]{0,30}")
 _KANA = re.compile(r"[\u3041-\u30ff]")
 _BRACKETS = re.compile(r"[()（）]")
+_STYLE = ("sound", "how", "said", "timbre")
 
 _rests_until = 0.0
 _waking = threading.Lock()
@@ -45,12 +49,21 @@ class Unready(Exception):
 
 
 @dataclass(frozen=True)
+class Style:
+    """How a character speaks one language."""
+
+    sound: Path
+    how: str = ""  # a description, or
+    said: str = ""  # the words of the recording: the sentence then continues it
+    timbre: Path | None = None  # another recording for the voice alone
+
+
+@dataclass(frozen=True)
 class Character:
     id: str
     name: str
-    sound: Path
-    how: str = ""  # how it speaks, in Chinese
-    how_ja: str = ""  # the same for Japanese sentences
+    zh: Style
+    ja: Style  # for sentences with kana
     seed: int = 1  # the same one each time, or every sentence sounds like someone else
 
 
@@ -58,13 +71,7 @@ def load(cfg: SecretaryConfig) -> list[Character]:
     """The characters in the owner's folder. ValueError, in words, when it is not right."""
     if not cfg.panel_characters:
         return []
-    folder = Path(cfg.panel_characters)
-    try:
-        data = tomllib.loads((folder / FILE).read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError) as exc:
-        raise ValueError(f"panel_characters：讀不到 {FILE}（{type(exc).__name__}）") from None
-    except tomllib.TOMLDecodeError as exc:
-        raise ValueError(f"panel_characters：{FILE} 寫錯了：{exc}") from None
+    folder, data = Path(cfg.panel_characters), _file(cfg)
     found: list[Character] = []
     rows = data.get("character")
     for row in rows if isinstance(rows, list) else []:
@@ -73,12 +80,25 @@ def load(cfg: SecretaryConfig) -> list[Character]:
         raise ValueError(f"panel_characters：{FILE} 裡沒有 [[character]]")
     if len({c.id for c in found}) < len(found):
         raise ValueError(f"panel_characters：{FILE} 有兩個一樣的 id")
+    credit = data.get("credit", "")
+    if not isinstance(credit, str) or len(credit) > MAX_CREDIT:
+        raise ValueError(f"panel_characters：credit 要是 {MAX_CREDIT} 個字以內的文字")
     return found
+
+
+def _file(cfg: SecretaryConfig) -> dict:
+    folder = Path(cfg.panel_characters)
+    try:
+        return tomllib.loads((folder / FILE).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ValueError(f"panel_characters：讀不到 {FILE}（{type(exc).__name__}）") from None
+    except tomllib.TOMLDecodeError as exc:
+        raise ValueError(f"panel_characters：{FILE} 寫錯了：{exc}") from None
 
 
 def _character(folder: Path, row: object) -> Character:
     row = row if isinstance(row, dict) else {}
-    given = {k: row.get(k, "") for k in ("id", "name", "sound", "how", "how_ja")}
+    given = {k: row.get(k, "") for k in ("id", "name", *_STYLE, *(f"{k}_ja" for k in _STYLE))}
     if not all(isinstance(v, str) for v in given.values()) or not _ID.fullmatch(given["id"]):
         raise ValueError("panel_characters：id 要用小寫英文、數字和 -，其他要是文字")
     if not given["name"].strip() or len(given["name"]) > 20:
@@ -86,14 +106,42 @@ def _character(folder: Path, row: object) -> Character:
     seed = row.get("seed", 1)
     if type(seed) is not int or not 0 <= seed < 2**31:
         raise ValueError(f"panel_characters：{given['id']} 的 seed 要是 0 以上的整數")
-    sound = folder / given["sound"]
-    if Path(given["sound"]).name != given["sound"] or sound.suffix not in (".wav", ".mp3"):
-        raise ValueError(f"panel_characters：{given['id']} 的 sound 要是同一個資料夾的 wav 或 mp3")
+    zh = _style(folder, given, "")
+    if given["sound_ja"]:
+        ja = _style(folder, given, "_ja")
+    elif given["said_ja"] or given["timbre_ja"]:
+        raise ValueError(
+            f"panel_characters：{given['id']} 的 said_ja、timbre_ja 要和 sound_ja 一起"
+        )
+    else:
+        ja = replace(zh, how=_plain(given["how_ja"]) or zh.how)
+    return Character(given["id"], given["name"].strip(), zh, ja, seed)
+
+
+def _style(folder: Path, given: dict[str, str], lang: str) -> Style:
+    who, said = given["id"], given["said" + lang].strip()
+    if len(said) > MAX_SAID:
+        raise ValueError(f"panel_characters：{who} 的 said{lang} 超過 {MAX_SAID} 個字")
+    sound = _recording(folder, who, "sound" + lang, given["sound" + lang])
+    timbre = given["timbre" + lang]
+    other = _recording(folder, who, "timbre" + lang, timbre) if timbre else None
+    if other and not said:
+        raise ValueError(f"panel_characters：{who} 的 timbre{lang} 要和 said{lang} 一起")
+    return Style(sound, _plain(given["how" + lang]), said, other)
+
+
+def _recording(folder: Path, who: str, key: str, name: str) -> Path:
+    sound = folder / name
+    if Path(name).name != name or sound.suffix not in (".wav", ".mp3"):
+        raise ValueError(f"panel_characters：{who} 的 {key} 要是同一個資料夾的 wav 或 mp3")
     if not sound.is_file() or sound.stat().st_size > MAX_REF:
-        raise ValueError(f"panel_characters：{given['id']} 的 sound 不在，或超過 6 MB")
+        raise ValueError(f"panel_characters：{who} 的 {key} 不在，或超過 6 MB")
+    return sound
+
+
+def _plain(how: str) -> str:
     # A bracket would end the description early, and the rest would be read aloud.
-    how, how_ja = (_BRACKETS.sub(" ", given[k]).strip() for k in ("how", "how_ja"))
-    return Character(given["id"], given["name"].strip(), sound, how, how_ja, seed)
+    return _BRACKETS.sub(" ", how).strip()
 
 
 def names(cfg: SecretaryConfig) -> dict[str, str]:
@@ -102,6 +150,17 @@ def names(cfg: SecretaryConfig) -> dict[str, str]:
         return {PREFIX + c.id: c.name for c in load(cfg)}
     except ValueError:
         return {}
+
+
+def credit(cfg: SecretaryConfig) -> str:
+    """Whose recordings these are, as the owner wrote it; many speakers ask to be named."""
+    if not cfg.panel_characters:
+        return ""
+    try:
+        load(cfg)
+        return str(_file(cfg).get("credit", "")).strip()
+    except ValueError:
+        return ""
 
 
 def say(cfg: SecretaryConfig, voice: str, text: str) -> bytes:
@@ -178,16 +237,22 @@ def _room(cfg: SecretaryConfig) -> bool:
 
 
 def _made(cfg: SecretaryConfig, who: Character, text: str, wait_s: float) -> bytes:
-    how = who.how_ja if who.how_ja and _KANA.search(text) else who.how
+    style = who.ja if _KANA.search(text) else who.zh
     try:
-        ref = base64.b64encode(who.sound.read_bytes()).decode()
+        refs = {"speaker_ref_b64": base64.b64encode(style.sound.read_bytes()).decode()}
+        if style.timbre:
+            refs["timbre_ref_b64"] = base64.b64encode(style.timbre.read_bytes()).decode()
     except OSError:
         raise Unready("its recording is gone") from None
     # Brackets at the start would be taken for a description of the voice and not be read.
     words = _BRACKETS.sub("，", text).strip("， ")
     if not words:
         raise Unready("nothing to say")
-    body = {"input": f"({how}){words}" if how else words, "speaker_ref_b64": ref, "seed": who.seed}
+    if style.said:  # the recording shows how; a description would change the voice
+        refs["speaker_ref_text"] = style.said
+    elif style.how:
+        words = f"({style.how}){words}"
+    body = {"input": words, **refs, "seed": who.seed}
     sound = _ask(cfg, "POST", "/tts", json.dumps(body).encode(), wait_s)
     if sound[:4] != b"RIFF" or len(sound) > MAX_SOUND:
         raise Unready("no sound came back")
