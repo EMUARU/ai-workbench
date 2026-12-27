@@ -29,6 +29,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from ai_workbench.panel import characters
 from ai_workbench.panel.gateway import SCOPES, STOP, Gateway, GatewayError, Refused
 from ai_workbench.secretary import cards
 from ai_workbench.secretary.config import SecretaryConfig
@@ -52,6 +53,7 @@ MAX_ALOUD = 200  # characters: the page sends one breath at a time
 ALOUD_WAIT_S = 11.0  # the page then uses the phone's voice
 SPEAKERS = ("", "microsoft", "tts-local-cli")  # none that could cost money
 SOUNDS = (".mp3", ".ogg", ".opus", ".wav", ".webm")
+OWN_ELSE = "zh-CN-XiaoyiNeural"  # reads on when a character cannot
 _VOICE = re.compile(r"zh-[A-Za-z]+-[A-Za-z]+Neural")
 HEAR_WAIT_S = 120.0  # a recognizer on this machine may take as long as the recording
 PHOTO_WAIT_S = 60.0  # the Gateway saves files before it answers
@@ -99,10 +101,21 @@ def check(cfg: SecretaryConfig) -> None:
         raise ValueError("panel_cards 要是 true 或 false")
     if cfg.panel_speaker not in SPEAKERS:
         raise ValueError(f"panel_speaker 要留空，或是 {'、'.join(SPEAKERS[1:])} 其中一個")
+    if not isinstance(cfg.panel_characters, str):
+        raise ValueError("panel_characters 要留空，或是一個資料夾")
+    port, free = cfg.panel_characters_port, cfg.panel_characters_free_mb
+    clash = cfg.panel_characters and port == cfg.panel_port
+    if type(port) is not int or not 1024 <= port <= 65535 or clash:
+        raise ValueError("panel_characters_port 要是 1024 到 65535，而且不是小窗自己的")
+    if type(free) is not int or free < 0:
+        raise ValueError("panel_characters_free_mb 要是 0 以上的整數")
     if not cfg.panel_chat:
-        if cfg.panel_voice or cfg.panel_cards or cfg.panel_speaker:
-            raise ValueError("panel_voice、panel_cards 和 panel_speaker 要先打開 panel_chat")
+        if cfg.panel_voice or cfg.panel_cards or cfg.panel_speaker or cfg.panel_characters:
+            raise ValueError(
+                "panel_voice、panel_cards、panel_speaker 和 panel_characters 要先打開 panel_chat"
+            )
         return
+    characters.load(cfg)  # a mistake in the owner's file is said here
     key = cfg.panel_chat_session
     found = _KEY.fullmatch(key) if isinstance(key, str) else None
     if not found:
@@ -639,17 +652,30 @@ def ready(cfg: SecretaryConfig, body: object = None) -> dict:
 
 def aloud(cfg: SecretaryConfig, body: object) -> dict:
     """One sentence as ``sound`` (base64 of a sound file), made by the voice that the owner
-    set and by no other: OpenClaw would go on to the next service it has a key for."""
+    set and by no other: OpenClaw would go on to the next service it has a key for. A
+    character that cannot speak now hands over to ``panel_speaker``."""
     text = body.get("text") if isinstance(body, dict) else None
     name = body.get("voice") if isinstance(body, dict) else None
-    if not cfg.panel_speaker or not isinstance(text, str) or not 0 < len(text.strip()) <= MAX_ALOUD:
+    if not isinstance(text, str) or not 0 < len(text.strip()) <= MAX_ALOUD:
+        raise ChatError("bad")
+    wait_s = ALOUD_WAIT_S
+    if isinstance(name, str) and name in characters.names(cfg):
+        began = time.monotonic()
+        try:
+            return {"sound": base64.b64encode(characters.say(cfg, name, text)).decode()}
+        except characters.Unready:
+            wait_s -= time.monotonic() - began
+        if not cfg.panel_speaker:
+            raise ChatError("mute")
+        name = OWN_ELSE
+    if not cfg.panel_speaker:
         raise ChatError("bad")
     asked = {"text": text, "provider": cfg.panel_speaker}  # naming it turns the others off
     if cfg.panel_speaker == "microsoft":
         if not isinstance(name, str) or not _VOICE.fullmatch(name):
             raise ChatError("bad")
         asked["voiceId"] = name
-    with _gateway(cfg, wait_s=ALOUD_WAIT_S) as gw:
+    with _gateway(cfg, wait_s=max(1.0, wait_s)) as gw:
         try:
             made = gw.call("tts.convert", asked)
         except Refused:
@@ -663,6 +689,15 @@ def aloud(cfg: SecretaryConfig, body: object) -> dict:
         return {"sound": base64.b64encode(file.read_bytes()).decode()}
     except OSError:
         raise ChatError("mute") from None
+
+
+def wake(cfg: SecretaryConfig, body: object) -> dict:
+    """An answer that will be read aloud was asked for: the character gets ready meanwhile."""
+    name = body.get("voice") if isinstance(body, dict) else None
+    if isinstance(name, str) and name in characters.names(cfg):
+        with contextlib.suppress(characters.Unready):
+            characters.wake(cfg, name)
+    return {"ok": True}
 
 
 def stop(cfg: SecretaryConfig, body: object = None) -> dict:

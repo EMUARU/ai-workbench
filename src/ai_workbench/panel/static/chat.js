@@ -3,7 +3,7 @@
 import { base64, makePhotos, ready } from "./photos.js";
 import { makeRich } from "./draw.js";
 import { makeReader, makeVoice } from "./voice.js";
-import { CARD, aloud, aloudSoFar, dreamt, makeListener, makeWatcher, meant, lastDay, sections, aimOf, merged, saidSince, UNHEARD, HEAR_MAX_S, MAX_ALL, MAX_PHOTOS, MAX_SEND, UNDO_MS, UNSEEN_MS, WHY, afterTry, again, ago, askOld, cleanOutbox, clock, delivered, gist, missing, nextToSend, openAnswers, paused, sayLine } from "./model.js";
+import { CARD, ownVoice, aloud, aloudSoFar, dreamt, makeListener, makeWatcher, meant, lastDay, sections, aimOf, merged, saidSince, UNHEARD, HEAR_MAX_S, MAX_ALL, MAX_PHOTOS, MAX_SEND, UNDO_MS, UNSEEN_MS, WHY, afterTry, again, ago, askOld, cleanOutbox, clock, delivered, gist, missing, nextToSend, openAnswers, paused, sayLine } from "./model.js";
 
 const KEYS = { outbox: "panel-outbox", draft: "panel-draft", shots: "panel-shots", talk: "panel-talk", answers: "panel-answers", aim: "panel-aim", seen: "panel-seen", space: "panel-space" };
 const KEEP = 40; // messages in the copy for offline
@@ -297,6 +297,7 @@ export function makeChat({ h, stored, store, changed, look, open, choose, pins, 
     byVoice = spoken;
     hushed.clear();
     skipped.clear();
+    if (talking || reads === "all" || (reads === "spoken" && spoken)) wake();
   }
 
   /** The page is not looked at any more: what comes until it is again counts as old. */
@@ -403,6 +404,8 @@ export function makeChat({ h, stored, store, changed, look, open, choose, pins, 
   }
 
   const post = (path, body, ms) => fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-Panel": "1" }, body: JSON.stringify(body), signal: AbortSignal.timeout(ms) });
+  /** An answer will be read: the owner's own voice may have to load, so it starts now. */
+  const wake = () => ownVoice(voiceName) && post("api/chat/wake", { voice: voiceName }, 5000).catch(() => {});
   const reader = makeReader({
     changed: () => dock(),
     failed(text) {
@@ -512,6 +515,7 @@ export function makeChat({ h, stored, store, changed, look, open, choose, pins, 
     talking.cut = false;
     reader.quiet(); // it has read all; what it hears now is not itself
     voice.start(makeListener(pause));
+    wake();
   }
 
   /** Nobody meant to cut in: it goes on with the sentence it was at. */

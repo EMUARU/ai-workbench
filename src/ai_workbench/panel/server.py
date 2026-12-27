@@ -184,6 +184,7 @@ class _Handler(BaseHTTPRequestHandler):
             "/api/chat/hear": (chat.hear, MAX_SOUND_BODY),
             "/api/chat/ready": (chat.ready, MAX_BODY),
             "/api/chat/aloud": (chat.aloud, MAX_BODY),
+            "/api/chat/wake": (chat.wake, MAX_BODY),
             "/api/task": (self.server.task, MAX_BODY),
             "/api/pin": (self.server.pin, MAX_BODY),
         }

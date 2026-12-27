@@ -163,6 +163,8 @@ def sample(now: datetime) -> dict:
         "spaces": {**part, "items": [{"id": "S1", "name": "春天的旅行"}]},
         "voice": False,
         "speaker": False,
+        "microsoft": False,
+        "characters": {},
         "chat_url": "",
         "needs": {**part, "items": needs},
         "quota": {**part, "items": quota},
