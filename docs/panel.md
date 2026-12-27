@@ -281,6 +281,38 @@ panel_voice = true   # 要先有 panel_chat，而且 OpenClaw 要有能用的聽
 | `"microsoft"` | 微軟的線上聲音，「外觀」裡選曉伊（預設，較自然，大陸口音）、曉臻、曉雨或雲哲 | 唸的那幾句送到微軟。免費、不用金鑰，但沒有保證一直能用 |
 | `"tts-local-cli"` | 這台電腦上的程式，在 `openclaw.json` 的 `tts.providers.tts-local-cli` 指定 | 不離開筆電 |
 
+#### 自己的角色聲音（預設沒有）
+
+`[panel] panel_characters` 填一個資料夾，裡面放 `characters.toml` 和每個角色十幾秒的錄音（wav 或 mp3）。「外觀」的「唸的聲音」就會多出這些角色，中文和日文是同一個聲音。文字不離開這台電腦。
+
+```toml
+[[character]]
+id = "girl"            # 小寫英文、數字、-
+name = "美少女"         # 「外觀」裡看到的名字
+sound = "girl.wav"     # 同一個資料夾，30 秒以內
+how = "像跟好朋友聊天，輕鬆自然，台灣腔"
+how_ja = "友達と話すように自然に"   # 句子裡有假名時用這個
+seed = 5               # 固定，每句才會是同一個人
+```
+
+**只用說話的人允許拿來做合成聲音的錄音**，並照他的條件註明出處。
+
+唸的是 [llama.cpp](https://github.com/ggml-org/llama.cpp) 的 `llama-server` 和 [VoxCPM2](https://huggingface.co/ggml-org/VoxCPM2-GGUF)（Apache 2.0，約 3.6 GB），要另外啟動，只聽本機：
+
+```
+llama-server -m VoxCPM2-Q8_0.gguf -mm mmproj-VoxCPM2-BF16.gguf --host 127.0.0.1 --port 8768 --sleep-idle-seconds 300 -c 2048 -np 1 -ngl 99
+```
+
+| 情境 | 小窗怎麼做 |
+| --- | --- |
+| 5 分鐘沒唸 | 程式把模型從顯示卡拿掉（`--sleep-idle-seconds`）。你送出會唸的訊息、或對話開始聽你說時，先叫醒它 |
+| 顯示卡剩不到 `panel_characters_free_mb`（預設 5500），例如在玩遊戲 | 不叫醒，改用 `panel_speaker` 的聲音。`"microsoft"` 時那幾句會送到微軟；空的就用手機的 |
+| 已經醒著才打開遊戲 | 最後一句的 5 分鐘後才讓出顯示卡 |
+| 一句超過 7 秒、程式沒開、出錯 | 同上，而且一分鐘內不再試，一段回覆不會一直換人唸 |
+| `characters.toml` 寫錯 | 小窗啟動時就說哪裡錯 |
+
+不同的埠用 `panel_characters_port`（預設 8768）。
+
 其他服務不接受，因為可能要付費。筆電的聲音唸不出來時，改用手機的聲音唸一分鐘再試。私密對話不唸。
 
 | 情境 | 小窗怎麼做 |

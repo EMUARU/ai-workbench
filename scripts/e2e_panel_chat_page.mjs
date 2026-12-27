@@ -154,6 +154,10 @@ class Laptop {
       this.readied = (this.readied ?? 0) + 1;
       return why("");
     }
+    if (url.pathname === "/api/chat/wake") {
+      (this.wakes ??= []).push(body);
+      return why("");
+    }
     if (url.pathname === "/api/chat/aloud") {
       (this.aloud ??= []).push(body);
       return this.sound ? r.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ why: "", sound: this.sound })) : why("mute");
@@ -509,9 +513,39 @@ const cases = {
     assert.ok(await p.isHidden("#ear"));
     assert.ok(r);
   },
+  "#63 the owner's own voice can be chosen, wakes when a message is sent, and may go away": async (p, l) => {
+    const r = await reader(p);
+    Object.assign(l.state, { speaker: true, microsoft: true, characters: { "own-girl": "美少女", "<img>": "壞" } });
+    l.sound = WAV;
+    const again = async () => {
+      await p.click("#refresh");
+      await p.evaluate(() => fetch("api/state").then(() => true));
+      await wait(300);
+    };
+    await again();
+    await write(p, "還不唸");
+    assert.equal(l.wakes, undefined);
+    await r.choose("都唸");
+    await p.click("#open-look");
+    const names = await p.locator('#sheet label:has(input[name="voice"])').allInnerTexts();
+    assert.deepEqual(names, ["美少女", "曉伊", "曉臻", "曉雨", "雲哲"]);
+    await p.click('#sheet label:has-text("美少女")');
+    await p.keyboard.press("Escape");
+    await write(p, "早安");
+    await until(() => l.wakes?.length === 1, "it gets ready");
+    assert.deepEqual(l.wakes[0], { voice: "own-girl" });
+    l.add("them", "一。");
+    await until(() => l.aloud?.length === 1, "asked");
+    assert.deepEqual(l.aloud[0], { text: "一。", voice: "own-girl" });
+    l.state.characters = {};
+    await again();
+    l.add("them", "二。");
+    await until(() => l.aloud.length === 2, "asked again");
+    assert.equal(l.aloud[1].voice, "zh-CN-XiaoyiNeural");
+  },
   "#63 the laptop's voice reads, two sentences ahead; when it fails the phone goes on": async (p, l) => {
     const r = await reader(p);
-    l.state.speaker = true;
+    l.state.speaker = l.state.microsoft = true;
     l.sound = WAV;
     await p.click("#refresh");
     await until(() => p.evaluate(() => fetch("api/state").then(() => true)), "state");

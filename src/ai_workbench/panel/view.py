@@ -20,7 +20,7 @@ from urllib.parse import urlsplit
 
 from ai_workbench import vendors
 from ai_workbench.doctor.system import RealSystem
-from ai_workbench.panel import facts, pins
+from ai_workbench.panel import characters, facts, pins
 from ai_workbench.router import attribution, dispatch, usage
 from ai_workbench.secretary import outside, persona, sources
 from ai_workbench.secretary.commitments import MAX_DECIDED, OPS, CommitmentStore
@@ -311,7 +311,9 @@ def snapshot(cfg: SecretaryConfig, now: datetime) -> dict:
         "facts": facts.offered(cfg),
         "private": cfg.panel_chat and cfg.panel_private != "off",
         "voice": cfg.panel_chat and cfg.panel_voice,
-        "speaker": cfg.panel_chat and bool(cfg.panel_speaker),
+        "speaker": cfg.panel_chat and bool(cfg.panel_speaker or cfg.panel_characters),
+        "microsoft": cfg.panel_chat and cfg.panel_speaker == "microsoft",
+        "characters": characters.names(cfg) if cfg.panel_chat else {},
         "needs": _part(lambda: _needs(cfg)),
         "quota": _part(lambda: _quota(cfg, now)),
         "work": _part(lambda: _work(cfg)),

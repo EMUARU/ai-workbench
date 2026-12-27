@@ -144,6 +144,11 @@ class SecretaryConfig:
     # Who reads answers aloud: "" is the phone itself. "microsoft" gets the words that are read;
     # "tts-local-cli" is a program on this computer that is set in OpenClaw.
     panel_speaker: str = ""
+    # Voices of the owner's own (docs/panel.md): a folder with characters.toml, read by a
+    # program on this computer. When it cannot speak, panel_speaker does.
+    panel_characters: str = ""
+    panel_characters_port: int = 8768
+    panel_characters_free_mb: int = 5500  # free on the graphics card, or it is not woken
     panel_private: str = "off"  # the private chat: "lock" (PIN, fingerprint), "confirm", "open"
     panel_private_leave_min: float = 15  # it closes by itself after this long without a touch
 
@@ -231,6 +236,9 @@ _SECTIONS = {
         "panel_cards",
         "panel_voice",
         "panel_speaker",
+        "panel_characters",
+        "panel_characters_port",
+        "panel_characters_free_mb",
         "panel_private",
         "panel_private_leave_min",
     },
@@ -259,6 +267,11 @@ def _anchor(cfg: SecretaryConfig, folder: PurePath) -> None:
                 setattr(cfg, key, _absolute(value, folder))
             except ValueError as exc:
                 raise ValueError(f"paths.{key} = {exc}") from None
+    if cfg.panel_characters and isinstance(cfg.panel_characters, str):
+        try:
+            cfg.panel_characters = _absolute(cfg.panel_characters, folder)
+        except ValueError as exc:
+            raise ValueError(f"panel.panel_characters = {exc}") from None
     cfg.folder = str(folder)
 
 

@@ -277,6 +277,7 @@ class Room:
             panel_cards=False,
             panel_voice=False,
             panel_speaker="",
+            panel_characters="",
         )
 
     def send(self, body: object) -> dict:

@@ -3,7 +3,7 @@ import { makeFind } from "./find.js";
 import { makeKept } from "./kept.js";
 import { makeChat } from "./chat.js";
 import { applyPalette, h } from "./draw.js";
-import { firstOutside, OUTSIDE, askAbout, outsideWaits, stillSeen, withoutSeen, STORY, spentWords, DEFAULT_LOOK, LAYOUTS, PALETTES, QUOTAS, SCHEMES, SECTIONS, SIZES, READS, PAUSES, VOICES, STARTS, UNCHANGED, VERSION, WINDOWS, WORK_STATES, ago, cleanAdds, cleanLook, clock, dueWords, gist, headline, laterTimes, nextExpiry, quotaView, sayLine, shiftTimes, summary, tasksOf, vendorView, webLink, withAdds, withLayout, withTask } from "./model.js";
+import { firstOutside, OUTSIDE, askAbout, outsideWaits, stillSeen, withoutSeen, STORY, spentWords, DEFAULT_LOOK, LAYOUTS, PALETTES, QUOTAS, SCHEMES, SECTIONS, SIZES, READS, PAUSES, STARTS, UNCHANGED, VERSION, WINDOWS, WORK_STATES, ago, cleanAdds, cleanLook, clock, dueWords, gist, headline, laterTimes, nextExpiry, quotaView, sayLine, shiftTimes, summary, tasksOf, vendorView, voiceNow, voicesOf, webLink, withAdds, withLayout, withTask } from "./model.js";
 
 const LOOK_KEY = "panel-look";
 const COPY_KEY = "panel-last";
@@ -201,7 +201,7 @@ function render() {
   const why = away || (loading && state && now - new Date(state.at).getTime() > OLD_MS ? "正在連筆電。" : "");
   $("notice").hidden = !why;
   $("notice").textContent = why && state ? `${why}下面是 ${clock(state.at, now)} 的樣子。` : why;
-  chat.state({ chat: state?.chat === true, voice: state?.voice === true, undo: look.undo, handsfree: look.handsfree, barge: look.barge, pause: look.pause, speaker: state?.speaker === true, voiceName: look.voice, read: look.read, chief: state?.chief ?? "總管", cards: state?.cards === true, things: listed(state?.promises), more: state?.promises.more > 0, spaces: listed(state?.spaces) });
+  chat.state({ chat: state?.chat === true, voice: state?.voice === true, undo: look.undo, handsfree: look.handsfree, barge: look.barge, pause: look.pause, speaker: state?.speaker === true, voiceName: voiceNow(state, look.voice), read: look.read, chief: state?.chief ?? "總管", cards: state?.cards === true, things: listed(state?.promises), more: state?.promises.more > 0, spaces: listed(state?.spaces) });
   if (view === "chat" && !state?.chat) show("home");
   $("open-find").hidden = !state?.chat;
   if (!state?.chat && sheet.dataset.kind === "find") sheet.close(); // it shows what was said
@@ -651,10 +651,10 @@ function quotaSheet(vendor) {
     split && live && h("div", { class: "card block" }, h("b", null, "這週是誰用的"), split.map(([k, v]) => h("div", { class: "pair" }, h("span", null, k), h("span", null, v))), !s.exact && h("div", { class: "small" }, "這是估計。")));
 }
 
-function choices(name, legend, table, extra, change = (id) => setLook({ [name]: id })) {
+function choices(name, legend, table, extra, change = (id) => setLook({ [name]: id }), now = look[name]) {
   return h("fieldset", null, h("legend", null, legend),
     h("div", { class: Object.keys(table).length === 2 ? "choices two" : "choices" }, Object.entries(table).map(([id, label]) =>
-      h("label", null, h("input", { type: "radio", id: `${name}-${id}`, name, value: id, checked: look[name] === id, onchange: () => change(id) }),
+      h("label", null, h("input", { type: "radio", id: `${name}-${id}`, name, value: id, checked: now === id, onchange: () => change(id) }),
         h("span", null, extra?.(id), label)))));
 }
 
@@ -686,7 +686,7 @@ function lookSheet(focus) {
     choices("quota", "額度顯示", QUOTAS),
     state?.chat && choices("start", "打開時先看", STARTS),
     state?.chat && ("speechSynthesis" in window || state.speaker) && choices("read", "回覆唸出來", READS),
-    state?.chat && state.speaker && choices("voice", "唸的聲音", VOICES),
+    state?.chat && Object.keys(voicesOf(state)).length > 0 && choices("voice", "唸的聲音", voicesOf(state), null, undefined, voiceNow(state, look.voice)),
     state?.voice && choices("pause", "對話時停多久算說完", PAUSES),
     state?.chat && h("div", { class: "card spaced" }, h("div", { class: "line" }, h("span", null, "按下答案後留 4 秒可以取消"), toggle("按下答案後留 4 秒可以取消", look.undo, (on) => setLook({ undo: on }))),
       state.voice && h("div", { class: "line" }, h("span", null, "說完直接送出，不先看文字"), toggle("說完直接送出，不先看文字", look.handsfree, (on) => setLook({ handsfree: on }))),

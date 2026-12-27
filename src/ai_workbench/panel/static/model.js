@@ -80,6 +80,21 @@ export function colours(c, layout) {
   return { ...c, paper: letter ? c.track : c.bg, paperSub: letter ? c.ink : c.sub, soft: mix(c.card, c.accent, 0.28) };
 }
 
+/** A character that the owner made; the laptop tells which there are. */
+export const ownVoice = (id) => typeof id === "string" && /^own-[a-z0-9][a-z0-9-]{0,30}$/.test(id);
+
+/** Every voice that can be chosen now, the owner's own first. */
+export function voicesOf(state) {
+  const own = Object.entries(state?.characters ?? {}).filter(([id]) => ownVoice(id));
+  return { ...Object.fromEntries(own), ...(state?.microsoft ? VOICES : {}) };
+}
+
+/** The chosen one, or another when it is not there any more. */
+export function voiceNow(state, chosen) {
+  const all = voicesOf(state);
+  return Object.hasOwn(all, chosen) ? chosen : Object.hasOwn(all, DEFAULT_LOOK.voice) ? DEFAULT_LOOK.voice : Object.keys(all)[0] ?? "";
+}
+
 /** Saved settings, checked one by one: a bad value falls back alone. */
 export function cleanLook(raw) {
   const r = raw && typeof raw === "object" ? raw : {};
@@ -98,7 +113,7 @@ export function cleanLook(raw) {
     undo: typeof r.undo === "boolean" ? r.undo : DEFAULT_LOOK.undo,
     read: pick(READS, "read"),
     pause: pick(PAUSES, "pause"),
-    voice: pick(VOICES, "voice"),
+    voice: ownVoice(r.voice) ? r.voice : pick(VOICES, "voice"),
     barge: typeof r.barge === "boolean" ? r.barge : DEFAULT_LOOK.barge,
     handsfree: typeof r.handsfree === "boolean" ? r.handsfree : DEFAULT_LOOK.handsfree,
     order: [...order, ...DEFAULT_LOOK.order.filter((s) => !order.includes(s))],
