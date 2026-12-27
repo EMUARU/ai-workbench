@@ -142,7 +142,7 @@ muse = { state = "yes", basis = "press", source = "https://www.inside.com.tw/art
 id = "errands"
 group = "主動做事"
 what = "訂位、買東西、打電話"
-next = "和「什麼都能做」的目標不合，要主人決定"
+next = "主人 2026-12-27 決定：先補別的，2027 年 3 月再看"
 ours = { state = "no", basis = "doc", source = "docs/adr/0016-vendor-personal-agents-are-peers.md", checked_on = 2026-12-27, note = "原本決定不做，交給各家的代理" }
 chatgpt = { state = "partial", basis = "official", source = "https://openai.com/index/bringing-dots-to-more-people-in-chatgpt/", checked_on = 2026-12-27, note = "會查和填，付款錢包只在美國" }
 claude = { state = "partial", basis = "official", source = "https://claude.com/resources/articles/claude-duet", checked_on = 2026-12-27, note = "官方說這類雜事比較弱，付款在美國" }

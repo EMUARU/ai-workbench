@@ -23,7 +23,7 @@ The market also moved while we looked away: on 2026-12-18 we wrote that Claude D
 
 - First reading (2026-12-27): 2 wins, 4 probable wins, no ties, 39 losses, 59 unknown, out of 104. Where we are ahead is where one vendor cannot go: carrying on at another vendor, choosing by remaining allowance.
 - Being ahead of everything at once is unlikely to be provable. Where the answer comes from the same model, we can expect to equal the vendor, not to beat it (proof, section 4).
-- Booking, buying and calling are on the list as losses. [0016](0016-vendor-personal-agents-are-peers.md) leaves them to the vendors, which does not fit "can do everything". That is the owner's decision, not changed here.
+- Booking, buying and calling are on the list as losses. [0016](0016-vendor-personal-agents-are-peers.md) leaves them to the vendors, which does not fit "can do everything". The owner decided on 2026-12-27: the other gaps first, look at these three again in March 2027. Until then they stay losses.
 - Many of the unknown cells are items whose code changed the day they were checked. They come back when somebody looks at them again on the laptop.
 - The list has to be kept up: about 100 cells, looked at monthly.
 - Not covered: Grok, Copilot, Hermes and other open-source agents. The four are those with the most to offer one person in Taiwan. Adding one is one column.
