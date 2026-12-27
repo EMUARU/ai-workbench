@@ -2,6 +2,7 @@
 one needs a graphics card and is tried by hand."""
 
 import base64
+import contextlib
 import http.client
 import importlib.util
 import io
@@ -171,7 +172,8 @@ class Weights:
     def _part(self):
         part = SimpleNamespace(cache="cpu", parameters=lambda: iter([SimpleNamespace(dtype=1)]))
 
-        def setup_cache(_n, _length, device, _dtype):
+        def setup_cache(_n, length, device, _dtype):
+            assert length == voice_server.LENGTH
             if device == "cuda" and self.full == "cache":
                 raise MemoryError
             part.cache = device
@@ -237,3 +239,77 @@ def test_63_it_counts_as_asleep_from_the_moment_it_starts_to_leave(server, clock
     clock[0] += 1000
     server.speaker.rest()
     assert seen == [True]
+
+
+class Bits:
+    """A tensor on the graphics card, as far as ``Recorded`` looks."""
+
+    dtype, is_cuda = "f", True
+
+    def __init__(self, value, shape=(1, 1)):
+        self.value, self.shape = value, shape
+
+    def clone(self):
+        return Bits(self.value, self.shape)
+
+    def copy_(self, other):
+        self.value = other.value
+
+
+@pytest.fixture
+def graphs(monkeypatch):
+    """CUDA graphs: work inside ``graph`` is noted and only done by ``replay``."""
+    made = []
+
+    class Graph:
+        def replay(self):
+            self.replays = getattr(self, "replays", 0) + 1
+            self.work()
+
+    @contextlib.contextmanager
+    def record(graph):
+        made.append(graph)
+        yield
+
+    cuda = SimpleNamespace(CUDAGraph=Graph, graph=record)
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(cuda=cuda))
+    return made
+
+
+def _doubles(graphs, ran):
+    def run(x, by=2):
+        ran.append(x.value)
+        out = Bits(x.value * by, x.shape)
+        if graphs:
+            graphs[-1].work = lambda: setattr(out, "value", x.value * by)
+        return out
+
+    return run
+
+
+def test_63_recorded_work_gives_what_the_model_gives_for_new_inputs(graphs):
+    ran = []
+    part = voice_server.Recorded(_doubles(graphs, ran), lambda x: x.shape[1] == 1)
+    first, second = part(Bits(3)), part(Bits(5))
+    assert (first.value, second.value) == (6, 10)  # the first is not overwritten
+    assert ran == [3, 3] and len(graphs) == 1  # once to warm up, once to record
+    assert part(Bits(5), by=3).value == 15 and len(graphs) == 2
+    assert part(Bits(5, (2, 1)), by=3).value == 15 and len(graphs) == 3
+
+
+def test_63_work_that_changes_its_size_or_runs_elsewhere_is_not_recorded(graphs):
+    part = voice_server.Recorded(_doubles(graphs, []), lambda x: x.shape[1] == 1)
+    assert part(Bits(3, (1, 9))).value == 6
+    elsewhere = Bits(4)
+    elsewhere.is_cuda = False
+    assert part(elsewhere).value == 8
+    assert graphs == []
+
+
+def test_63_the_recording_is_forgotten_when_the_weights_move(card):
+    model = voice_server.VoxCPM("m", 10)
+    model._tts, seen = Weights(), []
+    model._parts = [SimpleNamespace(forget=lambda: seen.append(model._tts.at))]
+    model.wake()
+    model.sleep()
+    assert seen == ["cpu", "cuda"]

@@ -37,6 +37,7 @@ MAX_BODY = 18_000_000  # two recordings of 6 MB as base64
 MAX_TEXT = 400
 MAX_WORDS = 1000  # of what a recording says
 MAX_S = 20.0  # the panel has long given up on the sentence
+LENGTH = 1536  # steps of memory: two recordings of 30 s with their words, and a long sentence
 KEPT = 12  # recordings that need not be prepared again
 _LOCAL = re.compile(r"(127\.0\.0\.1|localhost)(:\d+)?")
 
@@ -45,12 +46,66 @@ class Bad(Exception):
     """The request is wrong. The text goes back to the caller."""
 
 
+class Recorded:
+    """One part of the model, sent to the graphics card as a whole.
+
+    Python hands over hundreds of small jobs for each bit of sound, and the card waits for
+    them most of the time. A CUDA graph is a recording of these jobs that is started at once.
+    It only works for inputs of the same shapes and while the weights stay where they are.
+    """
+
+    def __init__(self, run: Callable, fits: Callable[..., bool]) -> None:
+        self._run, self._fits = run, fits
+        self.forget()
+
+    def forget(self) -> None:
+        self._graph = self._shapes = self._in = self._out = None
+
+    def __call__(self, *inputs, **fixed):
+        import torch
+
+        if not inputs[0].is_cuda or not self._fits(*inputs):
+            return self._run(*inputs, **fixed)
+        shapes = ([(i.shape, i.dtype) for i in inputs], fixed)
+        if self._shapes != shapes:
+            self.forget()
+            held = [i.clone() for i in inputs]
+            self._run(*held, **fixed)  # what is only set up once must not be recorded
+            graph = torch.cuda.CUDAGraph()
+            with torch.cuda.graph(graph):
+                out = self._run(*held, **fixed)
+            self._graph, self._in, self._out, self._shapes = graph, held, out, shapes
+        for held, new in zip(self._in, inputs, strict=True):
+            held.copy_(new)
+        self._graph.replay()
+        return self._out.clone()
+
+
+def faster(tts) -> list[Recorded]:
+    """Speeds up the library's model without changing what it computes."""
+    decoder, one = tts.feat_decoder, lambda *_: True
+    solve, encode = decoder.solve_euler, tts.feat_encoder.forward
+
+    def euler(x, t_span, mu, cond, cfg_value, use_cfg_zero_star):
+        return solve(x, t_span, mu, cond, cfg_value, use_cfg_zero_star)
+
+    parts = [Recorded(euler, one), Recorded(encode, lambda x: x.shape[1] == 1)]
+    decoder.solve_euler = lambda x, t_span, mu, cond, cfg_value=1.0, use_cfg_zero_star=True: parts[
+        0
+    ](x, t_span, mu, cond, cfg_value=cfg_value, use_cfg_zero_star=use_cfg_zero_star)
+    tts.feat_encoder.forward = parts[1]
+    for lm in (tts.base_lm, tts.residual_lm):
+        lm.forward_step = part = Recorded(lm.forward_step, one)
+        parts.append(part)
+    return parts
+
+
 class VoxCPM:
     """The model. ``torch`` is only needed from here on."""
 
     def __init__(self, model: str, steps: int) -> None:
         self._where, self._steps = model, steps
-        self._tts = None
+        self._tts, self._parts = None, []
         self._ready: OrderedDict[str, dict] = OrderedDict()
 
     def wake(self) -> None:
@@ -76,6 +131,8 @@ class VoxCPM:
         if not Path(where).is_dir():
             where = snapshot_download(where, revision=REVISION)
         self._tts = Model.from_pretrained(where, load_denoiser=False, optimize=False).tts_model
+        self._parts = faster(self._tts)
+        self._memory(gpu)
 
     def sleep(self) -> None:
         import torch
@@ -90,12 +147,17 @@ class VoxCPM:
         tts = self._tts
         if tts.device == device:
             return
+        for part in self._parts:
+            part.forget()
         tts.device = None  # until all of it has moved, or a failure would look like success
         tts.to(device)
-        dtype = next(tts.base_lm.parameters()).dtype
-        for lm in (tts.base_lm, tts.residual_lm):  # .to() leaves these where they were
-            lm.setup_cache(1, tts.config.max_length, device, dtype)
+        self._memory(device)  # .to() leaves it where it was
         tts.device = tts.config.device = device
+
+    def _memory(self, device: str) -> None:
+        """The library looks through 8192 steps for every bit of sound, used or not."""
+        for lm in (self._tts.base_lm, self._tts.residual_lm):
+            lm.setup_cache(1, LENGTH, device, next(lm.parameters()).dtype)
 
     def say(self, text: str, ref: bytes, words: str, timbre: bytes, seed: int) -> bytes:
         import torch
