@@ -53,6 +53,7 @@ All records were checked against what is built and running on 2026-12-26: [what 
 | [0033](0033-anyone-can-install-it.md) | Anyone can install it: one installer, one page of questions, the full feature set | Accepted; amends 0017 and 0019 |
 | [0034](0034-the-private-chat-is-a-page-of-its-own.md) | The private chat is a page of its own, behind a PIN or a fingerprint | Accepted |
 | [0035](0035-prove-it-against-the-market.md) | "Better than every product" is a claim we test: a scoreboard that may only err against us, and whose losses are the backlog | Accepted |
+| [0036](0036-ask-unless-the-button-was-allowed.md) | Operating the screen: ask unless the owner allowed that very button, whatever its language | Proposed |
 
 ## Plans that were dropped
 
