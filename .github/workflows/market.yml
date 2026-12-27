@@ -1,0 +1,26 @@
+# The scoreboard against other products (ADR 0035), on the run's summary page.
+# Calls no model. Weekly as well, because evidence goes out of date without a commit.
+name: Market scoreboard
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "0 1 * * 1" # Monday 09:00 in Taiwan
+
+permissions:
+  contents: read
+
+jobs:
+  scoreboard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0 # which code changed after somebody last looked
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: pip install -e .
+      - run: python -m ai_workbench.evals.market evals/market/matrix.toml >> "$GITHUB_STEP_SUMMARY"

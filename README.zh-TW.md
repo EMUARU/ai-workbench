@@ -78,6 +78,7 @@
 | 分派規則 | `src/ai_workbench/router/` | 依新鮮的額度讀數選帳號；強模型配速；讀數不明不自動派（[說明](docs/router.md)） |
 | 額度與花費帳本 | `router/usage.py`、`router/attribution.py` | 整體用量白話報表；分開主人自己用的和平台用的（[說明](docs/usage.md)） |
 | 結果與評測 | `router/outcomes.py`、`src/ai_workbench/evals/` | 記錄派出的工作結果，重做率高的類型直接交給強模型；評測題格式 |
+| 和市面產品比 | [`evals/market/`](evals/market/matrix.toml) | 對 ChatGPT、Claude、Gemini、Muse 哪裡贏、哪裡輸，附來源；還沒證明的不說（[ADR 0035](docs/adr/0035-prove-it-against-the-market.md)） |
 | 拒答改派 | `evals/refusal.py`、`router/legality.py` | 量各模型過度拒答，合法要求改派；合法性是硬底線（[說明](docs/refusal-lane.md)） |
 | 私密／一般記憶 | `src/ai_workbench/scopes/` | 兩個 OpenClaw 代理與外洩稽核（[說明](docs/private-general.md)） |
 | 祕書 | `src/ai_workbench/secretary/` | 晨報、沒新事不花額度、追承諾、預先授權規則、ntfy 推播（[說明](docs/secretary.md)） |
