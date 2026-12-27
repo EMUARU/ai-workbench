@@ -283,7 +283,7 @@ panel_voice = true   # 要先有 panel_chat，而且 OpenClaw 要有能用的聽
 
 #### 自己的角色聲音（預設沒有）
 
-`[panel] panel_characters` 填一個資料夾，裡面放 `characters.toml` 和每個角色十幾秒的錄音（wav 或 mp3）。「外觀」的「唸的聲音」就會多出這些角色，中文和日文是同一個聲音。文字不離開這台電腦。
+`[panel] panel_characters` 填一個資料夾，裡面放 `characters.toml` 和每個角色十幾秒的錄音（wav 或 mp3）。「外觀」的「唸的聲音」就會多出這些角色，中文和日文是同一個聲音。角色唸的文字不離開這台電腦；它不能唸時換別的聲音，見下面的表。
 
 ```toml
 [[character]]
@@ -308,7 +308,8 @@ llama-server -m VoxCPM2-Q8_0.gguf -mm mmproj-VoxCPM2-BF16.gguf --host 127.0.0.1 
 | 5 分鐘沒唸 | 程式把模型從顯示卡拿掉（`--sleep-idle-seconds`）。你送出會唸的訊息、或對話開始聽你說時，先叫醒它 |
 | 顯示卡剩不到 `panel_characters_free_mb`（預設 5500），例如在玩遊戲 | 不叫醒，改用 `panel_speaker` 的聲音。`"microsoft"` 時那幾句會送到微軟；空的就用手機的 |
 | 已經醒著才打開遊戲 | 最後一句的 5 分鐘後才讓出顯示卡 |
-| 一句超過 7 秒、程式沒開、出錯 | 同上，而且一分鐘內不再試，一段回覆不會一直換人唸 |
+| 一句超過 7 秒（連排隊 9 秒）、程式沒開、出錯 | 同上，而且一分鐘內不再試，一段回覆不會一直換人唸 |
+| 要唸時還沒醒 | 先用別的聲音唸，同時叫醒；醒了就換回角色，所以那段回覆會換一次聲音 |
 | `characters.toml` 寫錯 | 小窗啟動時就說哪裡錯 |
 
 不同的埠用 `panel_characters_port`（預設 8768）。

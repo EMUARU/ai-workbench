@@ -25,7 +25,8 @@ from ..secretary.config import SecretaryConfig
 
 FILE = "characters.toml"
 PREFIX = "own-"  # so that a character is never taken for a voice of another service
-WAIT_S = 7.0  # for one sentence; then there is still time to ask another voice
+WAIT_S = 7.0  # for one sentence, once it is its turn
+ALL_S = 9.0  # the turn included; then there is still time to ask another voice
 WAKE_S = 60.0  # the model is read from the disk
 REST_S = 60.0  # after a failure: one voice for the rest of the answer
 MAX_REF = 6_000_000  # bytes of one recording; 30 s at 48 kHz are 3 MB
@@ -36,6 +37,7 @@ _BRACKETS = re.compile(r"[()（）]")
 
 _rests_until = 0.0
 _waking = threading.Lock()
+_turn = threading.Lock()  # the page asks for two sentences at once, the program makes one
 
 
 class Unready(Exception):
@@ -108,11 +110,19 @@ def say(cfg: SecretaryConfig, voice: str, text: str) -> bytes:
     if time.monotonic() < _rests_until:
         raise Unready("it failed a moment ago")
     who = _named(cfg, voice)
+    ends = time.monotonic() + ALL_S
     try:
-        if _asleep(cfg):
-            wake(cfg, voice)
-            raise Unready("asleep")
-        return _made(cfg, who, text, WAIT_S)
+        if not _turn.acquire(timeout=ALL_S):
+            raise Unready("too slow")
+        try:
+            if _asleep(cfg):
+                wake(cfg, voice)
+                raise Unready("asleep")
+            if (left := min(WAIT_S, ends - time.monotonic())) <= 0:
+                raise Unready("too slow")
+            return _made(cfg, who, text, left)
+        finally:
+            _turn.release()
     except Unready:
         _rests_until = time.monotonic() + REST_S
         raise

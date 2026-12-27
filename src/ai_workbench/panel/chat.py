@@ -104,7 +104,8 @@ def check(cfg: SecretaryConfig) -> None:
     if not isinstance(cfg.panel_characters, str):
         raise ValueError("panel_characters 要留空，或是一個資料夾")
     port, free = cfg.panel_characters_port, cfg.panel_characters_free_mb
-    if type(port) is not int or not 1024 <= port <= 65535 or port == cfg.panel_port:
+    clash = cfg.panel_characters and port == cfg.panel_port
+    if type(port) is not int or not 1024 <= port <= 65535 or clash:
         raise ValueError("panel_characters_port 要是 1024 到 65535，而且不是小窗自己的")
     if type(free) is not int or free < 0:
         raise ValueError("panel_characters_free_mb 要是 0 以上的整數")

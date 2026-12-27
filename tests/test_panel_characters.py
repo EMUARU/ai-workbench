@@ -1,6 +1,7 @@
 """The owner's own voices (#63): a program on this computer that is not always there."""
 
 import base64
+import contextlib
 import json
 import threading
 import time
@@ -42,6 +43,7 @@ class Program(ThreadingHTTPServer):
 
     def __init__(self):
         super().__init__(("127.0.0.1", 0), _Answers)
+        self.one = contextlib.nullcontext()
         self.asleep, self.asked, self.sound, self.slow, self.status = False, [], WAV, 0.0, 200
 
 
@@ -61,7 +63,8 @@ class _Answers(BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.server.asked.append((self.path, body))
-        time.sleep(self.server.slow)
+        with self.server.one:
+            time.sleep(self.server.slow)
         self.server.asleep = False
         self._send(self.server.status, self.server.sound)
 
@@ -185,6 +188,27 @@ def test_63_when_the_character_cannot_speak_the_other_voice_does(
     before = len(program.asked)
     chat.aloud(cfg, asked)  # the next sentence does not change the voice again, nor wait
     assert len(program.asked) == before and len(microsoft.calls) == 2
+
+
+def test_63_a_sentence_that_waits_for_the_one_before_is_not_too_slow(cfg, program, monkeypatch):
+    monkeypatch.setattr(characters, "WAIT_S", 0.7)
+    program.slow = 0.4
+    program.one = threading.Lock()  # as with -np 1
+    got = []
+    ask = lambda: got.append(characters.say(cfg, "own-girl", "早安"))  # noqa: E731
+    both = [threading.Thread(target=ask) for _ in range(2)]
+    for t in both:
+        t.start()
+    for t in both:
+        t.join()
+    assert got == [WAV, WAV]
+
+
+def test_63_an_unused_port_setting_stops_nobody(cfg, tmp_path):
+    used = replace(cfg, openclaw_config=str(tmp_path / "openclaw.json"), panel_port=8768)
+    chat.check(replace(used, panel_characters="", panel_characters_port=8768))
+    with pytest.raises(ValueError, match="panel_characters_port"):
+        chat.check(replace(used, panel_characters_port=8768))
 
 
 def test_63_without_another_voice_the_phone_reads(cfg, program):
