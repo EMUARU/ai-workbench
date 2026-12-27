@@ -139,6 +139,28 @@ gemini = { state = "yes", basis = "official", source = "https://blog.google/intl
 muse = { state = "yes", basis = "press", source = "https://www.inside.com.tw/article/43131-meta-muse-taiwan-hands-on-free-cloud-computer-agent", checked_on = 2026-12-27, note = "可選要接哪些 App，寄信前先問" }
 
 [[items]]
+id = "drives-computer"
+group = "主動做事"
+what = "看著電腦畫面，自己按按鈕、打字"
+next = "先拿 Claude 桌面版做一件真的事，看中文按鈕它問不問；自己做的照 ADR 0036"
+ours = { state = "no", basis = "doc", source = "docs/adr/0036-ask-unless-the-button-was-allowed.md", checked_on = 2026-12-28, note = "OpenClaw 有實驗外掛，沒有逐步確認，所以沒開" }
+chatgpt = { state = "partial", basis = "press", source = "https://technews.tw/2026/12/19/openai-skydive-windows-plus-users-free-trial/", checked_on = 2026-12-28, note = "Skydive：Plus 每週 1 小時，到 2027-01-02" }
+claude = { state = "yes", basis = "official", source = "https://support.claude.com/en/articles/14128542-use-computer-use", checked_on = 2026-12-28, note = "Pro 可用，Windows 和 Mac；每個程式先問，瀏覽器只能看" }
+gemini = { state = "no", basis = "press", source = "https://ppc.land/geminis-mac-computer-use-goes-free-in-4-countries-26-days-after-launch/", checked_on = 2026-12-28, note = "只有 Mac、四個國家，沒有台灣" }
+muse = { state = "partial", basis = "press", source = "https://sqmagazine.co.uk/meta-muse-ai-agent-windows-pc-control/", checked_on = 2026-12-28, note = "這篇說 Windows 版可以選擇讓它操作電腦，另一篇說只在雲端做" }
+
+[[items]]
+id = "drives-phone"
+group = "主動做事"
+what = "在你的手機上操作別的 App"
+next = "等電腦上的做好再看；OpenClaw 的說明沒有寫能操作 Android"
+ours = { state = "no", basis = "doc", source = "docs/adr/0036-ask-unless-the-button-was-allowed.md", checked_on = 2026-12-28, note = "沒有做" }
+chatgpt = { state = "unknown", note = "還沒查" }
+claude = { state = "not_found", basis = "official", source = "https://support.claude.com/en/articles/14128542-use-computer-use", checked_on = 2026-12-28, note = "說明頁只寫電腦" }
+gemini = { state = "no", basis = "official", source = "https://support.google.com/gemini/answer/16940971?hl=en", checked_on = 2026-12-28, note = "五個國家、幾款手機，沒有台灣" }
+muse = { state = "unknown", note = "還沒查" }
+
+[[items]]
 id = "errands"
 group = "主動做事"
 what = "訂位、買東西、打電話"
