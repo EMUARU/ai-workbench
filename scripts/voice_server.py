@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import base64
 import binascii
+import contextlib
 import gc
 import hashlib
 import io
@@ -53,6 +54,15 @@ class VoxCPM:
         self._ready: OrderedDict[str, dict] = OrderedDict()
 
     def wake(self) -> None:
+        try:
+            self._wake()
+            return
+        except Exception as exc:  # most likely the graphics card is full: leave nothing on it
+            why = type(exc).__name__
+        self.sleep()  # out here, where the failure no longer holds what it was working on
+        raise RuntimeError(why)
+
+    def _wake(self) -> None:
         import torch
 
         gpu = "cuda" if torch.cuda.is_available() else "cpu"
@@ -70,7 +80,8 @@ class VoxCPM:
     def sleep(self) -> None:
         import torch
 
-        self._move("cpu")
+        if self._tts is not None:
+            self._move("cpu")
         gc.collect()
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
@@ -79,15 +90,17 @@ class VoxCPM:
         tts = self._tts
         if tts.device == device:
             return
+        tts.device = None  # until all of it has moved, or a failure would look like success
         tts.to(device)
-        tts.device = tts.config.device = device
         dtype = next(tts.base_lm.parameters()).dtype
         for lm in (tts.base_lm, tts.residual_lm):  # .to() leaves these where they were
             lm.setup_cache(1, tts.config.max_length, device, dtype)
+        tts.device = tts.config.device = device
 
     def say(self, text: str, ref: bytes, words: str, timbre: bytes, seed: int) -> bytes:
         import torch
 
+        text = re.sub(r"\s+", " ", text)  # as the library's own entry does
         voice = self._voice(ref, words, timbre)
         torch.manual_seed(seed)
         ends, parts = time.monotonic() + MAX_S, []
@@ -161,8 +174,8 @@ class Speaker:
         if self._one.acquire(blocking=False):
             try:
                 if self._now() - self._used >= self._idle_s:
+                    self.asleep = True  # first: who asks meanwhile must look for room again
                     self._model.sleep()
-                    self.asleep = True
             finally:
                 self._one.release()
 
@@ -243,11 +256,18 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as exc:  # the next sentence may work
             print(f"voice: {type(exc).__name__}", file=sys.stderr, flush=True)
             return self._said(500, "failed")
-        self._send(200, sound, "audio/wav")
+        with contextlib.suppress(OSError):  # the panel does not wait for ever
+            self._send(200, sound, "audio/wav")
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+    # On Windows this would let a second program answer on the same port.
+    allow_reuse_address = sys.platform != "win32"
 
 
 def serve(speaker: Speaker, port: int) -> ThreadingHTTPServer:
-    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    server = Server(("127.0.0.1", port), Handler)
     server.speaker = speaker
     return server
 

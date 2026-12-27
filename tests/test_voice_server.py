@@ -6,9 +6,11 @@ import http.client
 import importlib.util
 import io
 import json
+import sys
 import threading
 import wave
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -156,3 +158,82 @@ def test_63_it_takes_only_what_it_knows(server):
     assert _ask(server, "GET", "/other")[0] == 404
     assert _ask(server, path="/other", body={"a": 1})[0] == 404
     assert _ask(server, **{"Content-Length": str(voice_server.MAX_BODY + 1)})[0] == 413
+
+
+class Weights:
+    """The library's model as far as moving goes. ``full`` is a graphics card without room."""
+
+    def __init__(self):
+        self.device, self.at, self.full = "cpu", "cpu", ""
+        self.config = SimpleNamespace(device="cpu", max_length=8)
+        self.base_lm, self.residual_lm = self._part(), self._part()
+
+    def _part(self):
+        part = SimpleNamespace(cache="cpu", parameters=lambda: iter([SimpleNamespace(dtype=1)]))
+
+        def setup_cache(_n, _length, device, _dtype):
+            if device == "cuda" and self.full == "cache":
+                raise MemoryError
+            part.cache = device
+
+        part.setup_cache = setup_cache
+        return part
+
+    def to(self, device):
+        self.at = "some of it"
+        if device == "cuda" and self.full == "weights":
+            raise MemoryError
+        self.at = device
+
+    def where(self):
+        return {
+            self.device,
+            self.config.device,
+            self.at,
+            self.base_lm.cache,
+            self.residual_lm.cache,
+        }
+
+
+@pytest.fixture
+def card(monkeypatch):
+    cuda = SimpleNamespace(is_available=lambda: True, emptied=0)
+    cuda.empty_cache = lambda: setattr(cuda, "emptied", cuda.emptied + 1)
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(cuda=cuda))
+    return cuda
+
+
+@pytest.mark.parametrize("full", ["weights", "cache"])
+def test_63_a_full_graphics_card_leaves_nothing_there_and_the_next_try_works(card, full):
+    model = voice_server.VoxCPM("m", 10)
+    model._tts = tts = Weights()
+    tts.full = full
+    with pytest.raises(RuntimeError, match="MemoryError"):
+        model.wake()
+    assert tts.where() == {"cpu"} and card.emptied == 1
+    tts.full = ""
+    model.wake()
+    assert tts.where() == {"cuda"}
+    model.sleep()
+    assert tts.where() == {"cpu"} and card.emptied == 2
+
+
+def test_63_a_failed_first_load_gives_the_memory_back(card, monkeypatch, tmp_path):
+    def fails(*_, **__):
+        raise MemoryError
+
+    monkeypatch.setitem(sys.modules, "huggingface_hub", SimpleNamespace(snapshot_download=fails))
+    library = SimpleNamespace(VoxCPM=SimpleNamespace(from_pretrained=fails))
+    monkeypatch.setitem(sys.modules, "voxcpm", library)
+    with pytest.raises(RuntimeError):
+        voice_server.VoxCPM(str(tmp_path), 10).wake()
+    assert card.emptied == 1
+
+
+def test_63_it_counts_as_asleep_from_the_moment_it_starts_to_leave(server, clock):
+    server.speaker.asleep = False
+    seen = []
+    server.model.sleep = lambda: seen.append(server.speaker.asleep)
+    clock[0] += 1000
+    server.speaker.rest()
+    assert seen == [True]
