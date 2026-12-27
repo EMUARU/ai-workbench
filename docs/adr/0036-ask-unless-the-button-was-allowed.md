@@ -18,7 +18,7 @@ OpenClaw has a `computer` tool, on Windows through the experimental `cua-compute
 2. **A tool of our own stands in front of OpenClaw's.** The agent gets only ours; `computer` is denied to every agent. A check beside their tool would see the call but not the window, and could not look again after the owner answered. If ours is not loaded, there is no tool at all.
 3. **Everything that acts asks, unless the owner allowed that very element.** Without a question it may only look at a window of a program the owner opened up, and scroll a document or list in it.
 4. **One question can cover a window.** It lists the buttons, tabs and fields by name; the owner allows the list. So a calculator asks once, not six times. Anything else, such as a person in a chat list, asks each time.
-5. **An allowance is narrow and short.** It holds for one open window, the same role and label, and a single left click or filling an empty field. It ends when the window closes, when its buttons, tabs or fields are no longer those the owner saw, or when the task ends. After a field was filled, the next press in that window asks and shows the text. If two elements share role and label, or the look was cut short or filtered, there is no allowance. A field whose value is not reported counts as not empty.
+5. **An allowance is narrow and short.** It holds for one open window, the same role and label, and a single left click or filling an empty field. It ends when the window closes, when its buttons, tabs or fields are no longer those the owner saw, or when the task ends. After a field was filled, or anything else changed by an action that asked (another item chosen, a box ticked), every press in that window asks and shows the text filled in; if the text does not fit in the question, it is blocked. Filling sets the value and never types keys, and text with a line break or control character is blocked, because it could send. If two elements share role and label, or the look was cut short or filtered, there is no allowance. A field whose value is not reported counts as not empty.
 6. **Word lists (Traditional and Simplified Chinese, Japanese, English) only make it stricter.** Send, pay, delete, agree and the like are left out of the list in 4, so they ask every time, marked red. A word missing from the lists costs the warning, not the question.
 7. **It looks again right before pressing.** If the element or the window is not what the question showed, nothing is pressed.
 8. **Blocked, not asked**: clicks at a position on the screen, the keyboard, dragging, other kinds of click, pictures of the whole desktop, recording, starting or ending programs, and any element without a name. Nobody can judge "click at 312, 540", and what Enter does depends on where the cursor is. The agent is told only about windows of programs opened up.
@@ -37,9 +37,9 @@ OpenClaw has a `computer` tool, on Windows through the experimental `cua-compute
 
 On a test window with harmless buttons, never on real programs. If 1, 2 or 3 fails, it is not built this way.
 
-1. A plugin can use the screen provider while `computer` stays denied to the agents.
+1. A plugin can use the screen provider while `computer` stays denied to the agents, and can ask the owner about its own tool (OpenClaw refuses some calls from outside plugins; `before_tool_call` is the documented way to ask).
 2. The program's file can be established for a window, not only its display name.
 3. An element reference still means the same element right after looking again.
-4. Roles, labels and values come through for the Chinese and Japanese programs the owner uses.
+4. Filling a field only fills it, in the programs the owner uses. Roles, labels and values come through for the Chinese and Japanese programs the owner uses.
 5. The question reaches the panel (#63); today it would only appear in OpenClaw's own page on the laptop.
-6. The laptop's OpenClaw runs on the owner's desktop. The Store (MSIX) build works on a separate one.
+6. The laptop's OpenClaw runs on the owner's desktop. The Store (MSIX) build works on a separate one, and its documentation calls the way around that unsupported.
