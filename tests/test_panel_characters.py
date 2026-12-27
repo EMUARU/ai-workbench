@@ -134,6 +134,7 @@ def test_63_the_snapshot_offers_them(cfg, folder, tmp_path):
     got = view.snapshot(cfg, datetime.now(UTC))
     assert got["speaker"] and not got["microsoft"]
     assert got["characters"] == {"own-girl": "美少女", "own-sister": "姐姐"}
+    assert got["voice_credit"] == ""
     assert str(folder) not in json.dumps(got["characters"])
 
 
@@ -298,3 +299,44 @@ def test_63_the_folder_counts_from_the_settings_file(tmp_path):
     file = tmp_path / "secretary.toml"
     file.write_text('[panel]\npanel_characters = "voices"\n', encoding="utf-8")
     assert load_config(file).panel_characters == str(tmp_path / "voices")
+
+
+@pytest.mark.parametrize(
+    ("more", "word"),
+    [
+        ('said_ja = "はい"', "sound_ja"),
+        ('timbre_ja = "girl.wav"', "sound_ja"),
+        ('timbre = "girl.wav"', "said"),
+        ('said = "好"\ntimbre = "gone.wav"', "timbre"),
+        ('sound_ja = "../girl.wav"', "sound_ja"),
+        (f'said = "{"好" * 601}"', "said"),
+    ],
+)
+def test_63_a_mistake_in_a_continued_recording_is_said(cfg, folder, more, word):
+    (folder / characters.FILE).write_text(FILE + more + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match=word):
+        characters.load(cfg)
+
+
+def test_63_a_continued_recording_needs_no_description(cfg, folder, program):
+    (folder / characters.FILE).write_text(
+        FILE + 'how = "慢慢說"\nsaid = "早安。"\nsound_ja = "girl.wav"\n', encoding="utf-8"
+    )
+    characters.say(cfg, "own-sister", "好")
+    characters.say(cfg, "own-sister", "はい")
+    zh, ja = (body for _, body in program.asked)
+    assert (zh["input"], zh["speaker_ref_text"]) == ("好", "早安。")
+    assert ja["input"] == "はい" and "speaker_ref_text" not in ja
+    assert base64.b64decode(ja["speaker_ref_b64"]) == b"girl"
+
+
+def test_63_whose_recordings_they_are_is_shown(cfg, folder):
+    file = folder / characters.FILE
+    file.write_text('credit = "某某（https://example.com/）"\n' + FILE, encoding="utf-8")
+    assert characters.credit(cfg) == "某某（https://example.com/）"
+    assert characters.credit(replace(cfg, panel_characters="")) == ""
+    for wrong in ("5", f'"{"好" * 201}"'):
+        file.write_text(f"credit = {wrong}\n" + FILE, encoding="utf-8")
+        with pytest.raises(ValueError, match="credit"):
+            characters.load(cfg)
+        assert characters.credit(cfg) == ""

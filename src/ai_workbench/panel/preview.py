@@ -165,6 +165,7 @@ def sample(now: datetime) -> dict:
         "speaker": False,
         "microsoft": False,
         "characters": {},
+        "voice_credit": "",
         "chat_url": "",
         "needs": {**part, "items": needs},
         "quota": {**part, "items": quota},

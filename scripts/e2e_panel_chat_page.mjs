@@ -515,7 +515,7 @@ const cases = {
   },
   "#63 the owner's own voice can be chosen, wakes when a message is sent, and may go away": async (p, l) => {
     const r = await reader(p);
-    Object.assign(l.state, { speaker: true, microsoft: true, characters: { "own-girl": "美少女", "<img>": "壞" } });
+    Object.assign(l.state, { speaker: true, microsoft: true, characters: { "own-girl": "美少女", "<img>": "壞" }, voice_credit: "某某<b>" });
     l.sound = WAV;
     const again = async () => {
       await p.click("#refresh");
@@ -529,6 +529,7 @@ const cases = {
     await p.click("#open-look");
     const names = await p.locator('#sheet label:has(input[name="voice"])').allInnerTexts();
     assert.deepEqual(names, ["美少女", "曉伊", "曉臻", "曉雨", "雲哲"]);
+    assert.match(await p.innerText("#sheet"), /聲音：某某<b>/);
     await p.click('#sheet label:has-text("美少女")');
     await p.keyboard.press("Escape");
     await write(p, "早安");

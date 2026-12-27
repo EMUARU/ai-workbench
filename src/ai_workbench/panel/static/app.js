@@ -687,6 +687,7 @@ function lookSheet(focus) {
     state?.chat && choices("start", "打開時先看", STARTS),
     state?.chat && ("speechSynthesis" in window || state.speaker) && choices("read", "回覆唸出來", READS),
     state?.chat && Object.keys(voicesOf(state)).length > 0 && choices("voice", "唸的聲音", voicesOf(state), null, undefined, voiceNow(state, look.voice)),
+    state?.chat && state.voice_credit && h("p", { class: "small" }, `聲音：${state.voice_credit}`),
     state?.voice && choices("pause", "對話時停多久算說完", PAUSES),
     state?.chat && h("div", { class: "card spaced" }, h("div", { class: "line" }, h("span", null, "按下答案後留 4 秒可以取消"), toggle("按下答案後留 4 秒可以取消", look.undo, (on) => setLook({ undo: on }))),
       state.voice && h("div", { class: "line" }, h("span", null, "說完直接送出，不先看文字"), toggle("說完直接送出，不先看文字", look.handsfree, (on) => setLook({ handsfree: on }))),

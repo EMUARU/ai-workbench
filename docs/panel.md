@@ -283,21 +283,40 @@ panel_voice = true   # 要先有 panel_chat，而且 OpenClaw 要有能用的聽
 
 #### 自己的角色聲音（預設沒有）
 
-`[panel] panel_characters` 填一個資料夾，裡面放 `characters.toml` 和每個角色十幾秒的錄音（wav 或 mp3）。「外觀」的「唸的聲音」就會多出這些角色，中文和日文是同一個聲音。角色唸的文字不離開這台電腦；它不能唸時換別的聲音，見下面的表。
+`[panel] panel_characters` 填一個資料夾，裡面放 `characters.toml` 和每個角色十幾秒的錄音。「外觀」的「唸的聲音」就會多出這些角色。角色唸的文字不離開這台電腦；它不能唸時換別的聲音，見下面的表。
 
 ```toml
+credit = "某某的聲音（https://example.com/）"   # 「外觀」裡會顯示，200 字以內
+
 [[character]]
 id = "girl"            # 小寫英文、數字、-
 name = "美少女"         # 「外觀」裡看到的名字
-sound = "girl.wav"     # 同一個資料夾，30 秒以內
-how = "像跟好朋友聊天，輕鬆自然，台灣腔"
-how_ja = "友達と話すように自然に"   # 句子裡有假名時用這個
-seed = 5               # 固定，每句才會是同一個人
+sound = "girl-zh.wav"  # 同一個資料夾，30 秒以內
+said = "早安！今天有兩件事要等你決定喔。"   # 錄音裡說的話，一字不差
+sound_ja = "girl-ja.wav"   # 句子裡有假名時用這段；沒有就都用上面那段
+said_ja = "おはよう！今日は二つあるの。"
+timbre = "girl-ja.wav" # 可以不寫：說話的樣子照 sound，聲線照這段
+seed = 1               # 固定，每句才會是同一個人
 ```
 
-**只用說話的人允許拿來做合成聲音的錄音**，並照他的條件註明出處。
+有 `said` 時，新的句子會接著那段錄音往下說，語氣和口音都照錄音。沒有 `said` 時可以改用 `how`（日文是 `how_ja`）寫一句描述，例如「像跟好朋友聊天，台灣腔」，但口音比較不穩：同一種口音檢查，縮小版用描述的 10 段得到 0.14 到 0.78，完整版接著錄音說的 6 段得到 0.79 到 0.98（1 是台灣口音）。
 
-唸的是 [llama.cpp](https://github.com/ggml-org/llama.cpp) 的 `llama-server` 和 [VoxCPM2](https://huggingface.co/ggml-org/VoxCPM2-GGUF)（Apache 2.0，約 3.6 GB），要另外啟動，只聽本機：
+**只用說話的人允許拿來做合成聲音的錄音**，並照他的條件把出處寫在 `credit`。
+
+唸的程式有兩種，都要另外啟動，都只聽本機：
+
+**完整版**：`scripts/voice_server.py` 加上 [VoxCPM2](https://huggingface.co/openbmb/VoxCPM2)（Apache 2.0，模型 4.7 GB，需要 NVIDIA 顯示卡）。它有自己的 Python，不裝進 ai-workbench 的。錄音要是 wav。
+
+```
+py -3.12 -m venv voice
+voice\Scripts\python -m pip install torch==2.8.0 torchaudio==2.8.0 --index-url https://download.pytorch.org/whl/cu128
+voice\Scripts\python -m pip install voxcpm==2.0.3 transformers==5.27.1
+voice\Scripts\python scripts\voice_server.py --port 8768 --sleep-idle-seconds 300
+```
+
+休息時模型留在電腦的記憶體（約 5 GB），叫醒時不用再讀硬碟。`--steps`（預設 10）調小會比較快，也比較粗糙。
+
+**縮小版**：不支援 `said`，會照沒有它的樣子唸。[llama.cpp](https://github.com/ggml-org/llama.cpp) 的 `llama-server` 和 [VoxCPM2](https://huggingface.co/ggml-org/VoxCPM2-GGUF)（Apache 2.0，約 3.6 GB）：
 
 ```
 llama-server -m VoxCPM2-Q8_0.gguf -mm mmproj-VoxCPM2-BF16.gguf --host 127.0.0.1 --port 8768 --sleep-idle-seconds 300 -c 2048 -np 1 -ngl 99

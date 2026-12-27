@@ -314,6 +314,7 @@ def snapshot(cfg: SecretaryConfig, now: datetime) -> dict:
         "speaker": cfg.panel_chat and bool(cfg.panel_speaker or cfg.panel_characters),
         "microsoft": cfg.panel_chat and cfg.panel_speaker == "microsoft",
         "characters": characters.names(cfg) if cfg.panel_chat else {},
+        "voice_credit": characters.credit(cfg) if cfg.panel_chat else "",
         "needs": _part(lambda: _needs(cfg)),
         "quota": _part(lambda: _quota(cfg, now)),
         "work": _part(lambda: _work(cfg)),
