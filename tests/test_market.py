@@ -63,6 +63,25 @@ def test_old_evidence_can_only_cost_us():
     assert compare(ours("no"), theirs("yes", checked_on=OLD), TODAY) == "loss"
 
 
+def test_evidence_counts_for_31_days():
+    assert compare(ours("yes"), theirs("no"), dt.date(2027, 1, 27)) == "win"
+    assert compare(ours("yes"), theirs("no"), dt.date(2027, 1, 28)) == "unknown"
+
+
+def test_a_date_in_the_future_is_not_fresh():
+    typo = dt.date(2099, 1, 1)
+    assert compare(ours("yes", checked_on=typo), theirs("no"), TODAY) == "unknown"
+    assert compare(ours("yes"), theirs("no", checked_on=typo), TODAY) == "unknown"
+    assert judge_trials(Trials("chatgpt", 9, 0, 0, "eval/x", typo), TODAY) == "unknown"
+
+
+def test_trials_of_changed_code_stop_counting():
+    won = Trials("chatgpt", 9, 0, 0, "eval/x", FRESH)
+    lost = Trials("chatgpt", 0, 9, 0, "eval/x", FRESH)
+    assert judge_trials(won, TODAY, changed=True) == "unknown"
+    assert judge_trials(lost, TODAY, changed=True) == "loss"
+
+
 def test_changed_code_can_only_cost_us():
     assert compare(ours("yes"), theirs("no"), TODAY, changed=True) == "unknown"
     assert compare(ours("no"), theirs("yes"), TODAY, changed=True) == "loss"
@@ -122,7 +141,7 @@ THEIRS = (
     '[items.x]\nstate = "no"\nbasis = "official"\nsource = "https://x.example/"\n'
     "checked_on = 2026-12-27\n"
 )
-ITEM = '[[items]]\nid = "a"\ngroup = "G"\nwhat = "做得到 A"\n'
+ITEM = '[[items]]\nid = "a"\ngroup = "G"\nwhat = "做得到 A"\npaths = ["README.md"]\n'
 
 
 def write(tmp_path, text):
@@ -150,11 +169,14 @@ def test_only_ties_is_not_beating_anyone(tmp_path):
         ('basis = "official"', 'basis = "live"', "basis"),
         ('basis = "live"', 'basis = "official"', "basis"),
         ("https://x.example/", "http://x.example/", "source"),
-        ('"README.md"', '"docs/not-there.md"', "source"),
-        ('"README.md"', '"../secret"', "source"),
+        ('source = "README.md"', 'source = "docs/not-there.md"', "source"),
+        ('source = "README.md"', 'source = "../secret"', "source"),
         ("[items.x]", "[items.y]", "y"),
         ('what = "做得到 A"', 'what = ""', "what"),
-        ('what = "做得到 A"', 'what = "A"\npaths = ["src/not-there"]', "paths"),
+        ('paths = ["README.md"]', 'paths = ["src/not-there"]', "paths"),
+        ('paths = ["README.md"]\n', "", "paths"),
+        ('what = "做得到 A"', 'what = "A | 贏 |"', "what"),
+        ('what = "做得到 A"', 'what = "A\\nB"', "what"),
         ('what = "做得到 A"', 'what = "A"\ntypo = 1', "typo"),
         ("checked_on = 2026-12-27\n[items.x]", 'checked_on = "soon"\n[items.x]', "checked_on"),
     ],
@@ -197,6 +219,63 @@ def test_a_later_commit_marks_the_item_as_changed(tmp_path):
     git(repo, "commit", "-qam", "two", day="2026-12-28")
     assert market.changed_since(repo, ("a.py",), FRESH) is True
     assert market.changed_since(repo, ("b.py",), FRESH) is False
+    # The same day: a date does not say which came first.
+    assert market.changed_since(repo, ("b.py",), dt.date(2026, 12, 20)) is True
+    (repo / "b.py").write_text("not committed")
+    assert market.changed_since(repo, ("b.py",), FRESH) is True
+
+
+def test_a_branch_counts_from_the_day_it_was_merged(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "a.py").write_text("1")
+    git(repo, "init", "-q", "-b", "main")
+    git(repo, "add", ".")
+    git(repo, "commit", "-qm", "one", day="2026-12-01")
+    git(repo, "checkout", "-qb", "side")
+    (repo / "a.py").write_text("2")
+    git(repo, "commit", "-qam", "two")
+    git(repo, "checkout", "-q", "main")
+    git(repo, "merge", "-q", "--no-ff", "-m", "merge", "side", day="2026-12-28")
+    assert market.changed_since(repo, ("a.py",), FRESH) is True
+
+
+@pytest.mark.parametrize(("day", "status"), [("2026-12-20", 0), ("2026-12-28", 1)])
+def test_a_code_change_takes_the_claim_back(tmp_path, day, status):
+    """Through the command: git, the file, the verdicts and the exit code together."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "README.md").write_text("1")
+    path = write(repo, HEAD + ITEM + OURS + THEIRS)
+    git(repo, "init", "-q")
+    git(repo, "add", ".")
+    git(repo, "commit", "-qm", "one", day=day)
+    assert market.main([str(path), "--today", "2026-12-28", "--strict"]) == status
+
+
+TRIALS = (
+    '[[items]]\nid = "b"\ngroup = "G"\nwhat = "比較好"\nkind = "quality"\n'
+    '[[items.trials]]\nproduct = "x"\nwins = 9\nlosses = 0\nties = 0\n'
+    'source = "https://x.example/run"\nchecked_on = 2026-12-27\n'
+)
+
+
+def test_a_win_in_trials_alone_does_not_prove_the_claim(tmp_path):
+    ties = HEAD + ITEM + OURS + THEIRS.replace('"no"', '"yes"')
+    result = report(load(write(tmp_path, ties + TRIALS), ROOT), TODAY, {})
+    assert result.verdicts["b", "x"] == "win"
+    assert not result.proven
+
+
+def test_trials_need_an_address(tmp_path):
+    text = HEAD + TRIALS.replace("https://x.example/run", "somewhere")
+    with pytest.raises(ValueError, match="source"):
+        load(write(tmp_path, text), ROOT)
+
+
+def test_trials_without_paths_count_as_changed(tmp_path, capsys):
+    assert market.main([str(write(tmp_path, HEAD + TRIALS)), "--today", "2026-12-28"]) == 0
+    assert "| G | 比較好（程式改過，要重看） | 不知道 |" in capsys.readouterr().out
 
 
 def test_without_the_full_history_changes_are_unknown(tmp_path):

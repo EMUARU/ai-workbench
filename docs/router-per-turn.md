@@ -1,6 +1,6 @@
 # 每輪對話也走分派規則：OpenClaw `before_model_resolve`（#88）
 
-聊天的每一輪依新鮮的額度讀數選模型。判斷在 Python 的 `ai_workbench.router.hints`；OpenClaw 外掛 [`plugins/per-turn-router`](../plugins/per-turn-router/README.md) 只讀它寫好的小檔案。**預設關閉，還沒有在筆電啟用。**
+聊天的每一輪依新鮮的額度讀數選模型。判斷在 Python 的 `ai_workbench.router.hints`；OpenClaw 外掛 [`plugins/per-turn-router`](../plugins/per-turn-router/README.md) 只讀它寫好的小檔案。**預設關閉；主人的筆電 2026-12-24 起打開，主對話照主人固定的模型。**
 
 研究的依據是 OpenClaw 官方文件 `openclaw/openclaw` 的 `docs/`，commit `ed6485f`（2026-12-19）。2026-12-22 在雲端用真的 OpenClaw 2026.12.10（筆電的版本）和 2026.12.17 加假模型伺服器實測，結果在「實測」一節。
 

@@ -92,7 +92,9 @@ class Report:
 
 
 def _old(day: dt.date | None, today: dt.date) -> bool:
-    return day is None or (today - day).days > MAX_AGE_DAYS
+    # A date in the future is a typo that would never expire. One day of slack: the owner's
+    # calendar runs ahead of UTC.
+    return day is None or not -1 <= (today - day).days <= MAX_AGE_DAYS
 
 
 def compare(ours: Cell, theirs: Cell, today: dt.date, changed: bool = False) -> str:
@@ -146,8 +148,10 @@ def report(matrix: Matrix, today: dt.date, changed: dict[str, bool]) -> Report:
                 verdict = compare(item.cells["ours"], item.cells[product], today, moved)
             verdicts[item.id, product] = verdict
     # Better than every product: never behind, nothing open, and ahead of each at least once.
+    # That once is something they cannot do: with several trials, one win can be luck.
+    features = [item.id for item in matrix.items if not item.quality]
     proven = all(v in ("win", "tie") for v in verdicts.values()) and all(
-        any(verdicts[item.id, p] == "win" for item in matrix.items) for p in matrix.others
+        any(verdicts[name, p] == "win" for name in features) for p in matrix.others
     )
     return Report(verdicts, proven)
 
@@ -158,6 +162,8 @@ def report(matrix: Matrix, today: dt.date, changed: dict[str, bool]) -> Report:
 def _text(value: object, where: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{where} must be a non-empty string")
+    if "|" in value or "\n" in value:  # it would write a cell of its own on the page
+        raise ValueError(f"{where} must be one line without |")
     return value
 
 
@@ -214,6 +220,8 @@ def _trials(data: object, others: list[str], where: str) -> Trials:
     if not isinstance(stand_in, bool):
         raise ValueError(f"{where}: stand_in must be true or false")
     source = _text(data.get("source"), f"{where}: source")
+    if not HTTPS_URL.fullmatch(source):
+        raise ValueError(f"{where}: source must be a full https:// address")
     day = _date(data.get("checked_on"), f"{where}: checked_on")
     return Trials(data["product"], *counts, source, day, stand_in)
 
@@ -249,6 +257,9 @@ def _item(data: object, products: dict[str, str], where: str, root: Path) -> Ite
     if missing := [p for p in products if p not in data]:
         raise ValueError(f"{where}: nothing about {', '.join(missing)}")
     cells = {p: _cell(data[p], p, f"{where}: {p}", root) for p in products}
+    ours = cells["ours"]
+    if ours.basis == "live" and ours.state in ("yes", "partial") and not paths:
+        raise ValueError(f"{where}: paths must name our code behind what is live")
     return Item(where, group, what, then, paths, cells)
 
 
@@ -286,13 +297,19 @@ def _git(root: Path, *args: str) -> str | None:
 
 
 def changed_since(root: Path, paths: tuple[str, ...], day: dt.date) -> bool | None:
-    """Was this code committed after ``day``? None: git or the full history is not here."""
+    """Did this code change on ``day`` or later? None: git or the full history is not here.
+
+    The same day counts, because a date does not say which came first. A merge counts on the
+    day it was merged, not on the day the branch was written.
+    """
     if _git(root, "rev-parse", "--is-shallow-repository") != "false":
         return None
-    last = _git(root, "log", "-1", "--format=%ct", "--", *paths)
+    if _git(root, "status", "--porcelain", "--", *paths) != "":
+        return True
+    last = _git(root, "log", "-1", "--first-parent", "-m", "--format=%ct", "--", *paths)
     if not last:
         return None
-    return dt.datetime.fromtimestamp(int(last), dt.UTC).date() > day
+    return dt.datetime.fromtimestamp(int(last.split()[0]), dt.UTC).date() >= day
 
 
 # --- the page -----------------------------------------------------------------------------
@@ -358,7 +375,9 @@ def main(argv: list[str] | None = None) -> int:
     for item in matrix.items:
         days = [c.checked_on for p, c in item.cells.items() if p == "ours" and c.checked_on]
         days += [t.checked_on for t in item.trials.values()]
-        if item.paths and days:
+        if item.quality and days and not item.paths:
+            moved[item.id] = True  # nobody said which code the trials were about
+        elif item.paths and days:
             # Unknown counts as changed: a win needs somebody to have looked.
             moved[item.id] = changed_since(root, item.paths, min(days)) is not False
     result = report(matrix, today, moved)
