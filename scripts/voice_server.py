@@ -38,6 +38,7 @@ MAX_TEXT = 400
 MAX_WORDS = 1000  # of what a recording says
 MAX_S = 20.0  # the panel has long given up on the sentence
 LENGTH = 1536  # steps of memory: two recordings of 30 s with their words, and a long sentence
+MAX_PREP = 400  # of these for the recordings: 64 s
 KEPT = 12  # recordings that need not be prepared again
 _LOCAL = re.compile(r"(127\.0\.0\.1|localhost)(:\d+)?")
 
@@ -55,7 +56,7 @@ class Recorded:
     """
 
     def __init__(self, run: Callable, fits: Callable[..., bool]) -> None:
-        self._run, self._fits = run, fits
+        self._run, self._fits, self._fails = run, fits, False
         self.forget()
 
     def forget(self) -> None:
@@ -64,16 +65,21 @@ class Recorded:
     def __call__(self, *inputs, **fixed):
         import torch
 
-        if not inputs[0].is_cuda or not self._fits(*inputs):
+        if self._fails or not inputs[0].is_cuda or not self._fits(*inputs):
             return self._run(*inputs, **fixed)
         shapes = ([(i.shape, i.dtype) for i in inputs], fixed)
         if self._shapes != shapes:
             self.forget()
             held = [i.clone() for i in inputs]
             self._run(*held, **fixed)  # what is only set up once must not be recorded
-            graph = torch.cuda.CUDAGraph()
-            with torch.cuda.graph(graph):
-                out = self._run(*held, **fixed)
+            try:
+                graph = torch.cuda.CUDAGraph()
+                with torch.cuda.graph(graph):
+                    out = self._run(*held, **fixed)
+            except RuntimeError as exc:  # slower, but it speaks
+                print(f"voice: not recorded: {type(exc).__name__}", file=sys.stderr, flush=True)
+                self._fails = True
+                return self._run(*inputs, **fixed)
             self._graph, self._in, self._out, self._shapes = graph, held, out, shapes
         for held, new in zip(self._in, inputs, strict=True):
             held.copy_(new)
@@ -191,9 +197,10 @@ class VoxCPM:
                 files[0].write_bytes(ref)
                 files[1].write_bytes(timbre or ref)
                 more = {"prompt_text": words, "prompt_wav_path": str(files[0])} if words else {}
-                self._ready[key] = self._tts.build_prompt_cache(
-                    reference_wav_path=str(files[1]), **more
-                )
+                made = self._tts.build_prompt_cache(reference_wav_path=str(files[1]), **more)
+            if sum(len(made[k]) for k in ("ref_audio_feat", "audio_feat") if k in made) > MAX_PREP:
+                raise Bad("the recordings are too long: 30 s each at most")
+            self._ready[key] = made
             while len(self._ready) > KEPT:
                 self._ready.popitem(last=False)
         self._ready.move_to_end(key)
@@ -314,6 +321,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             sound = self.server.speaker.say(*asked(self.rfile.read(int(size))))
         except Bad as exc:
+            print(f"voice: {exc}", file=sys.stderr, flush=True)
             return self._said(400, str(exc))
         except Exception as exc:  # the next sentence may work
             print(f"voice: {type(exc).__name__}", file=sys.stderr, flush=True)

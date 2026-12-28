@@ -313,3 +313,59 @@ def test_63_the_recording_is_forgotten_when_the_weights_move(card):
     model.wake()
     model.sleep()
     assert seen == ["cpu", "cuda"]
+
+
+def test_63_when_the_card_cannot_record_it_still_speaks(graphs, monkeypatch):
+    def refuses():
+        raise RuntimeError
+
+    monkeypatch.setattr(sys.modules["torch"].cuda, "CUDAGraph", refuses)
+    part = voice_server.Recorded(lambda x: Bits(x.value * 2), lambda x: True)
+    assert [part(Bits(n)).value for n in (3, 5)] == [6, 10]
+
+
+def test_63_the_library_still_gets_its_answers_after_the_change(graphs):
+    """Called the way ``voxcpm`` 2.0.3 calls them."""
+
+    class Decoder:
+        def solve_euler(self, x, t_span, mu, cond, cfg_value=1.0, use_cfg_zero_star=True):
+            assert (t_span.value, mu.value, cond.value, use_cfg_zero_star) == (2, 3, 4, True)
+            out = Bits(x.value * cfg_value)
+            if graphs:
+                graphs[-1].work = lambda: setattr(out, "value", x.value * cfg_value)
+            return out
+
+    def part(*x):
+        return _doubles(graphs, [])(x[0])
+
+    tts = SimpleNamespace(
+        feat_decoder=Decoder(),
+        feat_encoder=SimpleNamespace(forward=part),
+        base_lm=SimpleNamespace(forward_step=part),
+        residual_lm=SimpleNamespace(forward_step=part),
+    )
+    assert len(voice_server.faster(tts)) == 4
+    for n in (5, 7):
+        got = tts.feat_decoder.solve_euler(
+            x=Bits(n),
+            t_span=Bits(2),
+            mu=Bits(3),
+            cond=Bits(4),
+            cfg_value=2.0,
+            use_cfg_zero_star=True,
+        )
+        assert got.value == n * 2
+    for run in (tts.feat_encoder.forward, tts.base_lm.forward_step, tts.residual_lm.forward_step):
+        assert run(Bits(4)).value == 8
+
+
+@pytest.mark.parametrize(("steps", "fits"), [(200, True), (201, False)])
+def test_63_recordings_that_leave_no_room_are_refused_in_words(steps, fits):
+    model = voice_server.VoxCPM("m", 10)
+    made = {"ref_audio_feat": [0] * steps, "audio_feat": [0] * 200}
+    model._tts = SimpleNamespace(build_prompt_cache=lambda **_: made)
+    if fits:
+        assert model._voice(WAV, "早安", b"") is made
+    else:
+        with pytest.raises(voice_server.Bad, match="too long"):
+            model._voice(WAV, "早安", b"")
