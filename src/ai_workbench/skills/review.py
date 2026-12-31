@@ -347,6 +347,8 @@ def installed(root: Path) -> list[tuple[str, Path]]:
                 continue
         folders[:] = [n for n in folders if not n.startswith(".") and n != "node_modules"]
         out += [("link", here / n) for n in folders if is_link(here / n)]
+        # On Windows os.walk goes into junctions, and what is there may be another program's.
+        folders[:] = [n for n in folders if not is_link(here / n)]
     return sorted(out, key=lambda row: row[1])
 
 

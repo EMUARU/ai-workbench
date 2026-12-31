@@ -31,6 +31,16 @@ def reviews(tmp_path):
     return Reviews(tmp_path / "home")
 
 
+def link(path, target):
+    """To a folder. On Windows a junction: it needs no extra rights."""
+    if sys.platform == "win32":
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(path))
+    else:
+        path.symlink_to(target)
+
+
 def ask(reviews, folder, **more):
     request = {"protocolVersion": 1, "targetType": "skill", "targetName": "weather"}
     return reviews.answer(request | {"sourcePath": str(folder)} | more)
@@ -332,10 +342,9 @@ def test_what_we_read_before_openclaw_shipped_it_is_not_retired_either(reviews, 
         reviews.retire("weather", digest(skill), "never used in a year")
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="links need extra rights on Windows")
 def test_the_command_moves_nothing_through_a_link(reviews, skill, tmp_path, capsys):
     (tmp_path / "space").mkdir()
-    (tmp_path / "space" / "skills").symlink_to(skill.parent)
+    link(tmp_path / "space" / "skills", skill.parent)
     root = str(tmp_path / "space" / "skills")
     assert main(["--home", str(reviews.home), "check", "--move-out", root]) == 1
     assert "left there" in capsys.readouterr().out and (skill / "SKILL.md").is_file()
@@ -362,12 +371,33 @@ def test_check_reads_every_depth_and_reports_links(reviews, skill, tmp_path):
         reviews.check([tmp_path / "learned"])
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="links need extra rights on Windows")
 def test_a_linked_skill_is_reported(reviews, skill, tmp_path):
     root = tmp_path / "skills"
     root.mkdir()
-    (root / "rain").symlink_to(skill)
+    link(root / "rain", skill)
     assert reviews.check([root]) == [("link", root / "rain")]
+
+
+def test_a_linked_group_is_reported_and_not_entered(reviews, skill, tmp_path, monkeypatch):
+    """On Windows os.walk goes into junctions; doctor then took the other program's skill."""
+    walk = scanner.os.walk
+    monkeypatch.setattr(
+        "ai_workbench.skills.review.os.walk", lambda *a, **k: walk(*a, **k, followlinks=True)
+    )
+    root = tmp_path / "skills"
+    root.mkdir()
+    link(root / "group", skill.parent)
+    assert reviews.check([root]) == [("link", root / "group")]
+
+
+def test_what_is_behind_a_link_is_not_part_of_a_skill(skill, tmp_path, monkeypatch):
+    """The same on Windows: only the link is listed, not the files of the other folder."""
+    walk = scanner.os.walk
+    monkeypatch.setattr(scanner.os, "walk", lambda *a, **k: walk(*a, **k | {"followlinks": True}))
+    (tmp_path / "theirs").mkdir()
+    (tmp_path / "theirs" / "a.md").write_text("theirs", encoding="utf-8")
+    link(skill / "dir", tmp_path / "theirs")
+    assert [rel for rel, _ in scanner.files(skill)] == ["SKILL.md", "dir"]
 
 
 def test_moving_out_loses_nothing(reviews, skill, tmp_path):
