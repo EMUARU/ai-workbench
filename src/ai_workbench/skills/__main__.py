@@ -8,7 +8,7 @@ import os
 import sys
 from pathlib import Path
 
-from .review import MOVABLE, RISKS, Reviews
+from .review import MOVABLE, RISKS, Reviews, through_link
 from .scan import digest, scan
 
 
@@ -98,7 +98,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{state}: {folder.name} ({folder})")
             if state in MOVABLE:
                 _print_scan(folder)
-                if args.move_out:
+                if args.move_out and through_link(folder.parent):
+                    print("  left there: a link leads to it, so it may belong to another program")
+                elif args.move_out:
                     print(f"  moved to {reviews.move_out(folder)}")
         print(f"{len(bad)} skill(s) to read")
         return 1 if bad else 0

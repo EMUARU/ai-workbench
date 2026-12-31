@@ -34,7 +34,7 @@ python -m ai_workbench.skills --home <紀錄資料夾> approve-bundled <openclaw
 - `retire` 把一個版本下架：之後舊的那一份再放回來也過不了，要重新 `approve`。OpenClaw 自帶的不能這樣下架，要從代理的清單拿掉。
 - **登記只代表讀過，不代表試用通過。** 試用和重跑（ADR 0029、0030）是人照流程做的，程式不檢查。
 - 自己寫的技能用 `approve --folder <技能資料夾>` 登記。OpenClaw 自帶的用 `approve-bundled` 整批登記，每次更新 OpenClaw 後再跑一次；要指**實際在跑的那一份**，用 git 裝的話是 `~/.openclaw/git-install/openclaw/skills`。
-- 技能根目錄本身是連結時（工作區的 `.agents` 也算），只通知、不搬：連結後面可能是別的程式的技能。
+- 技能根目錄本身或它的上層是連結時，照樣比對，但有問題只通知、不搬：連結後面可能是別的程式的技能。
 - 在 `doctor.toml` 同時設 `skill_dirs` 和 `skills_home`，doctor 每 5 分鐘做同樣的檢查，把沒讀過、被改過、已經下架和自學的**移到待讀區變成草稿**，讀過登記再放回去；不刪任何東西，也不用主人處理。`.from.txt` 記著原本在哪。連結、OpenClaw 自帶的、放錯層的 `SKILL.md`、正在使用搬不走的不動，改成通知。
 - 技能的 Python 程式跑過會留下 `__pycache__`，檢查時直接刪掉（會自己再產生），不算改過。其他寫進技能資料夾的檔案都算改過，所以技能的資料要存在別處。
 - `skill_dirs` 要列出 OpenClaw 會讀的每個位置：`<工作區>/skills`、`<工作區>/.agents/skills`、`~/.agents/skills`、`<狀態資料夾>/skills`、每個代理的 `<狀態資料夾>/agents/<代理>/agent/workshop-skills`（自學的，應該一直是空的）、套件裡的 `skills`。`<狀態資料夾>/plugin-skills` 不要列：那是 OpenClaw 替已裝的外掛自動產生的連結，外掛由人裝，不歸這裡管。不存在的位置當成空的，安裝程式更新時會保留你自己加的位置，所以要先看有沒有打錯字。

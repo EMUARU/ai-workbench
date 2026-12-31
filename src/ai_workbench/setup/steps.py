@@ -429,6 +429,11 @@ def _settings_done(c: Ctx) -> bool:
     return all(p.is_file() and before.get(p.name) == v for p, v in _tomls(c).items())
 
 
+def _spelled(folder: object) -> str:
+    """One spelling for each folder: on Windows neither the case nor the slash matters."""
+    return os.path.normcase(os.path.normpath(str(folder)))
+
+
 def _keep_added_folders(text: str, before: dict, changes: tomledit.Values) -> None:
     """``skill_dirs`` is a list that the owner may add to: only our own part is replaced."""
     ours = changes.get("paths", {}).get("skill_dirs")
@@ -437,8 +442,8 @@ def _keep_added_folders(text: str, before: dict, changes: tomledit.Values) -> No
     except tomllib.TOMLDecodeError:
         return  # the edit that follows says so
     if isinstance(ours, list) and isinstance(now, list):
-        known = [*ours, *before.get("paths", {}).get("skill_dirs", [])]
-        changes["paths"]["skill_dirs"] = [*ours, *(d for d in now if d not in known)]
+        known = {_spelled(d) for d in [*ours, *before.get("paths", {}).get("skill_dirs", [])]}
+        changes["paths"]["skill_dirs"] = [*ours, *(d for d in now if _spelled(d) not in known)]
 
 
 def _settings(c: Ctx) -> None:

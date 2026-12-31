@@ -321,13 +321,36 @@ def test_a_release_may_ship_what_we_switched_off(reviews, skill, tmp_path):
     assert reviews.check([package / "skills"]) == []
 
 
+def test_what_we_read_before_openclaw_shipped_it_is_not_retired_either(reviews, skill, tmp_path):
+    ask(reviews, skill)
+    approve(reviews, digest(skill))
+    package = tmp_path / "openclaw"
+    shutil.copytree(skill, package / "skills" / "weather")
+    (package / "package.json").write_text('{"name": "openclaw", "version": "2"}', "utf-8")
+    assert reviews.approve_bundled(package / "skills") == 1
+    with pytest.raises(ReviewError, match="ships with"):
+        reviews.retire("weather", digest(skill), "never used in a year")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="links need extra rights on Windows")
+def test_the_command_moves_nothing_through_a_link(reviews, skill, tmp_path, capsys):
+    (tmp_path / "space").mkdir()
+    (tmp_path / "space" / "skills").symlink_to(skill.parent)
+    root = str(tmp_path / "space" / "skills")
+    assert main(["--home", str(reviews.home), "check", "--move-out", root]) == 1
+    assert "left there" in capsys.readouterr().out and (skill / "SKILL.md").is_file()
+
+
 def test_the_learned_folder_is_known_in_any_spelling(reviews, skill, tmp_path):
-    """Windows opens the same folder for Workshop-Skills."""
+    """Windows opens the same folder for Workshop-Skills; elsewhere it is another folder."""
     ask(reviews, skill)
     approve(reviews, digest(skill))
     root = tmp_path / "Workshop-Skills"
     shutil.copytree(skill, root / "weather")
-    assert reviews.check([root]) == [("learned", root / "weather")]
+    same = (tmp_path / "workshop-skills").exists()
+    assert reviews.check([root]) == ([("learned", root / "weather")] if same else [])
+    (tmp_path / "workshop-skills").mkdir(exist_ok=True)
+    assert len(reviews.check([root])) == same  # both may exist where the case counts
 
 
 def test_check_reads_every_depth_and_reports_links(reviews, skill, tmp_path):

@@ -417,6 +417,11 @@ def test_folders_the_owner_added_for_doctor_stay(tmp_path):
     after = tomllib.loads(file.read_text("utf-8"))["paths"]["skill_dirs"]
     ours = render.doctor(c.a, c.at)["paths"]["skill_dirs"]
     assert after == [*ours, mine] and len(ours) > len(before)
+    if sys.platform == "win32":  # the same folder in another spelling is not one more
+        text = tomledit.edit(file.read_text("utf-8"), {"paths": {"skill_dirs": [ours[0].upper()]}})
+        changes = {"paths": {"skill_dirs": ours}}
+        steps._keep_added_folders(text, {}, changes)
+        assert changes["paths"]["skill_dirs"] == ours
     c.a["private"] = False  # a folder of ours that is not needed any more goes again
     steps._settings(c)
     assert tomllib.loads(file.read_text("utf-8"))["paths"]["skill_dirs"] == [*before, mine]

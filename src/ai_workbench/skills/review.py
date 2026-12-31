@@ -268,8 +268,8 @@ class Reviews:
         read = {key for key, row in latest.items() if not row.get("retired")}
         known = {name for name, _ in latest}
         out = []
-        for root, state, folder in ((r, *found) for r in roots for found in _inside(r)):
-            if state == "skill" and root.name.lower() == LEARNED:
+        for root, state, folder in ((r, *found) for r in roots for found in installed(r)):
+            if state == "skill" and _learned(root):
                 state = "learned"
             elif state == "skill":
                 try:
@@ -298,8 +298,8 @@ class Reviews:
         version = bundled(root)
         if not version:
             raise ReviewError("not the skills folder of an OpenClaw installation")
-        # One that we switched off counts again: it is part of the release now.
-        read = {key for key, row in self.latest().items() if not row.get("retired")}
+        # One that we read ourselves, or switched off, is part of the release now.
+        read = {key for key, row in self.latest().items() if row.get("risk") == "bundled"}
         new = 0
         for folder in (f for state, f in installed(root) if state == "skill"):
             sha = digest(folder)
@@ -312,12 +312,17 @@ class Reviews:
         return new
 
 
-def _inside(root: Path) -> list[tuple[str, Path]]:
-    """``installed``, but a root that leads elsewhere is only reported: what is behind it may
-    belong to another program, and doctor would move it out."""
-    if is_link(root) or (root.parent.name == ".agents" and is_link(root.parent)):
-        return [("link", root)]
-    return installed(root)
+def through_link(root: Path) -> bool:
+    """What is behind a link may belong to another program: it is checked, but not moved."""
+    return any(is_link(p) for p in (root, *root.absolute().parents))
+
+
+def _learned(root: Path) -> bool:
+    """Windows and macOS open the same folder for Workshop-Skills."""
+    if root.name.lower() != LEARNED:
+        return False
+    real = root.with_name(LEARNED)
+    return root.name == LEARNED or (real.exists() and real.samefile(root))
 
 
 def installed(root: Path) -> list[tuple[str, Path]]:
