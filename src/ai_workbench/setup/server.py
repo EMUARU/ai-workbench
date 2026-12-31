@@ -235,6 +235,7 @@ def make(at: Layout, port: int = 0, work: Work | None = None) -> tuple[Threading
 
     class Handler(BaseHTTPRequestHandler):
         server_version, sys_version = "setup", ""
+        timeout = 15  # for the next piece of a question, or a thread waits for ever
 
         def _send(self, status: HTTPStatus, body: bytes, kind: str) -> None:
             self.send_response(status)
@@ -282,6 +283,13 @@ def make(at: Layout, port: int = 0, work: Work | None = None) -> tuple[Threading
                 self._json({"error": "沒有這一頁"}, HTTPStatus.NOT_FOUND)
 
         def do_POST(self) -> None:  # noqa: N802
+            # Read before any answer: closing with something unread cuts the connection, and
+            # on Windows the page then sometimes sees that instead of the answer.
+            try:
+                size = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                size = -1
+            raw = self.rfile.read(size) if 0 <= size <= MAX_BODY else None
             if self.path == "/api/enter" and self._here():
                 try:
                     tickets.remove(self.headers.get("X-Setup") or "")
@@ -294,10 +302,9 @@ def make(at: Layout, port: int = 0, work: Work | None = None) -> tuple[Threading
                 self._json({"error": "請從設定程式打開這一頁"}, HTTPStatus.FORBIDDEN)
                 return
             try:
-                size = int(self.headers.get("Content-Length") or 0)
-                if not 0 <= size <= MAX_BODY:
+                if raw is None:
                     raise ValueError
-                data = json.loads(self.rfile.read(size) or b"{}")
+                data = json.loads(raw or b"{}")
                 if not isinstance(data, dict):
                     raise ValueError
             except ValueError:

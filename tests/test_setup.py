@@ -441,7 +441,8 @@ def test_one_supervisor_restarts_what_died_and_stops_on_request(tmp_path, monkey
 
 def test_a_unit_file_keeps_strange_names_together(tmp_path):
     unit = service._unit(Layout(tmp_path / "工作 台"), "/usr/bin/python3")
-    assert f'"{tmp_path}/工作 台"' in unit
+    path = str(tmp_path / "工作 台").replace("\\", "\\\\")  # a Windows path, when tested there
+    assert f'"{path}"' in unit
 
 
 def test_answers_survive_and_the_port_is_kept(tmp_path):
@@ -522,6 +523,45 @@ def test_only_the_page_we_opened_may_ask(page):
     assert ask("/", X_Setup="")[0] == 200  # the page itself holds nothing
     assert ask("/", Host="evil.example")[0] == 403
     assert ask("/../steps.py")[0] == 404
+
+
+@pytest.mark.parametrize("path", ["/api/enter", "/api/state"])
+def test_a_refusal_waits_for_the_whole_question(tmp_path, path):
+    """An answer before that closes the connection while the page still sends, and on Windows
+    the page then often sees a cut connection instead of the answer."""
+    srv, _ = server.make(Layout(tmp_path / "root"))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        host = f"127.0.0.1:{srv.server_port}"
+        with socket.create_connection(("127.0.0.1", srv.server_port), timeout=10) as conn:
+            head = f"POST {path} HTTP/1.1\r\nHost: {host}\r\nContent-Length: 2\r\n\r\n"
+            conn.sendall(head.encode())
+            conn.settimeout(0.5)
+            with pytest.raises(TimeoutError):
+                conn.recv(1)
+            conn.settimeout(10)
+            conn.sendall(b"{}")
+            got = b""
+            while more := conn.recv(65_536):
+                got += more
+        assert b" 403 " in got.split(b"\r\n")[0] and "請從設定程式打開這一頁" in got.decode()
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_a_question_that_never_comes_is_given_up(tmp_path):
+    srv, _ = server.make(Layout(tmp_path / "root"))
+    assert 0 < srv.RequestHandlerClass.timeout <= 60
+    srv.RequestHandlerClass.timeout = 0.3
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        with socket.create_connection(("127.0.0.1", srv.server_port), timeout=10) as conn:
+            conn.sendall(b"POST /api/state HTTP/1.1\r\nContent-Length: 2\r\n\r\n")
+            assert conn.recv(1) == b""  # closed, without an answer
+    finally:
+        srv.shutdown()
+        srv.server_close()
 
 
 def test_the_page_saves_good_answers_and_names_bad_ones(page):
