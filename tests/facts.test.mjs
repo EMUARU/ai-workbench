@@ -497,7 +497,7 @@ test("any ordinary yes to the question removes it, at the first try", async () =
   for (const yes of [
     ..."對|好|好的|是的|確定|嗯嗯|對對|yes|yeah|sure|可以刪掉|可以刪了|確定刪掉|麻煩刪掉|要刪|要忘掉".split("|"),
     ..."嗯刪吧|對，刪掉|對，刪掉那一條|好，把那一條刪掉|對，那一條|沒錯就是那條，刪掉|忘了吧".split("|"),
-    ..."對，不用留了|yep, delete it|Yes, delete it|forget it".split("|"),
+    ..."對，不用留了|yep, delete it|Yes, delete it".split("|"),
   ]) {
     await put(name, "在 B3 架");
     const facts = make();
@@ -506,13 +506,43 @@ test("any ordinary yes to the question removes it, at the first try", async () =
     await say_(facts, yes, {}, asked);
     assert.match(await drop(facts, name, yes), /^Removed/, yes);
   }
-  for (const no of ["不用刪", "先不要刪", "我忘了", "don't forget it", "刪掉了嗎", "確定嗎"]) {
+  for (const no of ["不用刪", "先不要刪", "我忘了", "don't forget it", "forget it", "刪掉了嗎", "確定嗎", "不要忘了它", "別忘了吧"]) {
     await put(name, "在 B3 架");
     const facts = make();
     await say_(facts, "倉庫那支鑰匙沒用了，刪掉");
     await drop(facts, name, "刪掉");
     await say_(facts, no, {}, asked);
     assert.match(await drop(facts, name, no), /^Not done/, no);
+  }
+});
+
+test("「不要忘了它」 and the like remove nothing", async () => {
+  await put("繳費日", "每月 5 號");
+  const facts = make();
+  for (const said of [
+    "繳費日不要忘了它",
+    "繳費日別忘了吧",
+    "繳費日不能忘了它",
+    "繳費日我差點忘了它",
+    "繳費日不用留言",
+  ]) {
+    await say_(facts, said);
+    assert.match(await drop(facts, "繳費日", said), /^Not done yet/, said);
+  }
+});
+
+test("「好，那一點」 is not a yes to two o'clock", async () => {
+  for (const [text, said] of [
+    ["兩點", "好，那一點"],
+    ["三號", "好，那一號"],
+    ["三樓", "好，這一樓"],
+  ]) {
+    const facts = make();
+    const fact = { action: "save", name: "會議", text };
+    await say_(facts, "會議幫我改一下");
+    await facts.run(ctx(), { ...fact, said: "會議幫我改一下" });
+    await say_(facts, said, {}, [{ role: "assistant", content: `要記住「會議：${text}」嗎？` }]);
+    assert.match(await facts.run(ctx(), { ...fact, said }), /^Not saved yet/, said);
   }
 });
 

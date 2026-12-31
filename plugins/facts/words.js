@@ -14,9 +14,9 @@ export function withoutPage(text) {
 const YES =
   /^[\s\p{P}\p{S}]*(好|對|嗯|可以|ok|okay|要|是|存|記|行|沒錯|沒問題|當然|確定|對對|嗯嗯|yes|yep|yeah|sure|y|👌|👍|存一般|一般就好|記下來|記住)(的|啊|吧|喔|呀|哦)?(?=$|[\s\p{P}\p{S}])/u;
 const NO = /不|別|等|改|但|可是|應該|算了|取消|私密|[?？]|\bno/u;
-// Not 「我忘了密碼」 or "don't forget".
+// Not 「我忘了密碼」, 「不要忘了它」, "don't forget" or "forget it" (never mind).
 const FORGET =
-  /刪|忘掉|忘了[吧它]|不用記|不要記|別記|不用留|移除|清掉|remove|delete|(?:^|please |just |[.,;!] *)forget\b/u;
+  /刪|忘掉|(?:^|[，,。])(?:就|那就)?忘了[吧它]|不用記|不要記|別記|不用留(?!言)|移除|清掉|remove|delete|(?:^|please |just |[.,;!] *)forget\b(?! it\b)/u;
 const BACK = /改回|換回|復原|還原|弄錯|記錯|存錯|不對|不要存|別存|undo|revert/u;
 
 const VERBS = "(?:刪|忘掉|移除|清掉|改回|換回|復原|還原|弄錯|記錯|存錯|remove|delete|undo|revert)";

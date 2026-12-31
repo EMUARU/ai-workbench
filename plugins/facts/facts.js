@@ -160,7 +160,7 @@ export function createFacts({ config, now = () => new Date(), log = () => {} }) 
   function agreed(state, what, ...words) {
     const shown = words.every((w) => squeeze(state.answered).includes(squeeze(w)));
     // 「好，五萬」 to a question about 六萬 is not a yes to that.
-    const reply = state.said.replace(/(?<![週周期拜])一(?:下(?!午)|般)|(?<=[那這])一/g, ""); // 「記一下」, 「那一條」
+    const reply = state.said.replace(/(?<![週周期拜])一(?:下(?!午)|般)|(?<=[那這])一(?=[條個件筆])/g, ""); // 「記一下」, 「那一條」
     const same =
       sameNumbers(reply, state.answered) && sameNumbers(words.join("\n"), state.answered);
     if (state.asked.has(what) && shown && saysYes(state.said) && same) return true;
