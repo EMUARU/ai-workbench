@@ -234,14 +234,17 @@ function edit(file, name, change, seen) {
   });
 }
 
-/** Saves one fact. Returns the fact it replaced, or {} for a new one. */
-export function save(file, { name, text, also = [], topic, date, said }) {
+/** Saves one fact. Returns the fact it replaced, or {} for a new one. `stale` tells which of
+ *  its labels no longer fit. */
+export function save(file, { name, text, also = [], topic, date, said, stale = () => false }) {
   const fact = { name: cleanName(name), text: clean(text) };
   if (!fact.name || !fact.text) throw new Error("a fact needs a name and a text");
   return edit(file, fact.name, (lines, old) => {
     const taken = new Set(parse(lines.join("\n")).flatMap((f) => [f.name, ...f.also].map(nameKey)));
     const more = also.map(clean).filter((w) => w && !taken.has(nameKey(w))); // one word, one fact
-    const words = [...new Set([...(old?.also ?? []), ...more])];
+    const words = [...new Set([...(old?.also ?? []), ...more])].filter(
+      (word) => !stale(word, old?.text ?? ""),
+    );
     const note = [
       words.length && `也叫：${words.join("、")}`,
       date,

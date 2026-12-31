@@ -418,6 +418,183 @@ test("forget needs the owner's words too", async () => {
   assert.equal((await all()).length, 0);
 });
 
+const drop = (facts, name, said) => facts.run(ctx(), { action: "forget", name, said });
+
+test("the owner may say a part of the name to have it removed", async () => {
+  // Real GPT, 2026-12-31: refused twice.
+  const said = "備用鑰匙的事不用記了，刪掉。";
+  for (const name of ["測試倉庫的備用鑰匙", "備用鑰匙"]) {
+    await put("測試倉庫的備用鑰匙", "在 B3 架");
+    await put("家裡鑰匙", "在鞋櫃");
+    await put("測試倉庫的地址", "中山路");
+    const facts = make();
+    await say_(facts, said);
+    assert.match(await drop(facts, name, said), /^Removed: - 測試倉庫的備用鑰匙/, name);
+    assert.deepEqual((await all()).map((f) => f.name).toSorted(), ["家裡鑰匙", "測試倉庫的地址"]);
+  }
+});
+
+test("when it is not clear which one is meant, nothing is removed and a question is given", async () => {
+  await put("測試倉庫的備用鑰匙", "在 B3 架");
+  await put("家裡的備用鑰匙", "在鞋櫃");
+  await put("冰箱", "國際牌", "家裡", ["鑰匙"]);
+  await put("洗衣機型號", "NA-V178");
+  await put("搬家的事", "找阿明");
+  const facts = make();
+  for (const [said, name] of [
+    ["備用鑰匙的事不用記了，刪掉", "測試倉庫的備用鑰匙"], // two of them
+    ["備用鑰匙刪掉", "冰箱"], // a word for it, but others fit better
+    ["冰箱型號刪掉", "洗衣機型號"],
+    ["電視型號刪掉", "洗衣機型號"], // a small part of the name
+    ["電視的事刪掉", "搬家的事"],
+    ["把冰箱刪掉", "搬家的事"],
+  ]) {
+    await say_(facts, said, {}, [{ role: "assistant", content: "搬家的事：找阿明" }]);
+    const answer = await drop(facts, name, said);
+    assert.match(answer, /^Not done yet/, said);
+    assert.ok(answer.includes(`「要忘掉「${name}：`), said);
+  }
+  await say_(facts, "備用鑰匙刪掉");
+  const which = await drop(facts, "備用鑰匙", "備用鑰匙刪掉");
+  assert.match(which, /more than one[^]*測試倉庫[^]*家裡/);
+  assert.equal((await all()).length, 5);
+});
+
+test("a yes to that question removes it", async () => {
+  await put("測試倉庫的備用鑰匙", "在 B3 架");
+  await put("家裡的備用鑰匙", "在鞋櫃");
+  const facts = make();
+  const said = "備用鑰匙的事不用記了，刪掉";
+  await say_(facts, said);
+  await drop(facts, "測試倉庫的備用鑰匙", said);
+  const asked = { role: "assistant", content: "要忘掉「測試倉庫的備用鑰匙：在 B3 架」嗎？" };
+  await say_(facts, "對", {}, [asked]);
+  assert.match(await drop(facts, "家裡的備用鑰匙", "對"), /^Not done yet/);
+  assert.match(await drop(facts, "測試倉庫的備用鑰匙", "對"), /^Removed/);
+});
+
+test("a word that many things share does not remove another thing", async () => {
+  // Found in review: only the first is saved, the owner means the second.
+  for (const [name, said] of [
+    ["家裡鑰匙", "公司鑰匙不用記了，刪掉"],
+    ["媽媽的生日", "老婆的生日不用記了"],
+    ["同事的生日", "老王的生日刪掉"],
+    ["網銀密碼", "把冰箱密碼刪掉"],
+    ["wifi password", "delete the printer password"],
+    ["dentist appointment", "remove the haircut appointment"],
+  ]) {
+    await put(name, "某某");
+    const facts = make();
+    await say_(facts, said);
+    assert.match(await drop(facts, name, said), /^Not done yet/, said);
+    await forget(file, name);
+  }
+});
+
+test("any ordinary yes to the question removes it, at the first try", async () => {
+  const name = "測試倉庫的備用鑰匙";
+  const asked = [{ role: "assistant", content: `要忘掉「${name}：在 B3 架」嗎？` }];
+  for (const yes of [
+    ..."對|好|好的|是的|確定|嗯嗯|對對|yes|yeah|sure|可以刪掉|可以刪了|確定刪掉|麻煩刪掉|要刪|要忘掉".split("|"),
+    ..."嗯刪吧|對，刪掉|對，刪掉那一條|好，把那一條刪掉|對，那一條|沒錯就是那條，刪掉|忘了吧".split("|"),
+    ..."對，不用留了|yep, delete it|Yes, delete it".split("|"),
+  ]) {
+    await put(name, "在 B3 架");
+    const facts = make();
+    await say_(facts, "倉庫那支鑰匙沒用了，刪掉");
+    assert.match(await drop(facts, name, "刪掉"), /^Not done yet/);
+    await say_(facts, yes, {}, asked);
+    assert.match(await drop(facts, name, yes), /^Removed/, yes);
+  }
+  for (const no of ["不用刪", "先不要刪", "我忘了", "don't forget it", "forget it", "刪掉了嗎", "確定嗎", "不要忘了它", "別忘了吧"]) {
+    await put(name, "在 B3 架");
+    const facts = make();
+    await say_(facts, "倉庫那支鑰匙沒用了，刪掉");
+    await drop(facts, name, "刪掉");
+    await say_(facts, no, {}, asked);
+    assert.match(await drop(facts, name, no), /^Not done/, no);
+  }
+});
+
+test("「不要忘了它」 and the like remove nothing", async () => {
+  await put("繳費日", "每月 5 號");
+  const facts = make();
+  for (const said of [
+    "繳費日不要忘了它",
+    "繳費日別忘了吧",
+    "繳費日不能忘了它",
+    "繳費日我差點忘了它",
+    "繳費日不用留言",
+  ]) {
+    await say_(facts, said);
+    assert.match(await drop(facts, "繳費日", said), /^Not done yet/, said);
+  }
+});
+
+test("「好，那一點」 is not a yes to two o'clock", async () => {
+  for (const [text, said] of [
+    ["兩點", "好，那一點"],
+    ["三號", "好，那一號"],
+    ["三樓", "好，這一樓"],
+  ]) {
+    const facts = make();
+    const fact = { action: "save", name: "會議", text };
+    await say_(facts, "會議幫我改一下");
+    await facts.run(ctx(), { ...fact, said: "會議幫我改一下" });
+    await say_(facts, said, {}, [{ role: "assistant", content: `要記住「會議：${text}」嗎？` }]);
+    assert.match(await facts.run(ctx(), { ...fact, said }), /^Not saved yet/, said);
+  }
+});
+
+test("another project's fact with the short name does not stand in the way", async () => {
+  await put("備用鑰匙", "在甲", "專案：甲");
+  await put("倉庫的備用鑰匙", "在乙", "專案：乙");
+  const cards = join(dir, "cards.json");
+  await writeFile(cards, JSON.stringify({ s: { title: "x", space: "乙" } }));
+  const facts = make({ sessionsFile: cards });
+  await say_(facts, "備用鑰匙刪掉");
+  assert.match(await drop(facts, "備用鑰匙", "備用鑰匙刪掉"), /^Removed: .*倉庫/);
+  assert.deepEqual((await all()).map((f) => f.text), ["在甲"]);
+});
+
+test("「那條刪掉」 is about the fact the answer before named", async () => {
+  await put("印表機", "HP");
+  await put("冰箱", "國際牌");
+  const facts = make();
+  await say_(facts, "那條不用記了，刪掉吧", {}, [{ role: "assistant", content: "印表機是 HP。" }]);
+  assert.match(await drop(facts, "冰箱", "刪掉"), /^Not done yet/);
+  assert.match(await drop(facts, "印表機", "刪掉"), /^Removed/);
+});
+
+test("two facts named in one message can both be removed", async () => {
+  await put("路由器", "ASUS");
+  await put("印表機", "HP");
+  const facts = make();
+  const said = "路由器和印表機的都刪掉";
+  await say_(facts, said);
+  for (const name of ["路由器", "印表機"]) assert.match(await drop(facts, name, said), /^Removed/);
+});
+
+test("labels that are a piece of the name are left out, and old values leave with the value", async () => {
+  const facts = make();
+  const first = "測試倉庫的備用鑰匙放在 B3 架";
+  const fact = { action: "save", name: "測試倉庫的備用鑰匙" };
+  await say_(facts, first);
+  const also = ["鑰匙", "測試倉庫", "spare key", "B3", "B3 鑰匙", "架子"];
+  assert.equal(
+    await facts.run(ctx(), { ...fact, text: "放在 B3 架", also, said: first }),
+    "Saved.",
+  );
+  assert.deepEqual((await all())[0].also, ["spare key", "B3", "B3 鑰匙", "架子"]);
+  const then = "不對，備用鑰匙放在 C7 架";
+  await say_(facts, then);
+  await facts.run(ctx(), { ...fact, text: "放在 C7 架", also: ["B3 架"], said: then });
+  assert.deepEqual((await all())[0].also, ["spare key", "架子"]);
+  await say_(facts, "改回去");
+  await facts.run(ctx(), { action: "undo", name: fact.name, said: "改回去" });
+  assert.deepEqual((await all())[0].also, ["spare key", "B3", "B3 鑰匙", "架子"]);
+});
+
 // 4. a second name does not become a second fact
 
 test("a fact that already has a place is not saved under another name", async () => {
