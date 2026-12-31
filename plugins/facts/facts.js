@@ -3,6 +3,9 @@ import { readFileSync } from "node:fs";
 import { overview, pick, rank, readable, say } from "./find.js";
 import { clean, cleanName, fold, forget, load, nameKey, parse, save, undo } from "./store.js";
 import {
+  names as namesIt,
+  onlyPoints,
+  outdated,
   sameNumbers,
   saysBack,
   saysForget,
@@ -27,7 +30,7 @@ const AGAIN_AFTER = 20; // turns; in case a runtime dropped its history without 
 export const GUIDE = `## Saved facts
 What the owner told you to keep is one line per fact. The few that fit a message come with it.
 - The answer or the work depends on something in the list of what more is saved? Read it first with the facts tool (find, with that name). Do this before you say you don't know.
-- The owner tells or corrects something useful in later conversations? Save it at once, in the owner's words, with numbers as they wrote them: one fact per call, under the same name as before when it changed. Then say so in a few words; if the owner wants it back, use undo.
+- The owner tells or corrects something useful in later conversations? Save it at once, in the owner's words, with numbers as they wrote them: one fact per call, under the same name as before when it changed. Then say so in a few words, in the owner's language; if the owner wants it back, use undo.
 - Never save chat, progress, or what a file or tool can tell you. Do not write facts to MEMORY.md or memory/.`;
 
 /** Same words as ai_workbench.scopes.sensitive (a test compares them). */
@@ -206,15 +209,25 @@ export function createFacts({ config, now = () => new Date(), log = () => {} }) 
       return now ? `Undone. Now: ${now.text}` : "Undone. It is no longer saved.";
     }
     if (action === "forget") {
-      const words = [name, before?.name, before?.text, ...(before?.also ?? [])].filter(Boolean);
-      const about = (text) => words.some((w) => squeeze(text).includes(squeeze(w)));
       if (!quoted(state, said)) return NOT_BACKED;
-      const asks = saysForget(state.said) && (about(state.said) || about(state.answered));
-      if (!asks && !agreed(state, `forget ${key}`, name)) return NOT_BACKED;
-      const gone = await forget(agent.file, name);
-      return gone
-        ? `Removed: ${say(gone)}`
-        : `There is no fact named "${name}" here. Use find to see its exact name.`;
+      // The model often gives a part of the name, or another word for it.
+      const alike = (f) => [f.name, ...f.also].some((n) => nameKey(n).includes(key));
+      const same = own.filter((f) => f.also.some((n) => nameKey(n) === key));
+      const fits = before ? [before] : same.length ? same : key.length > 1 ? own.filter(alike) : [];
+      if (!fits.length) return `There is no fact named "${name}" here. Use find to see its exact name.`;
+      if (fits.length > 1)
+        return `Not done: "${name}" fits more than one. Ask the owner which one:\n${fits.slice(0, 8).map(say).join("\n")}`;
+      const [fact] = fits;
+      const about = (text) => squeeze(text).includes(squeeze(fact.text)) || namesIt(text, fact, own);
+      // What the answer before was about counts only when this message names nothing itself.
+      const meant = about(onlyPoints(state.said) ? state.answered : state.said);
+      if (
+        !(saysForget(state.said) && meant) &&
+        !agreed(state, `forget ${nameKey(fact.name)}`, fact.name)
+      )
+        return `Not done yet: it is not clear that the owner means this one. Ask the owner: 「要忘掉「${fact.name}：${fact.text}」嗎？」 Only if they say yes, forget it again with that name, and their yes as \`said\`.`;
+      const gone = await forget(agent.file, fact.name);
+      return gone ? `Removed: ${say(gone)}` : `There is no fact named "${fact.name}" any more.`;
     }
     if (action !== "save") return "Not done: action is save, find, forget or undo.";
     if (!text) return "Not done: text is missing.";
@@ -245,7 +258,11 @@ export function createFacts({ config, now = () => new Date(), log = () => {} }) 
     // Labels nobody is asked about: one that is long, private or has a new number is left out.
     const fits = (label) =>
       label && label.length <= 30 && numbersSaid(label) && (agent.private || !looksPrivate(label));
-    const also = (params.also ?? []).map(clean).filter(fits).slice(0, 12);
+    // A piece of the name finds the fact anyway, and would keep that word from other facts.
+    const also = (params.also ?? [])
+      .map(clean)
+      .filter((label) => fits(label) && !key.includes(nameKey(label)))
+      .slice(0, 12);
     const topic = [
       clean(params.topic ?? "")
         .replace(/^[^\p{L}\p{N}]+/u, "")
@@ -271,6 +288,7 @@ export function createFacts({ config, now = () => new Date(), log = () => {} }) 
       topic: topic ?? place,
       said,
       date: day(),
+      stale: (label, was) => outdated(label, was, `${name}\n${text}`),
     });
     return old.text ? `Saved. Before: ${old.text}` : "Saved.";
   }
@@ -305,7 +323,7 @@ export const TOOL = {
         type: "array",
         items: { type: "string" },
         maxItems: 12,
-        description: "save: other words the owner may ask with, e.g. wifi, 分享器, 網路",
+        description: "save: other names for this one thing that the owner may ask with, e.g. wifi, 分享器. Not a part of its name, a place, or its value",
       },
       topic: {
         type: "string",

@@ -68,6 +68,76 @@ export function sameNumbers(text, ...said) {
   return parts(text).numbers.every((n) => known.has(n));
 }
 
+// What stands between the words of a name: 「測試倉庫的備用鑰匙」, 「搬家那件事」.
+const JOINS = /[的之和與跟了這那個條件事把\s\p{P}]+/u;
+
+/** The longest piece both have, in characters. */
+function shared(a, b) {
+  let best = "";
+  for (let i = 0; i < a.length; i++)
+    while (b.includes(a.slice(i, i + best.length + 1)) && i + best.length < a.length)
+      best = a.slice(i, i + best.length + 1);
+  return best;
+}
+
+/**
+ * How `text` names a fact: the whole of a label, or the longest piece of one, when that is at
+ * least half of it (「備用鑰匙」 for 測試倉庫的備用鑰匙). A smaller piece is only `touched`.
+ */
+function naming(fact, text) {
+  const said = squeeze(text);
+  const pieces = fold(text).split(JOINS).filter(Boolean);
+  let best = { piece: "", whole: false, enough: false };
+  for (const label of [fact.name, ...fact.also]) {
+    const all = squeeze(label);
+    if (all && said.includes(all)) {
+      if (!best.whole || all.length > best.piece.length)
+        best = { piece: all, whole: true, enough: true };
+      continue;
+    }
+    if (best.whole) continue;
+    const words = fold(label).split(JOINS).filter(Boolean);
+    const size = words.join("").length;
+    for (const word of words)
+      for (const piece of pieces) {
+        const part = shared(word, piece);
+        if (part.length < 2 || part.length <= best.piece.length) continue;
+        best = { piece: part, whole: false, enough: part.length * 2 >= size };
+      }
+  }
+  return best;
+}
+
+/** Whether `text` names this fact and no other one of `facts` as well or better. */
+export function names(text, fact, facts) {
+  if (text.length > 4000) return false; // compared with every fact: a question is quicker
+  const mine = naming(fact, text);
+  if (!mine.enough) return false;
+  return facts.every((f) => {
+    if (f === fact) return true;
+    const { piece } = naming(f, text);
+    const less = mine.piece.includes(piece) && piece.length < mine.piece.length;
+    const more = piece.includes(mine.piece) && piece.length > mine.piece.length;
+    // 「路由器和印表機都刪掉」 names both; 「備用鑰匙刪掉」 does not name 鑰匙.
+    return less || (mine.whole && !more);
+  });
+}
+
+const POINTING =
+  /刪除|刪掉|忘掉|移除|清掉|不用|不要|別記|剛剛|剛才|remove|delete|please|this|that|one|it|[這那此它條個件筆項事的了吧啊喔嗯好對請幫我把也就先說講存記刪掉]/gu;
+
+/** 「那條刪掉」 points at what was just talked about; 「電視的事刪掉」 names something itself. */
+export const onlyPoints = (text) => !squeeze(fold(text).replace(POINTING, ""));
+
+/** A label that rests on the value a fact had before, like the old shelf in 「B3 的鑰匙」. */
+export function outdated(label, before, now) {
+  if (!before) return false;
+  if (squeeze(before).includes(squeeze(label)) && !squeeze(now).includes(squeeze(label)))
+    return true;
+  const old = new Set(parts(before).numbers);
+  return parts(label).numbers.some((n) => old.has(n) && !sameNumbers(n, now));
+}
+
 /**
  * Whether a fact is made of the owner's words: its numbers, at least half of the rest, and
  * something of it new in this message. `before` is what the fact said until now.
