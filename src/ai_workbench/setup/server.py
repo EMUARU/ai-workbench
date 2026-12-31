@@ -235,6 +235,7 @@ def make(at: Layout, port: int = 0, work: Work | None = None) -> tuple[Threading
 
     class Handler(BaseHTTPRequestHandler):
         server_version, sys_version = "setup", ""
+        timeout = 15  # for the next piece of a question, or a thread waits for ever
 
         def _send(self, status: HTTPStatus, body: bytes, kind: str) -> None:
             self.send_response(status)

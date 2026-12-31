@@ -550,6 +550,20 @@ def test_a_refusal_waits_for_the_whole_question(tmp_path, path):
         srv.server_close()
 
 
+def test_a_question_that_never_comes_is_given_up(tmp_path):
+    srv, _ = server.make(Layout(tmp_path / "root"))
+    assert 0 < srv.RequestHandlerClass.timeout <= 60
+    srv.RequestHandlerClass.timeout = 0.3
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        with socket.create_connection(("127.0.0.1", srv.server_port), timeout=10) as conn:
+            conn.sendall(b"POST /api/state HTTP/1.1\r\nContent-Length: 2\r\n\r\n")
+            assert conn.recv(1) == b""  # closed, without an answer
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
 def test_the_page_saves_good_answers_and_names_bad_ones(page):
     ask, work, began = page
     status, data = ask("/api/apply", BOTH | {"chatgpt": False, "claude": False})
