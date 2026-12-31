@@ -170,7 +170,8 @@ class Reviews:
         found = [r for (n, s), r in self.latest().items() if n == name and str(s).startswith(sha)]
         if len(found) != 1 or found[0].get("retired"):
             raise ReviewError(f"no such skill in use: {name} {sha[:12]}")
-        if found[0].get("risk") == "bundled":
+        same = [r for r in self.all() if r.get("sha256") == found[0]["sha256"]]
+        if any(r.get("name") == name and r.get("risk") == "bundled" for r in same):
             raise ReviewError("it ships with OpenClaw; take it off the agent's list instead")
         now = datetime.now(UTC).isoformat(timespec="seconds")
         row = found[0] | {"retired": True, "why": why.strip(), "at": now}
@@ -203,8 +204,10 @@ class Reviews:
             return _block(str(error))
         except OSError:
             return _block("the skill files cannot be read")
+        old = self.latest().get((name, sha))
+        state = f"was switched off: {old.get('why')}." if old else "was not read yet."
         reason = (
-            f"{name} was not read yet. Read every file in {folder}, then record it: "
+            f"{name} {state} Read every file in {folder}, then record it: "
             f"python -m ai_workbench.skills approve {name} --sha {sha[:12]} "
             f'--risk low|medium|high --why "...". Then install the same version again.{more}'
         )
@@ -265,8 +268,8 @@ class Reviews:
         read = {key for key, row in latest.items() if not row.get("retired")}
         known = {name for name, _ in latest}
         out = []
-        for root, state, folder in ((r, *found) for r in roots for found in installed(r)):
-            if state == "skill" and root.name == LEARNED:
+        for root, state, folder in ((r, *found) for r in roots for found in _inside(r)):
+            if state == "skill" and root.name.lower() == LEARNED:
                 state = "learned"
             elif state == "skill":
                 try:
@@ -295,8 +298,8 @@ class Reviews:
         version = bundled(root)
         if not version:
             raise ReviewError("not the skills folder of an OpenClaw installation")
-        rows = self.all()
-        read = {(r.get("name"), r.get("sha256")) for r in rows}
+        # One that we switched off counts again: it is part of the release now.
+        read = {key for key, row in self.latest().items() if not row.get("retired")}
         new = 0
         for folder in (f for state, f in installed(root) if state == "skill"):
             sha = digest(folder)
@@ -307,6 +310,14 @@ class Reviews:
             self.add(row | {"at": datetime.now(UTC).isoformat(timespec="seconds")})
             new += 1
         return new
+
+
+def _inside(root: Path) -> list[tuple[str, Path]]:
+    """``installed``, but a root that leads elsewhere is only reported: what is behind it may
+    belong to another program, and doctor would move it out."""
+    if is_link(root) or (root.parent.name == ".agents" and is_link(root.parent)):
+        return [("link", root)]
+    return installed(root)
 
 
 def installed(root: Path) -> list[tuple[str, Path]]:

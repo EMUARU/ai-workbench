@@ -16,6 +16,7 @@ import socket
 import sys
 import tarfile
 import time
+import tomllib
 import urllib.error
 import urllib.request
 import zipfile
@@ -428,11 +429,25 @@ def _settings_done(c: Ctx) -> bool:
     return all(p.is_file() and before.get(p.name) == v for p, v in _tomls(c).items())
 
 
+def _keep_added_folders(text: str, before: dict, changes: tomledit.Values) -> None:
+    """``skill_dirs`` is a list that the owner may add to: only our own part is replaced."""
+    ours = changes.get("paths", {}).get("skill_dirs")
+    try:
+        now = tomllib.loads(text.removeprefix("\ufeff")).get("paths", {}).get("skill_dirs")
+    except tomllib.TOMLDecodeError:
+        return  # the edit that follows says so
+    if isinstance(ours, list) and isinstance(now, list):
+        known = [*ours, *before.get("paths", {}).get("skill_dirs", [])]
+        changes["paths"]["skill_dirs"] = [*ours, *(d for d in now if d not in known)]
+
+
 def _settings(c: Ctx) -> None:
     templates = {c.at.router_toml: bundled("config/templates/router.example.toml")}
     for path, new in _tomls(c).items():
         if path.is_file():
-            old, changes = _read(path), tomledit.changed(c.applied().get(path.name) or {}, new)
+            before = c.applied().get(path.name) or {}
+            old, changes = _read(path), tomledit.changed(before, new)
+            _keep_added_folders(old, before, changes)
         else:
             start = templates.get(path)
             old, changes = _read(start) if start else "", new

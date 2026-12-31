@@ -293,7 +293,8 @@ def test_a_version_that_was_switched_off_does_not_come_back_by_itself(reviews, s
         reviews.retire("weather", "0" * 12, "failed two times")
     reviews.retire("weather", sha[:12], "failed two times")
     assert reviews.check([root]) == [("retired", root / "weather")]
-    assert ask(reviews, skill)["decision"] == "block"
+    said = ask(reviews, skill)
+    assert said["decision"] == "block" and "switched off: failed two times" in said["reason"]
     approve(reviews, sha)  # read and tried again
     assert reviews.check([root]) == [] and ask(reviews, skill)["decision"] == "allow"
 
@@ -305,6 +306,28 @@ def test_what_openclaw_ships_is_not_retired_here(reviews, skill, tmp_path):
     reviews.approve_bundled(package / "skills")
     with pytest.raises(ReviewError, match="ships with"):
         reviews.retire("weather", digest(skill), "never used in a year")
+
+
+def test_a_release_may_ship_what_we_switched_off(reviews, skill, tmp_path):
+    """Doctor never moves what OpenClaw ships, so it would report it for ever."""
+    ask(reviews, skill)
+    approve(reviews, digest(skill))
+    reviews.retire("weather", digest(skill), "not used for a month")
+    package = tmp_path / "openclaw"
+    shutil.copytree(skill, package / "skills" / "weather")
+    (package / "package.json").write_text('{"name": "openclaw", "version": "2"}', "utf-8")
+    assert reviews.approve_bundled(package / "skills") == 1
+    assert reviews.approve_bundled(package / "skills") == 0
+    assert reviews.check([package / "skills"]) == []
+
+
+def test_the_learned_folder_is_known_in_any_spelling(reviews, skill, tmp_path):
+    """Windows opens the same folder for Workshop-Skills."""
+    ask(reviews, skill)
+    approve(reviews, digest(skill))
+    root = tmp_path / "Workshop-Skills"
+    shutil.copytree(skill, root / "weather")
+    assert reviews.check([root]) == [("learned", root / "weather")]
 
 
 def test_check_reads_every_depth_and_reports_links(reviews, skill, tmp_path):

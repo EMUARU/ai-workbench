@@ -107,7 +107,7 @@ class Version:
     tried: bool = False
     others: int = CAP  # other skills on the shelf
     in_git: bool = False
-    failed: bool = False  # switched off for failures, and not tried since
+    failed: bool = False  # this text was switched off for failures
 
 
 GUARDS = {"scan", "trial", "rewrite", "cap", "git", "retry"}
@@ -117,9 +117,9 @@ def steps(v: Version, on: set[str]):
     """Everything the platform may do with one version."""
     if v.stage == "draft":
         yield replace(v, scanned=True)
-        yield replace(v, tried=True, failed=False)
+        yield replace(v, tried=True)
         # Written anew: other text, so it is scanned and tried again.
-        yield replace(v, outside=False, scanned=False, tried=False)
+        yield replace(v, outside=False, scanned=False, tried=False, failed=False)
     if v.others:
         yield replace(v, others=v.others - 1)  # another one leaves the shelf
     if v.others + (v.stage == "active") < CAP or "cap" not in on and v.others <= CAP:
@@ -130,15 +130,14 @@ def steps(v: Version, on: set[str]):
         and (v.tried or "trial" not in on)
         and (not v.outside or "rewrite" not in on)
         and (v.others < CAP or "cap" not in on)
+        and (not v.failed or "retry" not in on)
     )
     if may:
         yield replace(v, stage="active", in_git="git" in on)
     if v.stage == "active":
         yield replace(v, stage="off")  # not used, or no room: the same text may come back
-        if "retry" in on:  # two failures: a draft again, so it is scanned and tried again
-            yield replace(v, stage="draft", scanned=False, tried=False, failed=True)
-        else:
-            yield replace(v, stage="off", failed=True)
+        # Two failures: a draft again. The same text does not come back, whatever a trial says.
+        yield replace(v, stage="draft", scanned=False, tried=False, failed=True)
 
 
 def broken(on: set[str]) -> set[str]:
@@ -149,7 +148,7 @@ def broken(on: set[str]) -> set[str]:
             found |= {"a"} if not (v.scanned and v.tried) else set()
             found |= {"b"} if v.outside else set()
             found |= {"c"} if v.others + 1 > CAP else set()
-            found |= {"e"} if v.failed and v.tried else set()
+            found |= {"e"} if v.failed else set()
         if v.stage == "off" and not v.in_git:
             found.add("d")
         for new in steps(v, on):

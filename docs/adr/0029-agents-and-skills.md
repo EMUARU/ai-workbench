@@ -34,7 +34,7 @@ The platform can now add skills, plugins, MCP servers, hooks and subagents from 
 
 2. **A skill starts from a need, not from a catalogue.** The trigger is the same kind of work three times, or one failure that a procedure would have prevented. Then, in this order: what we have, what OpenClaw ships, a public one, our own. From a public skill we **take the idea and write our own text**. A copied file is the exception: official publisher, fixed version, every file read, no hidden or binary files.
 
-3. **A skill stays only if it proves itself.** Four real tasks, each once with and once without it, judged by a check written beforehand. It stays when it passes at least three more than without. A skill that does nothing gets through one trial at most 9 times in 256 (about 3.5%). That holds only when the tasks and the check are fixed beforehand, all eight runs are made, and the same text gets one trial: with a second try it would be 6.9%. One trial a week at most, dispatched by the router like other platform work. A skill that is only meant to save tokens is declared so beforehand, and must pass all four tasks, as the runs without it do, and use at least 20% less on each. Which run goes first is drawn by lot, for each task anew, and cached tokens count at a tenth; one that does nothing gets through at most 1 time in 16. When a skill leaves again: 0030.
+3. **A skill stays only if it proves itself.** Four real tasks, each once with and once without it, judged by a check written beforehand. It stays when it passes at least three more than without. A skill that does nothing gets through one trial at most 9 times in 256 (about 3.5%). That holds only when the tasks and the check are fixed beforehand, all eight runs are made, each run is independent, and the same text gets one trial: with a second try it would be 6.9%. One trial a week at most, dispatched by the router like other platform work. A skill that is only meant to save tokens is declared so beforehand, and must pass all four tasks, as the runs without it do, and use at least 20% less on each. Which run goes first is drawn by a fair lot, for each task anew, and cached tokens count at a tenth; one that does nothing gets through at most 1 time in 16. When a skill leaves again: 0030.
 
 4. **Four gates, because each one alone can be walked around.**
 
@@ -49,7 +49,9 @@ The platform can now add skills, plugins, MCP servers, hooks and subagents from 
 
    **Recorded as read is not the same as worth keeping.** The gates ask whether somebody read exactly this text; a trial needs the skill installed, so the gates cannot ask for its result. The trial and the replay of 0030 are steps the team takes, and no program enforces them yet.
 
-   The setup program (0033) sets the install policy, the hash check and `propose`. It sets no allowlist, so there a new name is noticed instead of prevented. It also leaves `~/.agents/skills` alone, because on somebody else's computer that folder belongs to other programs.
+   The setup program (0033) sets the install policy, the hash check and `propose`. It sets no allowlist, so there a new name is noticed instead of prevented. There the doctor looks in the shared folder and in each agent's `skills`, `.agents/skills` and learned-skills folder. It does not look in what OpenClaw ships, in extra folders somebody configures later (unless they add them to `skill_dirs`), or in `~/.agents/skills`, because on somebody else's computer that folder belongs to other programs.
+
+   A reading counts for every agent, and until that version is switched off. What OpenClaw ships is recorded as a whole, without a scan.
 
    Skills the platform learns are drafts and pass decision 3 like any other ([0030](0030-skills-that-learn.md)). Risk levels and who approves stay as in [skills/README.md](../../skills/README.md).
 

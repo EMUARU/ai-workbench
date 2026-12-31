@@ -404,6 +404,24 @@ def test_doctor_looks_where_each_agent_finds_skills(tmp_path, private):
     assert Path.home() / ".agents" / "skills" not in dirs
 
 
+def test_folders_the_owner_added_for_doctor_stay(tmp_path):
+    c = ctx(tmp_path, private=False)
+    steps._settings(c)
+    file, mine = c.at.doctor_toml, str(tmp_path / "my skills")
+    before = tomllib.loads(file.read_text("utf-8"))["paths"]["skill_dirs"]
+    file.write_text(
+        tomledit.edit(file.read_text("utf-8"), {"paths": {"skill_dirs": [*before, mine]}}), "utf-8"
+    )
+    c.a["private"] = True
+    steps._settings(c)
+    after = tomllib.loads(file.read_text("utf-8"))["paths"]["skill_dirs"]
+    ours = render.doctor(c.a, c.at)["paths"]["skill_dirs"]
+    assert after == [*ours, mine] and len(ours) > len(before)
+    c.a["private"] = False  # a folder of ours that is not needed any more goes again
+    steps._settings(c)
+    assert tomllib.loads(file.read_text("utf-8"))["paths"]["skill_dirs"] == [*before, mine]
+
+
 def test_what_openclaw_learns_waits_as_a_draft(tmp_path):
     c = ctx(tmp_path)
     workshop = render.openclaw(c.a, c.at, "p")["plugins"]["entries"]["skill-workshop"]

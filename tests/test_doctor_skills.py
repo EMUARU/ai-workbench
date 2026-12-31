@@ -123,6 +123,27 @@ def test_an_unread_skill_becomes_a_draft_without_the_owner(tmp_path):
     assert (package / "skills" / "weather").is_dir()
 
 
+@pytest.mark.parametrize("linked", [".agents", ".agents/skills"])
+def test_skills_of_another_program_are_not_moved_through_a_link(tmp_path, linked):
+    """The workspace's folder may lead to the one Codex uses."""
+    theirs, home, space = tmp_path / "theirs", tmp_path / "home", tmp_path / "space"
+    (theirs / "skills" / "rain").mkdir(parents=True)
+    (theirs / "skills" / "rain" / "SKILL.md").write_text("Look outside.", encoding="utf-8")
+    start(home)
+    link, target = space / linked, theirs if linked == ".agents" else theirs / "skills"
+    link.parent.mkdir(parents=True)
+    if sys.platform == "win32":  # a junction needs no extra rights
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target)
+    cfg = DoctorConfig(skill_dirs=[str(space / ".agents" / "skills")], skills_home=str(home))
+    assert "skills（是連結）" in check_skills(None, cfg, None).detail
+    assert not MOVE_OUT_SKILLS.run(Ctx(None, cfg, None))[0]
+    assert (theirs / "skills" / "rain" / "SKILL.md").is_file()
+
+
 def test_a_learned_skill_is_an_alarm_even_when_its_text_was_read(tmp_path):
     """ADR 0030 decision 3: the learned-skills folder stays empty (GPT review of #148)."""
     learned = tmp_path / "agents" / "main" / "agent" / "workshop-skills"
