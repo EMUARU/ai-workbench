@@ -20,6 +20,8 @@ Between September and December 2026 every large vendor shipped a **personal agen
 
 None of them dispatches across vendors, keeps a private/general boundary that the owner controls, or lets the owner configure the routing. Each one draws on the same subscription pools our router manages.
 
+> **Rechecked 2026-12-31.** The paragraph above is about personal agents, and we found nothing that changes it. Separate coding tools do now choose between subscriptions by quota: see the note in [0014](0014-vendor-native-first.md). Claude Duet is out of preview and offered in Taiwan ([help page](https://support.claude.com/en/articles/17631495-get-started-with-claude-duet)), so point 6's "US waitlist" is out of date. The sunset trigger in point 1 has not been tested yet.
+
 ## Decision
 
 1. **Position: cross-vendor control plane, not a life-admin agent.** We do not build booking, price watching, phone calls, purchases or richer morning briefs. Life admin goes to the vendors' agents (dots is already in the owner's Plus). The secretary keeps only project work (phone intake, project follow-up, reminders). Sunset trigger: if dots reliably does the same project follow-up for a week without using more quota, the secretary is retired.
