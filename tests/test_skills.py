@@ -280,6 +280,33 @@ def test_check_finds_unread_and_changed(reviews, skill, tmp_path):
     ]
 
 
+def test_a_version_that_was_switched_off_does_not_come_back_by_itself(reviews, skill, tmp_path):
+    """ADR 0030 decision 8 (GPT review of #148)."""
+    sha = digest(skill)
+    ask(reviews, skill)
+    approve(reviews, sha)
+    root = tmp_path / "skills"
+    shutil.copytree(skill, root / "weather")
+    with pytest.raises(ReviewError, match="why"):
+        reviews.retire("weather", sha[:12], "")
+    with pytest.raises(ReviewError, match="no such"):
+        reviews.retire("weather", "0" * 12, "failed two times")
+    reviews.retire("weather", sha[:12], "failed two times")
+    assert reviews.check([root]) == [("retired", root / "weather")]
+    assert ask(reviews, skill)["decision"] == "block"
+    approve(reviews, sha)  # read and tried again
+    assert reviews.check([root]) == [] and ask(reviews, skill)["decision"] == "allow"
+
+
+def test_what_openclaw_ships_is_not_retired_here(reviews, skill, tmp_path):
+    package = tmp_path / "openclaw"
+    shutil.copytree(skill, package / "skills" / "weather")
+    (package / "package.json").write_text('{"name": "openclaw", "version": "1"}', "utf-8")
+    reviews.approve_bundled(package / "skills")
+    with pytest.raises(ReviewError, match="ships with"):
+        reviews.retire("weather", digest(skill), "never used in a year")
+
+
 def test_check_reads_every_depth_and_reports_links(reviews, skill, tmp_path):
     root = tmp_path / "skills"
     shutil.copytree(skill, root / "personal" / "deep" / "rain")

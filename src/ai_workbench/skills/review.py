@@ -31,10 +31,12 @@ from .scan import (
     scan,
 )
 
+MOVABLE = ("unread", "changed", "retired", "learned")  # these become drafts again
 SEVERITY = {STOP: "critical", LOOK: "warn", NOTE: "info"}
 RISKS = ("low", "medium", "high")
 NAME = r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}"
 MAX_TOTAL = 20 * MAX_BYTES
+LEARNED = "workshop-skills"  # where OpenClaw puts what an agent taught itself; stays empty
 
 
 class ReviewError(ValueError):
@@ -65,11 +67,13 @@ class Reviews:
             raise ReviewError("reviews.json is not a list of reviews")
         return rows
 
+    def latest(self) -> dict[tuple, dict]:
+        """The last word on each content: read, or switched off after it was read."""
+        return {(row.get("name"), row.get("sha256")): row for row in self.all()}
+
     def find(self, name: str, sha: str) -> dict | None:
-        for row in reversed(self.all()):
-            if row.get("name") == name and row.get("sha256") == sha:
-                return row
-        return None
+        row = self.latest().get((name, sha))
+        return row if row and not row.get("retired") else None
 
     def add(self, row: dict) -> None:
         self.home.mkdir(parents=True, exist_ok=True)
@@ -157,6 +161,22 @@ class Reviews:
         self.add(row)
         return row
 
+    def retire(self, name: str, sha: str, why: str) -> dict:
+        """This content is switched off (ADR 0030): an old copy of it is not let in again.
+
+        The files stay where they are until the next check. ``approve`` takes it back."""
+        if len(sha) < 12 or len(why.strip()) < 10:
+            raise ReviewError("give 12 characters of the fingerprint, and say why")
+        found = [r for (n, s), r in self.latest().items() if n == name and str(s).startswith(sha)]
+        if len(found) != 1 or found[0].get("retired"):
+            raise ReviewError(f"no such skill in use: {name} {sha[:12]}")
+        if found[0].get("risk") == "bundled":
+            raise ReviewError("it ships with OpenClaw; take it off the agent's list instead")
+        now = datetime.now(UTC).isoformat(timespec="seconds")
+        row = found[0] | {"retired": True, "why": why.strip(), "at": now}
+        self.add(row)
+        return row
+
     def answer(self, request: dict) -> dict:
         """The answer to one OpenClaw install request (`security.installPolicy`)."""
         if request.get("protocolVersion") != 1:
@@ -234,22 +254,27 @@ class Reviews:
         return target, old
 
     def check(self, roots: list[Path]) -> list[tuple[str, Path]]:
-        """Installed skills that nobody read, or that changed after they were read.
+        """Installed skills that nobody read, that changed after they were read, that were
+        switched off, or that an agent taught itself (``learned``, whoever read the text).
 
         A folder that is not there holds no skills (the learned ones, for instance), but
         when none is there the list must be wrong."""
         if not any(root.is_dir() for root in roots):
             raise ReviewError("none of the skill folders exists")
-        rows = self.all()
-        read = {(r.get("name"), r.get("sha256")) for r in rows}
-        known = {name for name, _ in read}
+        latest = self.latest()
+        read = {key for key, row in latest.items() if not row.get("retired")}
+        known = {name for name, _ in latest}
         out = []
-        for state, folder in (f for root in roots for f in installed(root)):
-            if state == "skill":
+        for root, state, folder in ((r, *found) for r in roots for found in installed(r)):
+            if state == "skill" and root.name == LEARNED:
+                state = "learned"
+            elif state == "skill":
                 try:
-                    if (folder.name, digest(folder)) in read or self._used(folder, read):
+                    key = (folder.name, digest(folder))
+                    if key in read or self._used(folder, read):
                         continue
                     state = "changed" if folder.name in known else "unread"
+                    state = "retired" if key in latest else state
                 except OSError:
                     state = "unreadable"
             out.append((state, folder))

@@ -516,8 +516,11 @@ def _plugins(c: Ctx) -> None:
 
 
 def _skill_dirs(c: Ctx) -> list[Path]:
-    """doctor reports a skills folder that is missing, so they are there from the start."""
-    return [Path(p) for p in render.doctor(c.a, c.at)["paths"]["skill_dirs"]]
+    """doctor stops when not one of its folders is there, so ours are from the start."""
+    return [
+        c.at.openclaw_home / "skills",
+        *(c.at.workspace(x) / "skills" for x in render.agents(c.a)),
+    ]
 
 
 def _patch_done(c: Ctx) -> bool:

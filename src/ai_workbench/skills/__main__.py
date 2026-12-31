@@ -8,7 +8,7 @@ import os
 import sys
 from pathlib import Path
 
-from .review import RISKS, Reviews
+from .review import MOVABLE, RISKS, Reviews
 from .scan import digest, scan
 
 
@@ -41,6 +41,10 @@ def main(argv: list[str] | None = None) -> int:
     yes.add_argument("--risk", required=True, choices=RISKS)
     yes.add_argument("--why", required=True, help="what it does, what the findings are for")
     yes.add_argument("--owner-said", default="", help="the owner's own words, for high risk")
+    off = commands.add_parser("retire", help="switch off one version; approve takes it back")
+    off.add_argument("name")
+    off.add_argument("--sha", required=True, help="the fingerprint that was approved")
+    off.add_argument("--why", required=True, help="failed twice, not used, no room")
     put = commands.add_parser("install", help="put a skill that was read where OpenClaw finds it")
     put.add_argument("folder", type=Path, help="the downloaded skill, with its SKILL.md")
     put.add_argument("--to", type=Path, required=True, help="for instance <workspace>/skills")
@@ -75,6 +79,10 @@ def main(argv: list[str] | None = None) -> int:
             )
             print(f"recorded: {row['name']} {row['sha256'][:12]} ({row['risk']} risk)")
             return 0
+        if args.command == "retire":
+            row = reviews.retire(args.name, args.sha, args.why)
+            print(f"switched off: {row['name']} {row['sha256'][:12]}")
+            return 0
         if args.command == "install":
             target, old = reviews.install(args.folder, args.to, args.name)
             print(f"installed: {target}" + (f"; the older one is in {old}" if old else ""))
@@ -88,7 +96,7 @@ def main(argv: list[str] | None = None) -> int:
         bad = reviews.check(args.roots)
         for state, folder in bad:
             print(f"{state}: {folder.name} ({folder})")
-            if state in ("unread", "changed"):
+            if state in MOVABLE:
                 _print_scan(folder)
                 if args.move_out:
                     print(f"  moved to {reviews.move_out(folder)}")

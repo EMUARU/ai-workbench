@@ -121,3 +121,17 @@ def test_an_unread_skill_becomes_a_draft_without_the_owner(tmp_path):
     done, said = MOVE_OUT_SKILLS.run(Ctx(None, cfg, None))
     assert not done and "weather" in said
     assert (package / "skills" / "weather").is_dir()
+
+
+def test_a_learned_skill_is_an_alarm_even_when_its_text_was_read(tmp_path):
+    """ADR 0030 decision 3: the learned-skills folder stays empty (GPT review of #148)."""
+    learned = tmp_path / "agents" / "main" / "agent" / "workshop-skills"
+    (learned / "rain").mkdir(parents=True)
+    (learned / "rain" / "SKILL.md").write_text("Look outside.", encoding="utf-8")
+    home = tmp_path / "home"
+    sha, why = digest(learned / "rain"), "words only: look outside"
+    Reviews(home).approve("rain", folder=learned / "rain", risk="low", why=why, owner="", sha=sha)
+    cfg = DoctorConfig(skill_dirs=[str(learned)], skills_home=str(home))
+    assert "rain（自己學的）" in check_skills(None, cfg, None).detail
+    assert MOVE_OUT_SKILLS.run(Ctx(None, cfg, None))[0]
+    assert not (learned / "rain").exists() and check_skills(None, cfg, None).status is Status.OK

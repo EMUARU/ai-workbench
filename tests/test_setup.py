@@ -389,6 +389,27 @@ def test_the_skill_check_can_start_on_windows(tmp_path, monkeypatch, windows):
     assert check.get("passEnv") == (["SYSTEMROOT", "USERPROFILE"] if windows else None)
 
 
+@pytest.mark.parametrize("private", [True, False])
+def test_doctor_looks_where_each_agent_finds_skills(tmp_path, private):
+    """ADR 0029 decision 4: a learned skill passes the allowlist, so its folder is watched."""
+    c = ctx(tmp_path, private=private, prep=True)
+    dirs = {Path(p) for p in render.doctor(c.a, c.at)["paths"]["skill_dirs"]}
+    settings = render.openclaw(c.a, c.at, "p")
+    for agent, entry in settings["agents"]["entries"].items():
+        learned = c.at.openclaw_home / "agents" / agent / "agent" / "workshop-skills"
+        space = Path(entry["workspace"])
+        assert {learned, space / "skills", space / ".agents" / "skills"} <= dirs, agent
+    assert c.at.openclaw_home / "skills" in dirs
+    # Somebody's own Codex skills: moving them out would break another program.
+    assert Path.home() / ".agents" / "skills" not in dirs
+
+
+def test_what_openclaw_learns_waits_as_a_draft(tmp_path):
+    c = ctx(tmp_path)
+    workshop = render.openclaw(c.a, c.at, "p")["plugins"]["entries"]["skill-workshop"]
+    assert workshop["config"]["autonomous"]["mode"] == "propose"
+
+
 def test_the_owners_rules_stay(tmp_path):
     c = ctx(tmp_path)
     steps._settings(c)

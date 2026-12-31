@@ -4,6 +4,7 @@
 - Builds on: [0002](0002-self-build-only-three-things.md) (reuse first), [0014](0014-vendor-native-first.md) (vendor-native agents), [0018](0018-boss-layer-above-orca.md) (Orca runs coding agents), [0020](0020-service-team-not-a-secretary.md) (roles are not agents)
 - Continued by: [0030](0030-skills-that-learn.md) (skills the platform learns by itself)
 - Amends: 0014 point 6: looking for skills no longer waits for phase 2, but only starts from a need we have seen
+- Corrected 2026-12-31 after a GPT review: what the numbers hold for, what the gates do not see, and what is done by hand. No decision changed
 - Proof: [docs/proofs/agents-and-skills.md](../proofs/agents-and-skills.md), checked by `tests/test_skill_strategy_design.py` and `scripts/e2e_skill_gates.py`
 
 ## Context
@@ -33,18 +34,22 @@ The platform can now add skills, plugins, MCP servers, hooks and subagents from 
 
 2. **A skill starts from a need, not from a catalogue.** The trigger is the same kind of work three times, or one failure that a procedure would have prevented. Then, in this order: what we have, what OpenClaw ships, a public one, our own. From a public skill we **take the idea and write our own text**. A copied file is the exception: official publisher, fixed version, every file read, no hidden or binary files.
 
-3. **A skill stays only if it proves itself.** Four real tasks, each once with and once without it, judged by a check written beforehand. It stays when it passes at least three more than without. A skill that does nothing gets through at most 3.5% of the time. One trial a week at most, dispatched by the router like other platform work. A skill that is only meant to save tokens is declared so beforehand, and must pass all four tasks, as the runs without it do, and use at least 20% less on each. Which run goes first is drawn by lot, and cached tokens count at a tenth; one that does nothing gets through at most 1 time in 16. When a skill leaves again: 0030.
+3. **A skill stays only if it proves itself.** Four real tasks, each once with and once without it, judged by a check written beforehand. It stays when it passes at least three more than without. A skill that does nothing gets through one trial at most 9 times in 256 (about 3.5%). That holds only when the tasks and the check are fixed beforehand, all eight runs are made, and the same text gets one trial: with a second try it would be 6.9%. One trial a week at most, dispatched by the router like other platform work. A skill that is only meant to save tokens is declared so beforehand, and must pass all four tasks, as the runs without it do, and use at least 20% less on each. Which run goes first is drawn by lot, for each task anew, and cached tokens count at a tenth; one that does nothing gets through at most 1 time in 16. When a skill leaves again: 0030.
 
 4. **Four gates, because each one alone can be walked around.**
 
    | Gate | Stops | Does not stop |
    | --- | --- | --- |
-   | `security.installPolicy` compares with the hash in the registry, then runs our scan | An install or update whose content was not approved | A file written straight into the folder |
+   | `security.installPolicy` lets in only content that was recorded as read; the scan runs when it is recorded | An install or update whose content was not read | A file written straight into the folder |
    | Allowlist per agent | A new name in the folder | A file that takes an approved name; a learned skill |
-   | Hash of every approved skill, compared by the doctor | Nothing; it notices any changed or extra file, learned ones too | |
+   | Hash of every approved skill, compared by the doctor | Nothing; it notices a changed, extra or switched-off file, and anything in the learned-skills folder | A file that is gone again before the next look (every 5 minutes) |
    | Skill Workshop on `propose` | Lessons learned in the background taking effect unread | A skill the agent saves during a turn |
 
-   The doctor looks in every folder OpenClaw reads for that agent (listed in the proof), the learned-skills folder too. Coding agents that run outside OpenClaw do not pass these gates; they see only what is in the repository, which is reviewed.
+   The doctor looks in every folder OpenClaw reads for that agent (listed in the proof), the learned-skills folder too. Coding agents that run outside OpenClaw do not pass these gates; they should see only what is in the repository, which is reviewed. That holds as long as nothing is in the user-level skill folders (decision 6).
+
+   **Recorded as read is not the same as worth keeping.** The gates ask whether somebody read exactly this text; a trial needs the skill installed, so the gates cannot ask for its result. The trial and the replay of 0030 are steps the team takes, and no program enforces them yet.
+
+   The setup program (0033) sets the install policy, the hash check and `propose`. It sets no allowlist, so there a new name is noticed instead of prevented. It also leaves `~/.agents/skills` alone, because on somebody else's computer that folder belongs to other programs.
 
    Skills the platform learns are drafts and pass decision 3 like any other ([0030](0030-skills-that-learn.md)). Risk levels and who approves stay as in [skills/README.md](../../skills/README.md).
 
@@ -73,7 +78,7 @@ The platform can now add skills, plugins, MCP servers, hooks and subagents from 
 ## Stop rules
 
 - Three trials in a row without a skill that stays: stop looking for skills and only write them after a failure.
-- A skill file that nobody approved is moved out of the folder, and the doctor checks that the agent no longer sees it. If the agent saved it itself during a turn, it becomes a draft and work goes on. If its origin is unknown or it comes back, no skill is used until that is explained. An allowlist or a disabled plugin is not enough: a learned skill passes both.
+- A skill file that nobody approved is moved out of the folder, which the doctor does by itself. The rest is done by the team, by hand: check that the agent no longer sees it, and find out where it came from. If the agent saved it itself during a turn, it becomes a draft and work goes on. If its origin is unknown or it comes back, no skill is used until that is explained. An allowlist or a disabled plugin is not enough: a learned skill passes both.
 - A runtime ships signed, pinned skills with an audit we can read: use that and drop our own gate.
 
 ## Consequences

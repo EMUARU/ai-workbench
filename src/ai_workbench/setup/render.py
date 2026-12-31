@@ -14,6 +14,7 @@ from pathlib import Path
 from ai_workbench.scopes import render as scopes
 from ai_workbench.setup import phone
 from ai_workbench.setup.layout import APP_NAME, WINDOWS, Layout
+from ai_workbench.skills.review import LEARNED
 
 VERSIONS = tomllib.loads(
     resources.files("ai_workbench.setup").joinpath("versions.toml").read_text("utf-8")
@@ -118,8 +119,20 @@ def secretary(a: dict, at: Layout) -> dict:
     }
 
 
+def skill_dirs(a: dict, at: Layout) -> list[Path]:
+    """Where OpenClaw finds skills for our agents (docs/skills.md); not all of them exist.
+
+    Not ``~/.agents/skills``: on somebody else's computer that belongs to other programs, and
+    doctor would move their skills out."""
+    out = [at.openclaw_home / "skills"]
+    for agent in [*agents(a), *(["prep"] if prep(a) else [])]:
+        space = at.workspace(agent)
+        learned = at.openclaw_home / "agents" / agent / "agent" / LEARNED
+        out += [space / "skills", space / ".agents" / "skills", learned]
+    return out
+
+
 def doctor(a: dict, at: Layout) -> dict:
-    skills = [str(at.workspace(x) / "skills") for x in agents(a)]
     return {
         "paths": {
             "gh": github() or "gh",
@@ -128,7 +141,7 @@ def doctor(a: dict, at: Layout) -> dict:
             "state_dir": str(at.state / "doctor"),
             "incident_dir": str(at.data / "incidents"),
             "secretary_config": str(at.secretary_toml),
-            "skill_dirs": [*skills, str(at.openclaw_home / "skills")],
+            "skill_dirs": [str(p) for p in skill_dirs(a, at)],
             "skills_home": str(at.skill_reviews),
             "setup_app": APP_NAME,
         },
@@ -215,6 +228,8 @@ def openclaw(a: dict, at: Layout, python: str) -> dict:
                     "allowedProviders": [VENDORS[v] for v in models(a)],
                 },
             },
+            # what it learns in the background waits as a draft (ADR 0030)
+            "skill-workshop": {"config": {"autonomous": {"mode": "propose"}}},
             # it writes to general memory by itself, from every conversation
             "memory-core": {"config": {"dreaming": {"enabled": False}}},
         }
