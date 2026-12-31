@@ -87,13 +87,13 @@ ADR 0008：最後一次用過 30 天後刪掉，也可以馬上刪（#154）。O
 | 過期和馬上刪的私密對話真的不見，一般的不受影響 | 已實跑（雲端，OpenClaw 2026.12.10、假的模型） | `scripts/e2e_private_chats.py` 在每個資料表、檔案和解開的壓縮檔裡找那個字，也試了已經收進壓縮檔的對話；筆電上還沒打開 |
 | 獨立審查 | 已做 | 不帶脈絡的 code-review 代理找到 10 項，全部修正並加測試（見 PR） |
 | 向量搜尋（embeddings）也隔離 | 未實跑 | 雲端沒有向量服務，只驗證了關鍵字搜尋；索引是每個代理各一份，私密選擇關鍵字搜尋所以不受影響 |
-| 一般對話無法用 session 工具讀私密對話 | 已實跑（雲端，OpenClaw 2026.12.10 和 2026.12.23、假的模型，2026-12-31） | `scripts/e2e_private_transcripts.py`：一般代理用 list、history、search、send 試 6 次。OpenClaw 的預設值有 5 次讀到私密的話，`render` 的設定 0 次。筆電上還沒跑 |
+| 一般對話用 `sessions_list`、`sessions_history`、`sessions_search`、`sessions_send` 讀不到私密對話 | 已實跑（雲端，OpenClaw 2026.12.10 和 2026.12.23、假的模型，2026-12-31） | `scripts/e2e_private_transcripts.py`：只證明這四個工具的 6 種用法。OpenClaw 的預設值 6 次都讀到私密的話，`render` 的設定 6 次都被拒絕或沒有結果。筆電上還沒跑 |
 | 一般代理存記憶前會先問 | 未實跑 | 是給模型的規則，要在筆電上對話測幾次 |
 
 ## 剩下的風險（要知道）
 
 - 私密對話用雲端模型，內容會送到 OpenAI 或 Anthropic（草的選擇）。
-- 一般代理如果能跑指令、或叫 Claude Code／Codex 做工程，它們在作業系統上讀得到私密工作區，也讀得到私密對話的資料庫（2026-12-31 實測：一般代理用 `exec` 找得到那個檔案）。真正的隔離要另一個 Windows 使用者或加密，目前不做，audit 會一直提醒。
+- 一般代理如果能跑指令、或叫 Claude Code／Codex 做工程，它們在作業系統上讀得到私密工作區，也讀得到私密對話的資料庫（2026-12-31 實測：一般代理用 `exec` 在 `agents/private/agent/openclaw-agent.sqlite` 找得到那句話）。真正的隔離要另一個 Windows 使用者或加密，目前不做，audit 會一直提醒。
 - 私密代理能跑指令時，指令也能寫進一般工作區（和上一條對稱）；`private-writes` 只管檔案工具。
 - 捷徑（symlink／junction）audit 看不到：把私密資料夾連到一般工作區裡就繞過。不要建這種捷徑。
 - 私密記憶備份到私有 repo 時已加密（ADR 0031），要主人先做鑰匙才會開。
