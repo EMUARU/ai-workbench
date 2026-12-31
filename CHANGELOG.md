@@ -10,6 +10,7 @@
 
 ### Added
 
+- 角色聲音的完整版快了 3.6 倍（#63）：RTX 4060 筆電上，說 1 秒的話從算 1.56 秒降到 0.43 秒，音質設定不變
 - 操作電腦畫面的確認規則，只有設計、還沒做（ADR 0036）：主人沒允許過的按鈕一律先問，允許很短，視窗關掉、內容改過或事情做完就失效，不靠按鈕上的字，所以中文、日文也攔得住；計分板多了「操作電腦」和「操作手機」兩項
 - 角色聲音可以接著一段錄音往下說（#63，ADR 0025）：`characters.toml` 多了 `said`、`sound_ja`、`said_ja`、`timbre` 和 `credit`，中文日文各用自己的錄音；`scripts/voice_server.py` 用完整的模型在這台電腦的顯示卡上唸，有自己的 Python
 - 和市面產品比的計分板（ADR 0035）：`python -m ai_workbench.evals.market evals/market/matrix.toml` 列出對 ChatGPT、Claude、Gemini、Muse 哪裡贏、輸、不知道，輸的就是待辦；每個 PR 和每週一自動跑，不呼叫模型

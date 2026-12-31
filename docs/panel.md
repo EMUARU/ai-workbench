@@ -314,7 +314,7 @@ voice\Scripts\python -m pip install voxcpm==2.0.3 transformers==5.27.1
 voice\Scripts\python scripts\voice_server.py --port 8768 --sleep-idle-seconds 300
 ```
 
-休息時模型留在電腦的記憶體（約 5 GB），叫醒時不用再讀硬碟。`--steps`（預設 10）調小會比較快，也比較粗糙。
+休息時模型留在電腦的記憶體（筆電上量到 8 到 9 GB），叫醒時不用再讀硬碟。RTX 4060 筆電（8 GB）上量到：說 1 秒的話算 0.43 秒，醒著占顯示卡 5.6 GB，叫醒約 0.7 秒（醒來後的第一句再多約 0.5 秒），第一次從硬碟載入約 23 秒。`--steps`（預設 10）調小會比較快，也比較粗糙。
 
 **縮小版**：不支援 `said`，請留空，只用 `sound` 和 `how`（有 `said` 時不看 `how`）。[llama.cpp](https://github.com/ggml-org/llama.cpp) 的 `llama-server` 和 [VoxCPM2](https://huggingface.co/ggml-org/VoxCPM2-GGUF)（Apache 2.0，約 3.6 GB）：
 
@@ -325,7 +325,7 @@ llama-server -m VoxCPM2-Q8_0.gguf -mm mmproj-VoxCPM2-BF16.gguf --host 127.0.0.1 
 | 情境 | 小窗怎麼做 |
 | --- | --- |
 | 5 分鐘沒唸 | 程式把模型從顯示卡拿掉（`--sleep-idle-seconds`）。你送出會唸的訊息、或對話開始聽你說時，先叫醒它 |
-| 顯示卡剩不到 `panel_characters_free_mb`（預設 5500；完整版的用量還沒量過，先看 `nvidia-smi` 再設），例如在玩遊戲 | 不叫醒，改用 `panel_speaker` 的聲音。`"microsoft"` 時那幾句會送到微軟；空的就用手機的 |
+| 顯示卡剩不到 `panel_characters_free_mb`（預設 5500；完整版請設 6000），例如在玩遊戲 | 不叫醒，改用 `panel_speaker` 的聲音。`"microsoft"` 時那幾句會送到微軟；空的就用手機的 |
 | 已經醒著才打開遊戲 | 最後一句的 5 分鐘後才讓出顯示卡 |
 | 一句超過 7 秒（連排隊 9 秒）、程式沒開、出錯 | 同上，而且一分鐘內不再試，一段回覆不會一直換人唸 |
 | 要唸時還沒醒 | 先用別的聲音唸，同時叫醒；醒了就換回角色，所以那段回覆會換一次聲音 |
