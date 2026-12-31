@@ -160,7 +160,7 @@ export function createFacts({ config, now = () => new Date(), log = () => {} }) 
   function agreed(state, what, ...words) {
     const shown = words.every((w) => squeeze(state.answered).includes(squeeze(w)));
     // 「好，五萬」 to a question about 六萬 is not a yes to that.
-    const reply = state.said.replace(/(?<![週周期拜])一(?:下(?!午)|般)/g, ""); // 「記一下」
+    const reply = state.said.replace(/(?<![週周期拜])一(?:下(?!午)|般)|(?<=[那這])一/g, ""); // 「記一下」, 「那一條」
     const same =
       sameNumbers(reply, state.answered) && sameNumbers(words.join("\n"), state.answered);
     if (state.asked.has(what) && shown && saysYes(state.said) && same) return true;
@@ -197,7 +197,12 @@ export function createFacts({ config, now = () => new Date(), log = () => {} }) 
     const key = nameKey(name);
     const every = parse(await load(agent.file));
     const own = readable(every, space, config.links);
-    if (every.some((f) => nameKey(f.name) === key) && !own.some((f) => nameKey(f.name) === key))
+    const part = action === "forget" && own.some((f) => nameKey(f.name).includes(key));
+    if (
+      !part &&
+      every.some((f) => nameKey(f.name) === key) &&
+      !own.some((f) => nameKey(f.name) === key)
+    )
       return `Not done: another project uses the name "${name}". Put this project's name in front of it.`;
     const before = own.find((f) => nameKey(f.name) === key);
     if (action === "undo") {
@@ -261,7 +266,7 @@ export function createFacts({ config, now = () => new Date(), log = () => {} }) 
     // A piece of the name finds the fact anyway, and would keep that word from other facts.
     const also = (params.also ?? [])
       .map(clean)
-      .filter((label) => fits(label) && !key.includes(nameKey(label)))
+      .filter((label) => fits(label) && !(label.length > 1 && key.includes(nameKey(label))))
       .slice(0, 12);
     const topic = [
       clean(params.topic ?? "")

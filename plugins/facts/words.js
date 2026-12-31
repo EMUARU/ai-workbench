@@ -12,9 +12,11 @@ export function withoutPage(text) {
 }
 
 const YES =
-  /^[\s\p{P}\p{S}]*(好|對|嗯|可以|ok|okay|要|是|存|記|行|沒錯|沒問題|當然|yes|y|👌|👍|存一般|一般就好|記下來|記住)(的|啊|吧|喔|呀|哦)?(?=$|[\s\p{P}\p{S}])/u;
+  /^[\s\p{P}\p{S}]*(好|對|嗯|可以|ok|okay|要|是|存|記|行|沒錯|沒問題|當然|確定|對對|嗯嗯|yes|yep|yeah|sure|y|👌|👍|存一般|一般就好|記下來|記住)(的|啊|吧|喔|呀|哦)?(?=$|[\s\p{P}\p{S}])/u;
 const NO = /不|別|等|改|但|可是|應該|算了|取消|私密|[?？]|\bno/u;
-const FORGET = /刪|忘掉|不用記|不要記|別記|移除|清掉|remove|delete/u;
+// Not 「我忘了密碼」 or "don't forget".
+const FORGET =
+  /刪|忘掉|忘了[吧它]|不用記|不要記|別記|不用留|移除|清掉|remove|delete|(?:^|please |just |[.,;!] *)forget\b/u;
 const BACK = /改回|換回|復原|還原|弄錯|記錯|存錯|不對|不要存|別存|undo|revert/u;
 
 const VERBS = "(?:刪|忘掉|移除|清掉|改回|換回|復原|還原|弄錯|記錯|存錯|remove|delete|undo|revert)";
@@ -80,6 +82,10 @@ function shared(a, b) {
   return best;
 }
 
+// Words that ask or point, and name nothing.
+const POINTING =
+  /刪除|刪掉|忘掉|忘了|移除|清掉|不用|不要|別記|剛剛|剛才|可以|確定|確認|麻煩|沒錯|就是|第[一二三四五六七八]|兩個|\b(?:remove|delete|forget|please|just|this|that|one|it|yes|yep|yeah|sure|ok|okay|the|my|about)\b|[這那此它條個件筆項事的了吧啊喔嗯好對請幫我把也就先說講存記留刪掉要都一是]/gu;
+
 /**
  * How `text` names a fact: the whole of a label, or the longest piece of one, when that is at
  * least half of it (「備用鑰匙」 for 測試倉庫的備用鑰匙). A smaller piece is only `touched`.
@@ -113,6 +119,12 @@ export function names(text, fact, facts) {
   if (text.length > 4000) return false; // compared with every fact: a question is quicker
   const mine = naming(fact, text);
   if (!mine.enough) return false;
+  if (!mine.whole) {
+    // 「公司鑰匙刪掉」 is not about 家裡鑰匙: all that was said must fit one label.
+    const left = fold(text).replace(POINTING, " ").split(JOINS).filter(Boolean);
+    const labels = [fact.name, ...fact.also].map(squeeze);
+    if (!labels.some((label) => left.every((word) => label.includes(word)))) return false;
+  }
   return facts.every((f) => {
     if (f === fact) return true;
     const { piece } = naming(f, text);
@@ -123,17 +135,11 @@ export function names(text, fact, facts) {
   });
 }
 
-const POINTING =
-  /刪除|刪掉|忘掉|移除|清掉|不用|不要|別記|剛剛|剛才|remove|delete|please|this|that|one|it|[這那此它條個件筆項事的了吧啊喔嗯好對請幫我把也就先說講存記刪掉]/gu;
-
 /** 「那條刪掉」 points at what was just talked about; 「電視的事刪掉」 names something itself. */
 export const onlyPoints = (text) => !squeeze(fold(text).replace(POINTING, ""));
 
-/** A label that rests on the value a fact had before, like the old shelf in 「B3 的鑰匙」. */
+/** A label with a number the fact had before and has no more: the old shelf in 「B3 的鑰匙」. */
 export function outdated(label, before, now) {
-  if (!before) return false;
-  if (squeeze(before).includes(squeeze(label)) && !squeeze(now).includes(squeeze(label)))
-    return true;
   const old = new Set(parts(before).numbers);
   return parts(label).numbers.some((n) => old.has(n) && !sameNumbers(n, now));
 }
