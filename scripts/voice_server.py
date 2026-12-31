@@ -8,7 +8,8 @@ ai-workbench. The panel talks to it as to llama.cpp's ``llama-server``: ``GET /p
     python voice_server.py --model openbmb/VoxCPM2 --port 8768
 
 The first sentence reads the model from the disk. After ``--sleep-idle-seconds`` without a
-sentence it leaves the graphics card and waits in ordinary memory.
+sentence it leaves the graphics card and waits in ordinary memory, which it gives back after
+``--unload-idle-seconds``, or as soon as the computer runs short of it.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ import argparse
 import base64
 import binascii
 import contextlib
+import ctypes
 import gc
 import hashlib
 import io
@@ -45,6 +47,31 @@ _LOCAL = re.compile(r"(127\.0\.0\.1|localhost)(:\d+)?")
 
 class Bad(Exception):
     """The request is wrong. The text goes back to the caller."""
+
+
+class NoRoom(Exception):
+    """The computer's memory is needed for something else, such as a game."""
+
+
+class _Status(ctypes.Structure):  # MEMORYSTATUSEX
+    _fields_ = [("size", ctypes.c_uint32), ("load", ctypes.c_uint32)] + [
+        (name, ctypes.c_uint64)
+        for name in ("total", "free", "page", "page_free", "virtual", "virtual_free", "more")
+    ]
+
+
+def free_ram_mb() -> float:
+    """What programs can still use. Where nobody knows: enough."""
+    if sys.platform == "win32":
+        status = _Status(size=ctypes.sizeof(_Status))
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+            return status.free / 2**20
+        return float("inf")
+    try:
+        found = re.search(r"MemAvailable:\s+(\d+) kB", Path("/proc/meminfo").read_text())
+    except OSError:
+        found = None
+    return int(found[1]) / 1024 if found else float("inf")
 
 
 class Recorded:
@@ -109,12 +136,14 @@ def faster(tts) -> list[Recorded]:
 class VoxCPM:
     """The model. ``torch`` is only needed from here on."""
 
-    def __init__(self, model: str, steps: int) -> None:
-        self._where, self._steps = model, steps
+    def __init__(self, model: str, steps: int, load_mb: float = 0) -> None:
+        self._where, self._steps, self._load_mb = model, steps, load_mb
         self._tts, self._parts = None, []
         self._ready: OrderedDict[str, dict] = OrderedDict()
 
     def wake(self) -> None:
+        if self._tts is None and free_ram_mb() < self._load_mb:
+            raise NoRoom
         try:
             self._wake()
             return
@@ -141,13 +170,17 @@ class VoxCPM:
         self._memory(gpu)
 
     def sleep(self) -> None:
-        import torch
-
         if self._tts is not None:
             self._move("cpu")
         gc.collect()
-        if torch.cuda.is_available():
+        torch = sys.modules.get("torch")  # reading it only for this would take memory
+        if torch and torch.cuda.is_available():
             torch.cuda.empty_cache()
+
+    def unload(self) -> None:
+        self._tts, self._parts = None, []
+        self._ready.clear()
+        self.sleep()  # with nothing to move: gives the memory back
 
     def _move(self, device: str) -> None:
         tts = self._tts
@@ -218,18 +251,28 @@ def wav(pcm: bytes, rate: int) -> bytes:
 
 
 class Speaker:
-    """One sentence at a time, and off the graphics card when nobody asks."""
+    """One sentence at a time, and out of the way when nobody asks."""
 
-    def __init__(self, model, idle_s: float, now: Callable[[], float] = time.monotonic) -> None:
+    def __init__(
+        self,
+        model,
+        idle_s: float,
+        now: Callable[[], float] = time.monotonic,
+        unload_s: float = float("inf"),
+        short: Callable[[], bool] = lambda: False,
+    ) -> None:
         self._model, self._idle_s, self._now = model, idle_s, now
+        self._unload_s, self._short = unload_s, short
         self._one = threading.Lock()
         self._used = now()
         self.asleep = True
+        self._held = False  # ordinary memory, while asleep
 
     def say(self, *asked) -> bytes:
         with self._one:
             try:
                 if self.asleep:
+                    self._held = True  # also after a failure: some of it may be there
                     self._model.wake()
                     self.asleep = False
                 return self._model.say(*asked)
@@ -238,15 +281,23 @@ class Speaker:
 
     def rest(self) -> None:
         """Called now and then."""
-        if self.asleep or self._now() - self._used < self._idle_s:
+        if not self._due() or not self._one.acquire(blocking=False):
             return
-        if self._one.acquire(blocking=False):
-            try:
-                if self._now() - self._used >= self._idle_s:
-                    self.asleep = True  # first: who asks meanwhile must look for room again
-                    self._model.sleep()
-            finally:
-                self._one.release()
+        try:
+            if due := self._due():
+                self.asleep = True  # first: who asks meanwhile must look for room again
+                due()
+                self._held = due != self._model.unload
+        finally:
+            self._one.release()
+
+    def _due(self) -> Callable[[], None] | None:
+        idle = self._now() - self._used
+        if self.asleep and not self._held or idle < self._idle_s:
+            return None
+        if idle >= self._unload_s or self._short():
+            return self._model.unload
+        return None if self.asleep else self._model.sleep
 
 
 def asked(body: bytes) -> tuple[str, bytes, str, bytes, int]:
@@ -357,8 +408,16 @@ def main() -> None:
     p.add_argument("--port", type=int, default=8768)
     p.add_argument("--steps", type=int, default=10, help="fewer is faster and rougher")
     p.add_argument("--sleep-idle-seconds", type=float, default=300)
+    p.add_argument("--unload-idle-seconds", type=float, default=1800)
+    p.add_argument("--load-ram-mb", type=float, default=10_000, help="free, or it is not loaded")
+    p.add_argument("--keep-ram-mb", type=float, default=4_000, help="free, or it does not stay")
     a = p.parse_args()
-    speaker = Speaker(VoxCPM(a.model, a.steps), a.sleep_idle_seconds)
+    speaker = Speaker(
+        VoxCPM(a.model, a.steps, a.load_ram_mb),
+        a.sleep_idle_seconds,
+        unload_s=a.unload_idle_seconds,
+        short=lambda: free_ram_mb() < a.keep_ram_mb,
+    )
     server = serve(speaker, a.port)
     threading.Thread(target=_rests, args=(speaker,), daemon=True).start()
     server.serve_forever()

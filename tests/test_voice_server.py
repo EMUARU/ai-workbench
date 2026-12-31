@@ -10,6 +10,7 @@ import json
 import sys
 import threading
 import wave
+import weakref
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -36,6 +37,9 @@ class Model:
 
     def sleep(self):
         self.did.append("sleep")
+
+    def unload(self):
+        self.did.append("unload")
 
     def say(self, *asked):
         if self.fails:
@@ -239,6 +243,92 @@ def test_63_it_counts_as_asleep_from_the_moment_it_starts_to_leave(server, clock
     clock[0] += 1000
     server.speaker.rest()
     assert seen == [True]
+
+
+@pytest.fixture
+def resting(clock):
+    """A speaker that has just spoken, and whether the computer is short of memory."""
+    short = [False]
+    speaker = voice_server.Speaker(Model(), 300, lambda: clock[0], 1800, lambda: short[0])
+    speaker.say("好。")
+    speaker._model.did.clear()
+    return speaker, speaker._model.did, short
+
+
+def test_63_after_a_long_rest_it_gives_the_memory_back_once(resting, clock):
+    speaker, did, _ = resting
+    for wait, want in ((300, ["sleep"]), (1499, ["sleep"]), (1, ["sleep", "unload"]), (999, None)):
+        clock[0] += wait
+        speaker.rest()
+        assert did == (want or ["sleep", "unload"])
+    speaker.say("好。")
+    assert did[2] == "wake"
+
+
+def test_63_it_leaves_at_once_when_the_computer_runs_short_of_memory(resting, clock):
+    speaker, did, short = resting
+    short[0] = True
+    speaker.rest()
+    assert did == []  # somebody is listening
+    short[0] = False
+    clock[0] += 300
+    speaker.rest()
+    short[0] = True
+    speaker.rest()
+    speaker.rest()
+    assert did == ["sleep", "unload"] and speaker.asleep
+
+
+def test_63_when_short_of_memory_it_does_not_move_there_first(resting, clock):
+    speaker, did, short = resting
+    short[0] = True
+    clock[0] += 300
+    speaker.rest()
+    assert did == ["unload"] and speaker.asleep
+
+
+def test_63_without_enough_memory_it_is_not_loaded_but_still_woken(card, monkeypatch):
+    monkeypatch.setattr(voice_server, "free_ram_mb", lambda: 9_999)
+    model = voice_server.VoxCPM("m", 10, 10_000)
+    with pytest.raises(voice_server.NoRoom):
+        model.wake()
+    model._tts = Weights()  # it is there already
+    model.wake()
+    assert model._tts.where() == {"cuda"}
+
+
+def test_63_nothing_holds_the_model_after_it_is_unloaded(card):
+    model = voice_server.VoxCPM("m", 10)
+    model._tts = tts = Weights()
+    model._parts, model._ready["a"] = [voice_server.Recorded(tts.where, None)], {"a": tts}
+    gone = weakref.ref(tts)
+    del tts
+    model.unload()
+    assert gone() is None and card.emptied == 1
+
+
+def test_63_giving_memory_back_does_not_first_read_the_library(monkeypatch):
+    monkeypatch.delitem(sys.modules, "torch", raising=False)
+    voice_server.VoxCPM("m", 10).unload()
+    assert "torch" not in sys.modules
+
+
+@pytest.mark.parametrize(("free", "loads", "stays"), [(10_000, True, True), (3_999, False, False)])
+def test_63_the_limits_of_the_program_reach_where_they_belong(monkeypatch, free, loads, stays):
+    made = []
+    done = SimpleNamespace(serve_forever=lambda: None)
+    monkeypatch.setattr(voice_server, "serve", lambda speaker, _port: made.append(speaker) or done)
+    monkeypatch.setattr(voice_server, "_rests", lambda _speaker: None)
+    monkeypatch.setattr(voice_server, "free_ram_mb", lambda: free)
+    monkeypatch.setattr(sys, "argv", ["voice_server.py"])
+    voice_server.main()
+    speaker = made[0]
+    assert (speaker._idle_s, speaker._unload_s, speaker._short()) == (300, 1800, not stays)
+    assert (free >= speaker._model._load_mb) == loads
+
+
+def test_63_the_free_memory_of_this_computer_is_known():
+    assert 0 < voice_server.free_ram_mb() < 100_000_000
 
 
 class Bits:
