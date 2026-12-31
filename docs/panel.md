@@ -314,7 +314,15 @@ voice\Scripts\python -m pip install voxcpm==2.0.3 transformers==5.27.1
 voice\Scripts\python scripts\voice_server.py --port 8768 --sleep-idle-seconds 300
 ```
 
-休息時模型留在電腦的記憶體（筆電上量到 8 到 9 GB），叫醒時不用再讀硬碟。RTX 4060 筆電（8 GB）上量到：說 1 秒的話算 0.43 秒，醒著占顯示卡 5.6 GB，叫醒約 0.7 秒（醒來後的第一句再多約 0.5 秒），第一次從硬碟載入約 23 秒。`--steps`（預設 10）調小會比較快，也比較粗糙。
+休息時模型留在電腦的記憶體（筆電上量到 8 到 9 GB），叫醒時不用再讀硬碟。RTX 4060 筆電（8 GB）上量到：說 1 秒的話算 0.43 秒，醒著占顯示卡 5.6 GB，從記憶體叫醒約 0.7 秒（醒來後的第一句再多約 0.5 秒），第一次從硬碟載入約 23 秒。`--steps`（預設 10）調小會比較快，也比較粗糙。
+
+記憶體不只給它用，所以完整版還會：
+
+| 情境 | 程式怎麼做 |
+| --- | --- |
+| 30 分鐘沒唸（`--unload-idle-seconds`） | 連記憶體也還給電腦，下次從硬碟載入 |
+| 休息時電腦剩不到 4 GB（`--keep-ram-mb`），例如在玩遊戲 | 幾秒內還給電腦 |
+| 要載入時電腦剩不到 10 GB（`--load-ram-mb`） | 不載入，小窗用別的聲音唸 |
 
 **縮小版**：不支援 `said`，請留空，只用 `sound` 和 `how`（有 `said` 時不看 `how`）。[llama.cpp](https://github.com/ggml-org/llama.cpp) 的 `llama-server` 和 [VoxCPM2](https://huggingface.co/ggml-org/VoxCPM2-GGUF)（Apache 2.0，約 3.6 GB）：
 
