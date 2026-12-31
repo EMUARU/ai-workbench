@@ -256,6 +256,7 @@ def check_skills(sys: System, cfg: DoctorConfig, _: datetime | None) -> CheckRes
     if not bad:
         return CheckResult(name, Status.OK)
     words = {"unread": "沒讀過", "changed": "被改過", "link": "是連結"}
+    words |= {"retired": "已經下架", "learned": "自己學的"}
     words |= {"loose": "SKILL.md 放錯層", "unreadable": "打不開"}
     shown = "、".join(f"{plain(folder.name)}（{words[state]}）" for state, folder in bad[:5])
     return CheckResult(name, Status.FAIL, "skills_unread", f"{len(bad)} 個技能要檢查：{shown}")

@@ -16,6 +16,7 @@ import socket
 import sys
 import tarfile
 import time
+import tomllib
 import urllib.error
 import urllib.request
 import zipfile
@@ -428,11 +429,30 @@ def _settings_done(c: Ctx) -> bool:
     return all(p.is_file() and before.get(p.name) == v for p, v in _tomls(c).items())
 
 
+def _spelled(folder: object) -> str:
+    """One spelling for each folder: on Windows neither the case nor the slash matters."""
+    return os.path.normcase(os.path.normpath(str(folder)))
+
+
+def _keep_added_folders(text: str, before: dict, changes: tomledit.Values) -> None:
+    """``skill_dirs`` is a list that the owner may add to: only our own part is replaced."""
+    ours = changes.get("paths", {}).get("skill_dirs")
+    try:
+        now = tomllib.loads(text.removeprefix("\ufeff")).get("paths", {}).get("skill_dirs")
+    except tomllib.TOMLDecodeError:
+        return  # the edit that follows says so
+    if isinstance(ours, list) and isinstance(now, list):
+        known = {_spelled(d) for d in [*ours, *before.get("paths", {}).get("skill_dirs", [])]}
+        changes["paths"]["skill_dirs"] = [*ours, *(d for d in now if _spelled(d) not in known)]
+
+
 def _settings(c: Ctx) -> None:
     templates = {c.at.router_toml: bundled("config/templates/router.example.toml")}
     for path, new in _tomls(c).items():
         if path.is_file():
-            old, changes = _read(path), tomledit.changed(c.applied().get(path.name) or {}, new)
+            before = c.applied().get(path.name) or {}
+            old, changes = _read(path), tomledit.changed(before, new)
+            _keep_added_folders(old, before, changes)
         else:
             start = templates.get(path)
             old, changes = _read(start) if start else "", new
@@ -516,8 +536,11 @@ def _plugins(c: Ctx) -> None:
 
 
 def _skill_dirs(c: Ctx) -> list[Path]:
-    """doctor reports a skills folder that is missing, so they are there from the start."""
-    return [Path(p) for p in render.doctor(c.a, c.at)["paths"]["skill_dirs"]]
+    """doctor stops when not one of its folders is there, so ours are from the start."""
+    return [
+        c.at.openclaw_home / "skills",
+        *(c.at.workspace(x) / "skills" for x in render.agents(c.a)),
+    ]
 
 
 def _patch_done(c: Ctx) -> bool:

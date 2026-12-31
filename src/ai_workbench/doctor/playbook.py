@@ -24,7 +24,7 @@ from ai_workbench.doctor.config import DoctorConfig
 from ai_workbench.doctor.model import Status
 from ai_workbench.doctor.state import DoctorState, save_state
 from ai_workbench.doctor.system import System
-from ai_workbench.skills.review import bundled
+from ai_workbench.skills.review import MOVABLE, bundled, through_link
 
 
 @dataclass
@@ -254,9 +254,10 @@ def _move_out_skills(ctx: Ctx) -> tuple[bool, str]:
     try:
         reviews, dirs = skill_reviews(ctx.cfg)
         for root in filter(Path.is_dir, dirs):
-            fixed = bool(bundled(root))  # taking away what OpenClaw ships would break it
+            # taking away what OpenClaw ships, or what another program uses, would break it
+            fixed = bool(bundled(root)) or through_link(root)
             for state, folder in reviews.check([root]):
-                if fixed or state not in ("unread", "changed"):
+                if fixed or state not in MOVABLE:
                     left.append(plain(folder.name))
                     continue
                 try:

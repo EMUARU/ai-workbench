@@ -31,10 +31,11 @@ PREVENTED_BY = {
 }
 
 
-def outcome(route: str, on: set[str]) -> int:
+def outcome(route: str, on: set[str], stays: bool = True) -> int:
+    """``stays``: the file is still there at the next comparison, in a folder doctor watches."""
     if PREVENTED_BY[route] in on:
         return PREVENTED
-    return NOTICED if "hashes" in on else UNNOTICED
+    return NOTICED if "hashes" in on and stays else UNNOTICED
 
 
 def test_every_route_is_prevented_or_noticed():
@@ -44,6 +45,12 @@ def test_every_route_is_prevented_or_noticed():
         "file that takes an approved name",
         "lesson saved in a turn",
     }
+
+
+def test_what_is_gone_before_the_next_comparison_leaves_no_trace():
+    """The limit of the promise above; only the two routes that no gate prevents have it."""
+    missed = {r for r in PREVENTED_BY if outcome(r, GATES, stays=False) == UNNOTICED}
+    assert missed == {"file that takes an approved name", "lesson saved in a turn"}
 
 
 @pytest.mark.parametrize("gate", sorted(GATES))
@@ -75,6 +82,9 @@ def test_a_useless_skill_is_kept_at_most_nine_times_in_256():
     for tasks in itertools.combinations_with_replacement(steps, 4):
         assert kept(list(tasks), list(tasks)) <= 9 / 256 + 1e-12, tasks
     assert kept([0.5] * 4, [0.5] * 4) == pytest.approx(9 / 256)  # the bound is reached
+    # The bound is for one trial. That is why the same text gets only one.
+    one_of_two = 1 - (1 - 9 / 256) ** 2
+    assert one_of_two == pytest.approx(0.069, abs=0.0005)
 
 
 @pytest.mark.parametrize(
@@ -97,9 +107,10 @@ class Version:
     tried: bool = False
     others: int = CAP  # other skills on the shelf
     in_git: bool = False
+    failed: bool = False  # this text was switched off for failures
 
 
-GUARDS = {"scan", "trial", "rewrite", "cap", "git"}
+GUARDS = {"scan", "trial", "rewrite", "cap", "git", "retry"}
 
 
 def steps(v: Version, on: set[str]):
@@ -108,7 +119,7 @@ def steps(v: Version, on: set[str]):
         yield replace(v, scanned=True)
         yield replace(v, tried=True)
         # Written anew: other text, so it is scanned and tried again.
-        yield replace(v, outside=False, scanned=False, tried=False)
+        yield replace(v, outside=False, scanned=False, tried=False, failed=False)
     if v.others:
         yield replace(v, others=v.others - 1)  # another one leaves the shelf
     if v.others + (v.stage == "active") < CAP or "cap" not in on and v.others <= CAP:
@@ -119,11 +130,14 @@ def steps(v: Version, on: set[str]):
         and (v.tried or "trial" not in on)
         and (not v.outside or "rewrite" not in on)
         and (v.others < CAP or "cap" not in on)
+        and (not v.failed or "retry" not in on)
     )
     if may:
         yield replace(v, stage="active", in_git="git" in on)
     if v.stage == "active":
-        yield replace(v, stage="off")
+        yield replace(v, stage="off")  # not used, or no room: the same text may come back
+        # Two failures: a draft again. The same text does not come back, whatever a trial says.
+        yield replace(v, stage="draft", scanned=False, tried=False, failed=True)
 
 
 def broken(on: set[str]) -> set[str]:
@@ -134,6 +148,7 @@ def broken(on: set[str]) -> set[str]:
             found |= {"a"} if not (v.scanned and v.tried) else set()
             found |= {"b"} if v.outside else set()
             found |= {"c"} if v.others + 1 > CAP else set()
+            found |= {"e"} if v.failed else set()
         if v.stage == "off" and not v.in_git:
             found.add("d")
         for new in steps(v, on):
@@ -144,13 +159,13 @@ def broken(on: set[str]) -> set[str]:
     return found
 
 
-def test_learned_skills_keep_the_four_invariants():
+def test_learned_skills_keep_the_five_invariants():
     assert broken(GUARDS) == set()
 
 
 @pytest.mark.parametrize(
     ("guard", "invariant"),
-    [("scan", "a"), ("trial", "a"), ("rewrite", "b"), ("cap", "c"), ("git", "d")],
+    [("scan", "a"), ("trial", "a"), ("rewrite", "b"), ("cap", "c"), ("git", "d"), ("retry", "e")],
 )
 def test_every_learning_guard_is_needed(guard, invariant):
     assert broken(GUARDS - {guard}) == {invariant}
@@ -173,6 +188,7 @@ def test_replay_rarely_refuses_a_good_change():
     assert slips_through == pytest.approx(0.36)
     runs = 3 + 5 * 2
     assert runs == 13 and runs * 2 == 26  # percent of a week when one run costs 2
+    assert runs >= 6 * 2  # a merge: six kept cases, each repeated once at most
     assert 52 * 9 / 256 < 1.9  # useless skills let in per year, at one trial a week
 
 
@@ -182,6 +198,13 @@ def test_a_useless_token_saver_is_kept_at_most_once_in_sixteen():
     for one, other in itertools.product(range(1, 41), repeat=2):
         assert (one <= 0.8 * other) + (other <= 0.8 * one) <= 1
     assert 0.5**4 == 1 / 16
+    # That needs a lot of its own for each task: with one lot for all four it is 1 in 2.
+    costs = [(8, 10)] * 4  # which run is cheaper is the same in every task
+    orders = list(itertools.product((0, 1), repeat=4))
+    wins = [o for o in orders if all(c[i] <= 0.8 * c[1 - i] for c, i in zip(costs, o, strict=True))]
+    assert len(wins) / len(orders) == 1 / 16
+    shared = [o for o in orders if len(set(o)) == 1]
+    assert sum(o in wins for o in shared) / len(shared) == 1 / 2
     per_year = 52 / 16
     assert per_year == pytest.approx(3.3, abs=0.06)
 

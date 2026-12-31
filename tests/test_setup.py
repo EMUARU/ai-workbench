@@ -389,6 +389,50 @@ def test_the_skill_check_can_start_on_windows(tmp_path, monkeypatch, windows):
     assert check.get("passEnv") == (["SYSTEMROOT", "USERPROFILE"] if windows else None)
 
 
+@pytest.mark.parametrize("private", [True, False])
+def test_doctor_looks_where_each_agent_finds_skills(tmp_path, private):
+    """ADR 0029 decision 4: a learned skill passes the allowlist, so its folder is watched."""
+    c = ctx(tmp_path, private=private, prep=True)
+    dirs = {Path(p) for p in render.doctor(c.a, c.at)["paths"]["skill_dirs"]}
+    settings = render.openclaw(c.a, c.at, "p")
+    for agent, entry in settings["agents"]["entries"].items():
+        learned = c.at.openclaw_home / "agents" / agent / "agent" / "workshop-skills"
+        space = Path(entry["workspace"])
+        assert {learned, space / "skills", space / ".agents" / "skills"} <= dirs, agent
+    assert c.at.openclaw_home / "skills" in dirs
+    # Somebody's own Codex skills: moving them out would break another program.
+    assert Path.home() / ".agents" / "skills" not in dirs
+
+
+def test_folders_the_owner_added_for_doctor_stay(tmp_path):
+    c = ctx(tmp_path, private=False)
+    steps._settings(c)
+    file, mine = c.at.doctor_toml, str(tmp_path / "my skills")
+    before = tomllib.loads(file.read_text("utf-8"))["paths"]["skill_dirs"]
+    file.write_text(
+        tomledit.edit(file.read_text("utf-8"), {"paths": {"skill_dirs": [*before, mine]}}), "utf-8"
+    )
+    c.a["private"] = True
+    steps._settings(c)
+    after = tomllib.loads(file.read_text("utf-8"))["paths"]["skill_dirs"]
+    ours = render.doctor(c.a, c.at)["paths"]["skill_dirs"]
+    assert after == [*ours, mine] and len(ours) > len(before)
+    if sys.platform == "win32":  # the same folder in another spelling is not one more
+        text = tomledit.edit(file.read_text("utf-8"), {"paths": {"skill_dirs": [ours[0].upper()]}})
+        changes = {"paths": {"skill_dirs": ours}}
+        steps._keep_added_folders(text, {}, changes)
+        assert changes["paths"]["skill_dirs"] == ours
+    c.a["private"] = False  # a folder of ours that is not needed any more goes again
+    steps._settings(c)
+    assert tomllib.loads(file.read_text("utf-8"))["paths"]["skill_dirs"] == [*before, mine]
+
+
+def test_what_openclaw_learns_waits_as_a_draft(tmp_path):
+    c = ctx(tmp_path)
+    workshop = render.openclaw(c.a, c.at, "p")["plugins"]["entries"]["skill-workshop"]
+    assert workshop["config"]["autonomous"]["mode"] == "propose"
+
+
 def test_the_owners_rules_stay(tmp_path):
     c = ctx(tmp_path)
     steps._settings(c)

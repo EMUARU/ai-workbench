@@ -31,6 +31,16 @@ def reviews(tmp_path):
     return Reviews(tmp_path / "home")
 
 
+def link(path, target):
+    """To a folder. On Windows a junction: it needs no extra rights."""
+    if sys.platform == "win32":
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(path))
+    else:
+        path.symlink_to(target)
+
+
 def ask(reviews, folder, **more):
     request = {"protocolVersion": 1, "targetType": "skill", "targetName": "weather"}
     return reviews.answer(request | {"sourcePath": str(folder)} | more)
@@ -280,6 +290,78 @@ def test_check_finds_unread_and_changed(reviews, skill, tmp_path):
     ]
 
 
+def test_a_version_that_was_switched_off_does_not_come_back_by_itself(reviews, skill, tmp_path):
+    """ADR 0030 decision 8 (GPT review of #148)."""
+    sha = digest(skill)
+    ask(reviews, skill)
+    approve(reviews, sha)
+    root = tmp_path / "skills"
+    shutil.copytree(skill, root / "weather")
+    with pytest.raises(ReviewError, match="why"):
+        reviews.retire("weather", sha[:12], "")
+    with pytest.raises(ReviewError, match="no such"):
+        reviews.retire("weather", "0" * 12, "failed two times")
+    reviews.retire("weather", sha[:12], "failed two times")
+    assert reviews.check([root]) == [("retired", root / "weather")]
+    said = ask(reviews, skill)
+    assert said["decision"] == "block" and "switched off: failed two times" in said["reason"]
+    approve(reviews, sha)  # read and tried again
+    assert reviews.check([root]) == [] and ask(reviews, skill)["decision"] == "allow"
+
+
+def test_what_openclaw_ships_is_not_retired_here(reviews, skill, tmp_path):
+    package = tmp_path / "openclaw"
+    shutil.copytree(skill, package / "skills" / "weather")
+    (package / "package.json").write_text('{"name": "openclaw", "version": "1"}', "utf-8")
+    reviews.approve_bundled(package / "skills")
+    with pytest.raises(ReviewError, match="ships with"):
+        reviews.retire("weather", digest(skill), "never used in a year")
+
+
+def test_a_release_may_ship_what_we_switched_off(reviews, skill, tmp_path):
+    """Doctor never moves what OpenClaw ships, so it would report it for ever."""
+    ask(reviews, skill)
+    approve(reviews, digest(skill))
+    reviews.retire("weather", digest(skill), "not used for a month")
+    package = tmp_path / "openclaw"
+    shutil.copytree(skill, package / "skills" / "weather")
+    (package / "package.json").write_text('{"name": "openclaw", "version": "2"}', "utf-8")
+    assert reviews.approve_bundled(package / "skills") == 1
+    assert reviews.approve_bundled(package / "skills") == 0
+    assert reviews.check([package / "skills"]) == []
+
+
+def test_what_we_read_before_openclaw_shipped_it_is_not_retired_either(reviews, skill, tmp_path):
+    ask(reviews, skill)
+    approve(reviews, digest(skill))
+    package = tmp_path / "openclaw"
+    shutil.copytree(skill, package / "skills" / "weather")
+    (package / "package.json").write_text('{"name": "openclaw", "version": "2"}', "utf-8")
+    assert reviews.approve_bundled(package / "skills") == 1
+    with pytest.raises(ReviewError, match="ships with"):
+        reviews.retire("weather", digest(skill), "never used in a year")
+
+
+def test_the_command_moves_nothing_through_a_link(reviews, skill, tmp_path, capsys):
+    (tmp_path / "space").mkdir()
+    link(tmp_path / "space" / "skills", skill.parent)
+    root = str(tmp_path / "space" / "skills")
+    assert main(["--home", str(reviews.home), "check", "--move-out", root]) == 1
+    assert "left there" in capsys.readouterr().out and (skill / "SKILL.md").is_file()
+
+
+def test_the_learned_folder_is_known_in_any_spelling(reviews, skill, tmp_path):
+    """Windows opens the same folder for Workshop-Skills; elsewhere it is another folder."""
+    ask(reviews, skill)
+    approve(reviews, digest(skill))
+    root = tmp_path / "Workshop-Skills"
+    shutil.copytree(skill, root / "weather")
+    same = (tmp_path / "workshop-skills").exists()
+    assert reviews.check([root]) == ([("learned", root / "weather")] if same else [])
+    (tmp_path / "workshop-skills").mkdir(exist_ok=True)
+    assert len(reviews.check([root])) == same  # both may exist where the case counts
+
+
 def test_check_reads_every_depth_and_reports_links(reviews, skill, tmp_path):
     root = tmp_path / "skills"
     shutil.copytree(skill, root / "personal" / "deep" / "rain")
@@ -289,12 +371,33 @@ def test_check_reads_every_depth_and_reports_links(reviews, skill, tmp_path):
         reviews.check([tmp_path / "learned"])
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="links need extra rights on Windows")
 def test_a_linked_skill_is_reported(reviews, skill, tmp_path):
     root = tmp_path / "skills"
     root.mkdir()
-    (root / "rain").symlink_to(skill)
+    link(root / "rain", skill)
     assert reviews.check([root]) == [("link", root / "rain")]
+
+
+def test_a_linked_group_is_reported_and_not_entered(reviews, skill, tmp_path, monkeypatch):
+    """On Windows os.walk goes into junctions; doctor then took the other program's skill."""
+    walk = scanner.os.walk
+    monkeypatch.setattr(
+        "ai_workbench.skills.review.os.walk", lambda *a, **k: walk(*a, **k, followlinks=True)
+    )
+    root = tmp_path / "skills"
+    root.mkdir()
+    link(root / "group", skill.parent)
+    assert reviews.check([root]) == [("link", root / "group")]
+
+
+def test_what_is_behind_a_link_is_not_part_of_a_skill(skill, tmp_path, monkeypatch):
+    """The same on Windows: only the link is listed, not the files of the other folder."""
+    walk = scanner.os.walk
+    monkeypatch.setattr(scanner.os, "walk", lambda *a, **k: walk(*a, **k | {"followlinks": True}))
+    (tmp_path / "theirs").mkdir()
+    (tmp_path / "theirs" / "a.md").write_text("theirs", encoding="utf-8")
+    link(skill / "dir", tmp_path / "theirs")
+    assert [rel for rel, _ in scanner.files(skill)] == ["SKILL.md", "dir"]
 
 
 def test_moving_out_loses_nothing(reviews, skill, tmp_path):

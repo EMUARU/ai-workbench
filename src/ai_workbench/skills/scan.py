@@ -142,6 +142,7 @@ def files(folder: Path) -> list[tuple[str, Path]]:
     found = []
     for base, folders, names in walk(folder):
         links = [n for n in folders if is_link(Path(base) / n)]
+        folders[:] = [n for n in folders if n not in links]  # Windows would go into junctions
         for name in [*names, *links]:
             path = Path(base) / name
             found.append((path.relative_to(folder).as_posix(), path))
